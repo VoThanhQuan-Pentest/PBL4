@@ -2,6 +2,7 @@ package com.flarefitness.monitor.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -301,4 +302,14 @@ class SiemApiClientTest {
         exchange.getResponseBody().write(bytes);
         exchange.close();
     }
+    @Test void consolidatedQueueAndBlocksUseHistoricalFiltersWithoutTierOverride() throws Exception {
+        var captured=new java.util.concurrent.atomic.AtomicReference<String>();
+        server.createContext("/api/siem/investigation-queue",exchange->{captured.set(exchange.getRequestURI().getRawQuery());respond(exchange,200,"{\"content\":[],\"page\":0,\"size\":50,\"total_elements\":0,\"total_pages\":0,\"has_next\":false,\"next_cursor\":null}",null);});
+        var client=new SiemApiClient(baseUrl);var from=LocalDateTime.of(2020,1,1,0,0);var to=LocalDateTime.of(2026,1,1,0,0);
+        client.consolidatedIncidents(new com.flarefitness.monitor.model.SiemModels.IncidentQuery(0,50,"customer",null,null,null,"ALL","LATEST",from,to,null,"ELK_AI",null,false),null).get(3,TimeUnit.SECONDS);
+        assertTrue(captured.get().contains("view=CONSOLIDATED"));assertTrue(captured.get().contains("source=ELK_AI"));assertTrue(captured.get().contains("from=2020"));assertFalse(captured.get().contains("queueTier"));
+        server.createContext("/api/siem/prevention/blocks",exchange->{captured.set(exchange.getRequestURI().getRawQuery());respond(exchange,200,"{\"blocks\":{\"content\":[],\"page\":0,\"size\":50,\"total_elements\":0,\"total_pages\":0,\"has_next\":false},\"ledger\":[],\"actor_names\":{\"analyst\":\"SOC name\"},\"ai_ip_blocking_available\":false}",null);});
+        var blocks=client.blocksWithLedger(0,"RULE",from,to).get(3,TimeUnit.SECONDS);assertEquals("SOC name",blocks.actorNames().get("analyst"));assertFalse(blocks.aiIpBlockingAvailable());assertTrue(captured.get().contains("includeActors=true"));assertTrue(captured.get().contains("source=RULE"));
+    }
+
 }

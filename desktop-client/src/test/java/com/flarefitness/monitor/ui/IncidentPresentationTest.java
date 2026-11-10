@@ -47,7 +47,7 @@ public class IncidentPresentationTest {
         assertEquals("Chưa rõ tên người nhận", IncidentPresentation.assignee(incident("rule", "Case", "", "opaque-id", null, "IN_PROGRESS")));
     }
     @Test void occurrenceTimeUsesFirstEventAndVietnamTimeRegardlessOfLaterUpdates() {
-        assertEquals("24/10 08:02:03", IncidentPresentation.occurredAt(incident("rule", "Case", "", null, null, "NEW")));
+        assertEquals("24/10/2026 08:02:03", IncidentPresentation.occurredAt(incident("rule", "Case", "", null, null, "NEW")));
     }
     @Test void incompleteEvidenceCannotChooseOneHeuristicAttackOrEndpoint() {
         var item=incident("flare-lab-high-web-heuristic","Flare Lab: web heuristic","",null,null,"NEW");
@@ -59,7 +59,7 @@ public class IncidentPresentationTest {
     @Test void alertCreationTimeCannotPretendToBeTheSourceLogOccurrenceTime() {
         var item=incident("flare-lab-auth-bruteforce","Flare Lab: auth brute force","",null,null,"NEW","ELASTIC");
         assertEquals("Chưa có trong log",IncidentPresentation.occurredAt(item));
-        assertEquals("24/10 08:00:03",IncidentPresentation.occurredAt(item,item.firstSeen().minusMinutes(2)));
+        assertEquals("24/10/2026 08:00:03",IncidentPresentation.occurredAt(item,item.firstSeen().minusMinutes(2)));
         var model=incident("FLARE_UEBA_ACCOUNT_ANOMALY","Unusual account activity","",null,null,"NEW","UEBA");
         assertEquals("Chưa có trong log",IncidentPresentation.occurredAt(model));
     }

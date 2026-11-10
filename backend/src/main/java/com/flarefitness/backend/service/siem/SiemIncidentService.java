@@ -253,6 +253,12 @@ public class SiemIncidentService {
     public SiemDtos.Incident incidentProjection(String id) {return toIncident(requireIncident(id));}
 
     @Transactional(readOnly = true)
+    public List<SiemDtos.Incident> incidentProjections(List<String> ids) {
+        if (ids.size() > 100) throw new BadRequestException("At most 100 incident projections per page.");
+        return incidentRepository.findAllById(ids).stream().map(this::toIncident).toList();
+    }
+
+    @Transactional(readOnly = true)
     public SiemDtos.IncidentDetail getIncident(String id) {
         SiemIncident incident = requireIncident(id);
         List<SiemDtos.Note> notes = noteRepository.findTop100ByIncidentIdOrderByCreatedAtDesc(id)

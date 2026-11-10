@@ -1,0 +1,167 @@
+{
+  "catalog_version": "soc-workspace-v1",
+  "entries": [
+    {
+      "id": "nginx-rate-limit",
+      "category": "NGINX",
+      "name": "Giới hạn tốc độ API",
+      "description": "30 request/giây theo IP; burst 60 trong cấu hình đóng gói.",
+      "effect": "HTTP 429 khi vượt giới hạn. Không phải kết luận AI.",
+      "source": "nginx/nginx.conf",
+      "source_sha256": "82e795a20784edb96792972c59054ffc3cb1f7dcbb051c1cff73769d8a3b4e98"
+    },
+    {
+      "id": "nginx-sql_injection",
+      "category": "NGINX",
+      "name": "Dấu hiệu SQL injection",
+      "description": "Heuristic URL trước khi giá trị query được che; chỉ là tín hiệu nghi vấn.",
+      "effect": "Ghi log có nhãn; map Nginx này không tự chặn request.",
+      "source": "nginx/nginx.conf",
+      "source_sha256": "82e795a20784edb96792972c59054ffc3cb1f7dcbb051c1cff73769d8a3b4e98"
+    },
+    {
+      "id": "nginx-xss",
+      "category": "NGINX",
+      "name": "Dấu hiệu XSS",
+      "description": "Heuristic URL trước khi giá trị query được che; chỉ là tín hiệu nghi vấn.",
+      "effect": "Ghi log có nhãn; map Nginx này không tự chặn request.",
+      "source": "nginx/nginx.conf",
+      "source_sha256": "82e795a20784edb96792972c59054ffc3cb1f7dcbb051c1cff73769d8a3b4e98"
+    },
+    {
+      "id": "nginx-path_traversal",
+      "category": "NGINX",
+      "name": "Dấu hiệu Path traversal",
+      "description": "Heuristic URL trước khi giá trị query được che; chỉ là tín hiệu nghi vấn.",
+      "effect": "Ghi log có nhãn; map Nginx này không tự chặn request.",
+      "source": "nginx/nginx.conf",
+      "source_sha256": "82e795a20784edb96792972c59054ffc3cb1f7dcbb051c1cff73769d8a3b4e98"
+    },
+    {
+      "id": "SIGNATURE",
+      "category": "GATEWAY",
+      "name": "Signature đã duyệt",
+      "description": "Phát hiện theo chính sách rule của Gateway/backend, không phải ML.",
+      "effect": "Có thể tạo chặn tự động theo policy hiện hữu; xem Gateway ACK.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/SiemPreventionService.java",
+      "source_sha256": "7d65aa17678d0603b573131675493a2efdf3abe49fbb7bb22529cf2f40024614"
+    },
+    {
+      "id": "SCAN",
+      "category": "GATEWAY",
+      "name": "Quét endpoint",
+      "description": "Phát hiện theo chính sách rule của Gateway/backend, không phải ML.",
+      "effect": "Có thể tạo chặn tự động theo policy hiện hữu; xem Gateway ACK.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/SiemPreventionService.java",
+      "source_sha256": "7d65aa17678d0603b573131675493a2efdf3abe49fbb7bb22529cf2f40024614"
+    },
+    {
+      "id": "HTTP_FLOOD",
+      "category": "GATEWAY",
+      "name": "Lưu lượng HTTP bất thường",
+      "description": "Phát hiện theo chính sách rule của Gateway/backend, không phải ML.",
+      "effect": "Có thể tạo chặn tự động theo policy hiện hữu; xem Gateway ACK.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/SiemPreventionService.java",
+      "source_sha256": "7d65aa17678d0603b573131675493a2efdf3abe49fbb7bb22529cf2f40024614"
+    },
+    {
+      "id": "AUTH_BRUTE_TARGET",
+      "category": "ELK_RULE",
+      "name": "Thử mật khẩu nhiều lần",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "AUTH_PASSWORD_SPRAY",
+      "category": "ELK_RULE",
+      "name": "Password spraying",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "AUTH_LOGIN_SENSITIVE_CHAIN",
+      "category": "ELK_RULE",
+      "name": "Đăng nhập và thao tác nhạy cảm",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "AUTH_SESSION_CONTEXT",
+      "category": "ELK_RULE",
+      "name": "Ngữ cảnh phiên bất thường",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "AUTH_OTP_SENSITIVE_ABUSE",
+      "category": "ELK_RULE",
+      "name": "Lạm dụng OTP",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "AUTH_REVOKED_SESSION_REUSE",
+      "category": "ELK_RULE",
+      "name": "Tái sử dụng phiên đã thu hồi",
+      "description": "Tương quan sự kiện xác thực theo rule; không đồng nghĩa model phát hiện.",
+      "effect": "Ghi nhận/cảnh báo theo chế độ policy.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/AuthInvestigationRules.java",
+      "source_sha256": "1d5acc8ccc29f965a053ceaa82c831c33886b7535798f23cf9e2cd7c3f1129c3"
+    },
+    {
+      "id": "NORMAL",
+      "category": "AI_POLICY",
+      "name": "Bình thường",
+      "description": "Dưới ngưỡng model; OTP hiện có vẫn áp dụng.",
+      "effect": "Không đồng nghĩa chặn IP. Candidate/shadow không tự thực thi.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/PostloginDecisionPolicy.java",
+      "source_sha256": "15a2d949275ddc199189aee21603913fc2609327b941120055c7f8fd9453be9e"
+    },
+    {
+      "id": "STEP_UP",
+      "category": "AI_POLICY",
+      "name": "Cần xác minh",
+      "description": "Model cao hoặc lịch sử chưa đủ để giữ thao tác; cần xem xét.",
+      "effect": "Không đồng nghĩa chặn IP. Candidate/shadow không tự thực thi.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/PostloginDecisionPolicy.java",
+      "source_sha256": "15a2d949275ddc199189aee21603913fc2609327b941120055c7f8fd9453be9e"
+    },
+    {
+      "id": "TEMP_HOLD",
+      "category": "AI_POLICY",
+      "name": "Tạm giữ thao tác",
+      "description": "Chỉ giữ thao tác khi đồng thời đủ điều kiện model, coverage và bằng chứng bổ sung.",
+      "effect": "Không đồng nghĩa chặn IP. Candidate/shadow không tự thực thi.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/PostloginDecisionPolicy.java",
+      "source_sha256": "15a2d949275ddc199189aee21603913fc2609327b941120055c7f8fd9453be9e"
+    },
+    {
+      "id": "OPS_ALERT",
+      "category": "AI_POLICY",
+      "name": "Bất thường vận hành",
+      "description": "Lỗi dịch vụ cần xem xét; không kết luận tài khoản bị chiếm.",
+      "effect": "Không đồng nghĩa chặn IP. Candidate/shadow không tự thực thi.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/PostloginDecisionPolicy.java",
+      "source_sha256": "15a2d949275ddc199189aee21603913fc2609327b941120055c7f8fd9453be9e"
+    },
+    {
+      "id": "UNDETERMINED",
+      "category": "AI_POLICY",
+      "name": "Chưa đủ dữ liệu",
+      "description": "Thiếu coverage hoặc model không sẵn sàng; giữ cơ chế OTP/rate limit hiện tại.",
+      "effect": "Không đồng nghĩa chặn IP. Candidate/shadow không tự thực thi.",
+      "source": "backend/src/main/java/com/flarefitness/backend/service/siem/PostloginDecisionPolicy.java",
+      "source_sha256": "15a2d949275ddc199189aee21603913fc2609327b941120055c7f8fd9453be9e"
+    }
+  ]
+}

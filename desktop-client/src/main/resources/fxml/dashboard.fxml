@@ -19,7 +19,9 @@
             <Region prefHeight="25"/>
             <Button text="Dashboard" onAction="#showOverview" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button text="Account watchlist" onAction="#showWatchlist" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button text="Rules &amp; AI" onAction="#showRulesAndAi" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
             <Region VBox.vgrow="ALWAYS"/>

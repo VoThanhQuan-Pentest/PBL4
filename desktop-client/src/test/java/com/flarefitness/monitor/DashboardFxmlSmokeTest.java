@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 
 class DashboardFxmlSmokeTest {
     @Test
-    void loadsFiveNavigationItemsAndPrioritizesWorkAboveCompactCharts() throws Exception {
+    void loadsSevenNavigationItemsAndPrioritizesWorkAboveCompactCharts() throws Exception {
         assumeTrue(System.getenv("DISPLAY") != null, "JavaFX rendering requires a display or xvfb-run");
         try {
             Platform.startup(() -> Platform.setImplicitExit(false));
@@ -64,8 +64,8 @@ class DashboardFxmlSmokeTest {
                 stage.show();
                 root.applyCss();
                 root.layout();
-                assertEquals(5, root.lookupAll(".nav-button").size());
-                assertEquals(java.util.Set.of("Dashboard","Incident queue","Block IP","History","GeoIP & IP intelligence"),
+                assertEquals(7, root.lookupAll(".nav-button").size());
+                assertEquals(java.util.Set.of("Dashboard","Incident queue","Account watchlist","Block IP","Rules & AI","History","GeoIP & IP intelligence"),
                         root.lookupAll(".nav-button").stream().map(node -> ((javafx.scene.control.Button)node).getText()).collect(java.util.stream.Collectors.toSet()));
                 assertEquals(0, root.lookupAll(".donut-card").size());
                 assertEquals(1, root.lookupAll(".bar-chart").size());

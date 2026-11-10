@@ -33,6 +33,16 @@ class WorkspaceInteractionTest {
         final Map<String,CompletableFuture<SiemModels.IncidentDetail>> details=new HashMap<>();
         Api(){super("http://127.0.0.1:8089");details.put("a",new CompletableFuture<>());details.put("b",new CompletableFuture<>());}
         @Override public CompletableFuture<SiemModels.Page<SiemModels.Incident>> incidents(SiemModels.IncidentQuery q){return CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(WorkspaceInteractionTest.incident("a"),WorkspaceInteractionTest.incident("b")),0,50,2,1,false));}
+        @Override public CompletableFuture<SiemModels.DashboardSummary> dashboardSummary(LocalDateTime from,LocalDateTime to){return CompletableFuture.completedFuture(new SiemModels.DashboardSummary(from,to,2,2,0,0,Map.of(),Map.of(),Map.of(),Map.of(),Map.of()));}
+        @Override public CompletableFuture<SiemModels.PreventionStatus> preventionStatus(){return CompletableFuture.completedFuture(new SiemModels.PreventionStatus(0,null,0,0,0,0,"READY","DISABLED","DISABLED"));}
+        @Override public CompletableFuture<com.fasterxml.jackson.databind.JsonNode> journey(String id,String cursor){return CompletableFuture.completedFuture(new ObjectMapper().createObjectNode().put("source_status","NO_RETAINED_JOURNEY").put("note","No retained test evidence."));}
+        @Override public CompletableFuture<SiemModels.ConsolidatedPage> consolidatedIncidents(SiemModels.IncidentQuery query,String cursor){
+            return incidents(query).thenCompose(page->queueSummaries(page.content().stream().map(SiemModels.Incident::id).toList()).thenApply(summaries->{
+                var observed=new HashMap<String,SiemModels.InvestigationQueueEntry>();summaries.content().forEach(entry->observed.put(entry.incident().id(),entry));
+                var entries=page.content().stream().map(item->{var extra=observed.get(item.id());return new SiemModels.ConsolidatedEntry(item,extra==null?Map.of():extra.observed(),extra==null?"NO_DETECTION_LOG":extra.sourceStatus(),extra==null?null:extra.firstObservedAt(),List.of("ELK"),null,"UNAVAILABLE",item.severity(),1,List.of(new SiemModels.ConsolidatedMember(item.id(),item.title(),"ELK",item.firstSeen(),item.lastSeen())),item.firstSeen(),item.lastSeen());}).toList();
+                return new SiemModels.ConsolidatedPage(entries,page.page(),page.size(),page.totalElements(),page.totalPages(),page.hasNext(),null);
+            }));
+        }
         @Override public CompletableFuture<SiemModels.Status> status(){return CompletableFuture.completedFuture(new SiemModels.Status(true,true,null,null,null));}
         @Override public CompletableFuture<SiemModels.IncidentDetail> incident(String id){return details.get(id);}
         @Override public CompletableFuture<List<SiemModels.History>> incidentHistory(String id){return CompletableFuture.completedFuture(List.of());}
@@ -60,7 +70,7 @@ class WorkspaceInteractionTest {
         Api api=new Api();DashboardController[] controller=new DashboardController[1];Stage[] primary=new Stage[1];
         fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();
             primary[0]=new Stage();Scene scene=new Scene(root,1366,768);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());primary[0].setScene(scene);primary[0].show();
-            controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));return null;});
+            controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));var show=DashboardController.class.getDeclaredMethod("showAlerts");show.setAccessible(true);show.invoke(controller[0]);return null;});
         try {
             fx(()->{snapshot(primary[0].getScene().getRoot(),"queue-1366x768");return null;}); // drain the incident page completion
             fx(()->{var table=(TableView<?>)field(controller[0],"incidentTable");table.getSelectionModel().select(0);assertNull(field(controller[0],"incidentStage"));
@@ -69,6 +79,8 @@ class WorkspaceInteractionTest {
             fx(()->{open(controller[0],"b");assertSame(incidentStage,field(controller[0],"incidentStage"));return null;});
             api.details.get("b").complete(new SiemModels.IncidentDetail(incident("b"),List.of()));fx(()->null);
             api.details.get("a").complete(new SiemModels.IncidentDetail(incident("a"),List.of()));fx(()->{snapshot(incidentStage.getScene().getRoot(),"incident-1100x760");return null;});
+            long readyDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            while(!fx(()->{var root=incidentStage.getScene().getRoot();root.applyCss();root.layout();return field(controller[0],"draftNote")!=null&&root.lookupAll(".detail-meta").stream().filter(Label.class::isInstance).map(Label.class::cast).anyMatch(label->label.getText().contains("192.0.2.25")&&label.getText().toLowerCase(Locale.ROOT).contains("workflow"));})&&System.nanoTime()<readyDeadline)Thread.sleep(10);
             fx(()->{assertEquals("b",field(controller[0],"openIncidentId"));assertTrue(incidentStage.getTitle().endsWith("b"));assertTrue(incidentStage.getScene().getRoot().lookupAll(".detail-meta").stream().filter(Label.class::isInstance).map(Label.class::cast).anyMatch(label->label.getText().contains("192.0.2.25")&&label.getText().toLowerCase(java.util.Locale.ROOT).contains("workflow")),"No ELK evidence must preserve the workflow source IP");
                 ((TextArea)field(controller[0],"draftNote")).setText("Unsaved investigation note");Platform.runLater(()->chooseDialog("Hủy"));open(controller[0],"a");assertEquals("b",field(controller[0],"openIncidentId"));return null;});
             fx(()->{Platform.runLater(()->chooseDialog("Lưu"));open(controller[0],"a");return null;});fx(()->null);
@@ -80,7 +92,7 @@ class WorkspaceInteractionTest {
     }
     @Test void queueRefreshKeepsTheSelectedIncidentWhileDetailWindowIsSeparate()throws Exception{
         Api api=new Api();DashboardController[] controller=new DashboardController[1];Stage[] stage=new Stage[1];
-        fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();stage[0]=new Stage();stage[0].setScene(new Scene(root,1366,768));stage[0].show();controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));return null;});
+        fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();stage[0]=new Stage();stage[0].setScene(new Scene(root,1366,768));stage[0].show();controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));var show=DashboardController.class.getDeclaredMethod("showAlerts");show.setAccessible(true);show.invoke(controller[0]);return null;});
         try{
             fx(()->null);
             fx(()->{var table=(TableView<?>)field(controller[0],"incidentTable");table.getSelectionModel().select(1);Method refresh=DashboardController.class.getDeclaredMethod("refreshIncidents");refresh.setAccessible(true);refresh.invoke(controller[0]);return null;});
@@ -106,7 +118,7 @@ class WorkspaceInteractionTest {
             FXMLLoader workspace=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent dashboard=workspace.load();
             Stage stage=new Stage();stage.setScene(new Scene(dashboard,1366,768));stage.getScene().getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());stage.show();dashboard.applyCss();dashboard.layout();
             Set<String> labels=new LinkedHashSet<>();dashboard.lookupAll(".nav-button").forEach(n->labels.add(((Button)n).getText()));
-            assertEquals(Set.of("Dashboard","Incident queue","Block IP","History","GeoIP & IP intelligence"),labels);
+            assertEquals(Set.of("Dashboard","Incident queue","Account watchlist","Block IP","Rules & AI","History","GeoIP & IP intelligence"),labels);
             var hit=new ObjectMapper().readTree("{\"_index\":\"logs-flare.security-lab\",\"_id\":\"demo\",\"_source\":{\"unicode\":\"Tiếng Việt\",\"nested\":[true,null,3]}}");
             for(int[] size:new int[][]{{1366,768},{1920,1080}}){
                 VBox viewer=new VBox(10,new CheckBox("Selected column"),EvidenceBrowserPane.json(hit));((CheckBox)viewer.getChildren().getFirst()).setSelected(true);

@@ -432,13 +432,26 @@ public class SiemPreventionService {
 
     @Transactional(readOnly = true)
     public PageResponse<PreventionDtos.IpBlock> ipBlocks(int page, int size, Authentication authentication) {
+        return ipBlocks(page,size,null,null,null,authentication);
+    }
+
+    public PageResponse<PreventionDtos.IpBlock> ipBlocks(int page,int size,String source,
+            LocalDateTime from,LocalDateTime to,Authentication authentication) {
         actor(authentication);
-        if (page < 0 || size < 1 || size > 100) throw new BadRequestException("Invalid IP block page.");
-        long count = jdbc.queryForObject("SELECT COUNT(*) FROM siem_ip_blocks", Long.class);
-        List<PreventionDtos.IpBlock> rows = jdbc.query(
-                "SELECT * FROM siem_ip_blocks ORDER BY started_at DESC,id LIMIT ? OFFSET ?",
-                BLOCK_MAPPER, size, (long) page * size);
-        return PageResponse.from(new PageImpl<>(rows, PageRequest.of(page, size), count));
+        if(page<0||size<1||size>100)throw new BadRequestException("Invalid IP block page.");
+        HistoricalRange.validate(from,to);
+        String sourceClass="CASE WHEN source_type='MANUAL' AND created_by_user_id IS NOT NULL THEN 'SOC' WHEN source_type IN ('SIGNATURE','SCAN','HTTP_FLOOD') THEN 'RULE' ELSE 'UNKNOWN' END";
+        String where=" WHERE 1=1";var args=new java.util.ArrayList<Object>();
+        if(source!=null&&!source.equals("ALL")){
+            if(!Set.of("SOC","RULE","AI","UNKNOWN").contains(source))throw new BadRequestException("Invalid block source.");
+            // Current protected policy has no AI -> IP block writer. Never relabel rule blocks as AI.
+            if(source.equals("AI"))where+=" AND 1=0";else{where+=" AND "+sourceClass+"=?";args.add(source);}
+        }
+        if(from!=null){where+=" AND started_at>=? AND started_at<?";args.add(from);args.add(to);}
+        long count=jdbc.queryForObject("SELECT /*+ MAX_EXECUTION_TIME(10000) */ COUNT(*) FROM siem_ip_blocks"+where,Long.class,args.toArray());
+        args.add(size);args.add((long)page*size);
+        var rows=jdbc.query("SELECT /*+ MAX_EXECUTION_TIME(10000) */ * FROM siem_ip_blocks"+where+" ORDER BY started_at DESC,id LIMIT ? OFFSET ?",BLOCK_MAPPER,args.toArray());
+        return PageResponse.from(new PageImpl<>(rows,PageRequest.of(page,size),count));
     }
 
     @Transactional
@@ -877,13 +890,20 @@ public class SiemPreventionService {
         return true;
     }
 
-    @Transactional
+    @Transactional(readOnly=true)
     public Map<String,Object> blocksWithLedger(int page,int size,Authentication authentication) {
-        var blocks=ipBlocks(page,size,authentication);
-        List<String> ids=blocks.content().stream().map(PreventionDtos.IpBlock::id).toList();
-        List<Map<String,Object>> ledger=new ArrayList<>();
-        for(String id:ids) ledger.addAll(jdbc.queryForList("SELECT e.*,b.id AS block_id,b.duration_type,b.published_policy_version,b.revoke_policy_version FROM siem_ip_blocks b LEFT JOIN siem_recurrence_episodes e ON e.block_id=b.id WHERE b.id=?",id));
-        return Map.of("blocks",blocks,"ledger",ledger,"recurrence_mode",recurrenceMode,"policy",status(authentication));
+        return blocksWithLedger(page,size,null,null,null,authentication);
+    }
+    @Transactional(readOnly=true)
+    public Map<String,Object> blocksWithLedger(int page,int size,String source,LocalDateTime from,LocalDateTime to,Authentication authentication) {
+        var blocks=ipBlocks(page,size,source,from,to,authentication);
+        List<Map<String,Object>> ledger=new ArrayList<>();var actorNames=new java.util.HashMap<String,String>();
+        for(var block:blocks.content()){
+            ledger.addAll(jdbc.queryForList("SELECT e.*,b.id AS block_id,b.duration_type,b.published_policy_version,b.revoke_policy_version FROM siem_ip_blocks b LEFT JOIN siem_recurrence_episodes e ON e.block_id=b.id WHERE b.id=?",block.id()));
+        }
+        var actorIds=new java.util.HashSet<String>();for(var block:blocks.content()){if(block.createdByUserId()!=null)actorIds.add(block.createdByUserId());if(block.revokedByUserId()!=null)actorIds.add(block.revokedByUserId());}
+        if(!actorIds.isEmpty())jdbc.query("SELECT id,username FROM tbl_nguoi_dung WHERE id IN ("+String.join(",",java.util.Collections.nCopies(actorIds.size(),"?"))+")",rs->{actorNames.put(rs.getString("id"),rs.getString("username"));},actorIds.toArray());
+        return Map.of("blocks",blocks,"ledger",ledger,"recurrence_mode",recurrenceMode,"policy",status(authentication),"actor_names",actorNames,"ai_ip_blocking_available",false);
     }
 
     public record RevokeBlock(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=64) String requestId,

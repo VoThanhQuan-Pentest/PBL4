@@ -390,6 +390,26 @@ public class SiemApiClient {
         return get(path.toString(), new TypeReference<>() { });
     }
 
+    public CompletableFuture<SiemModels.ConsolidatedPage> consolidatedIncidents(SiemModels.IncidentQuery query,String cursor) {
+        var path=new StringBuilder("/api/siem/investigation-queue?view=CONSOLIDATED&page=").append(query.page()).append("&size=").append(query.size());
+        appendQuery(path,"q",query.query());appendQuery(path,"status",query.status());appendQuery(path,"severity",query.severity());
+        appendQuery(path,"classification",query.classification());appendQuery(path,"scope",query.scope());appendQuery(path,"sort",query.sort());
+        appendQuery(path,"source",query.origin()==null?"ALL":query.origin());appendQuery(path,"cursor",cursor);
+        if(query.mine())path.append("&mine=true");
+        if(query.from()!=null)appendQuery(path,"from",query.from().toString());if(query.to()!=null)appendQuery(path,"to",query.to().toString());
+        return get(path.toString(),SiemModels.ConsolidatedPage.class);
+    }
+    public CompletableFuture<JsonNode> rulesCatalog(){return get("/api/siem/rules-catalog",JsonNode.class);}
+    public CompletableFuture<JsonNode> aiSummary(LocalDateTime from,LocalDateTime to){
+        var path=new StringBuilder("/api/siem/ai-summary?");if(from!=null)appendQuery(path,"from",from.toString());if(to!=null)appendQuery(path,"to",to.toString());return get(path.toString(),JsonNode.class);
+    }
+    public CompletableFuture<JsonNode> journey(String incident){return journey(incident,null);}
+    public CompletableFuture<JsonNode> journey(String incident,String cursor){return get("/api/siem/incidents/"+encode(incident)+"/journey"+(cursor==null?"":"?cursor="+encode(cursor)),JsonNode.class);}
+    public CompletableFuture<SiemModels.BlockWorkspace> blocksWithLedger(int page,String source,LocalDateTime from,LocalDateTime to){
+        var path=new StringBuilder("/api/siem/prevention/blocks?includeActors=true&page=").append(page).append("&size=50");appendQuery(path,"source",source);
+        if(from!=null)appendQuery(path,"from",from.toString());if(to!=null)appendQuery(path,"to",to.toString());return get(path.toString(),SiemModels.BlockWorkspace.class);
+    }
+
     public CompletableFuture<SiemModels.IncidentDetail> incident(String id) {
         return get("/api/siem/incidents/" + encode(id) + "?includeAssignedAnalyst=true", SiemModels.IncidentDetail.class);
     }

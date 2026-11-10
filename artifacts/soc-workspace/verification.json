@@ -1,0 +1,183 @@
+{
+  "generated_at": "2026-11-10T09:19:45.787080+07:00",
+  "branch": "codex/soc-incident-workspace-upgrade",
+  "scope": "JavaFX UI and read-only incident/block lists; existing V42 schema and installed runtime versions",
+  "source_digest_sha256": "08a988d91c301e8530e0d7af6bffb5b3116936e4828c8c29547ff065e12ace0d",
+  "source_files_sha256": {
+    "backend/src/main/java/com/flarefitness/backend/controller/PreventionController.java": "9a3d7f138a953132e4eb3f151dd55af48a9c65b9ced68567ffcc4088f42a57df",
+    "backend/src/main/java/com/flarefitness/backend/controller/SiemWorkspaceReadController.java": "84179981fedd76b07bf9f79afa50e9a0154b8358ac15edc35b3e6208c3d65066",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/HistoricalRange.java": "a1316c8112a8abfa41b898eaa4d476431cd39885b14500a45ca2b6e7c8dd02a5",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/IncidentConsolidation.java": "1986197a9ab5d863826fb81f4901b464d564984216a34d6a90008495149b7c45",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService.java": "5ca6265f3f9cc59fb36e65f409e52611fe499491a856f8b166bab980e3ecd1eb",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/SiemIncidentService.java": "df2ae0476b3c95aa76786020889beb334e3448620c21085cec18ef074421b702",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/SiemPreventionService.java": "7d65aa17678d0603b573131675493a2efdf3abe49fbb7bb22529cf2f40024614",
+    "backend/src/main/java/com/flarefitness/backend/service/siem/SiemWorkspaceReadService.java": "4ce8433582cb1f143732f79999ec545c5b353d99dba9aafab1c29833830a1080",
+    "backend/src/main/resources/soc-rules-catalog.json": "1bce39f350adca3af34c94048079c3a3d1368c642282f0baa79661bd7b87ae94",
+    "backend/src/test/java/com/flarefitness/backend/service/siem/SocWorkspaceQueryTest.java": "9ac40e2d1c4f69940b49629ecc370c4b1e39756cedff4e201aea712efa868e18",
+    "desktop-client/scripts/package-local-lists.py": "e13d2ccc637099cee316a70cb269ca1828b7bbebcba1c6f02ad6e2e4a66fee88",
+    "desktop-client/src/main/java/com/flarefitness/monitor/api/SiemApiClient.java": "9dc617bee38f53de75c0feff3ef34a7787e732b7f238438973d22536a84d1aa3",
+    "desktop-client/src/main/java/com/flarefitness/monitor/controller/DashboardController.java": "02277fbe3641ff4635809732f2e23d06a1fabebf2a99e384b4e5b3c843cafb33",
+    "desktop-client/src/main/java/com/flarefitness/monitor/model/SiemModels.java": "d0176377a9ec357bca864a3cbd9477064debb3ad51f25194a68b01ebc85a8d46",
+    "desktop-client/src/main/java/com/flarefitness/monitor/ui/HistoryRangePicker.java": "6057755d66ff3cbc8a0b14b1923b9fd78ee88acfdc9882da570c3bc414a7d1ed",
+    "desktop-client/src/main/java/com/flarefitness/monitor/ui/IncidentJourneyPane.java": "75165b7482d34f3ee91ad822cd7b4f3681c6f84cc4c40dd1a8b2cae425f66f6f",
+    "desktop-client/src/main/java/com/flarefitness/monitor/ui/IncidentPresentation.java": "842049fa7c164334c361fd36e2010d68c75dd5abc810e2bb4b286674332acbc3",
+    "desktop-client/src/main/java/com/flarefitness/monitor/ui/RulesAndAiPane.java": "2a1323974032c5bd9199b5e6cffa43df0884c1aaef4a6ef6f8fa1e68984234a0",
+    "desktop-client/src/main/resources/css/siem.css": "8eb5c3294054ae02d15cbe1fa7424bf06d761d2fc48e503816f2ce342426a179",
+    "desktop-client/src/main/resources/fxml/dashboard.fxml": "3245c54ed0304521c0129f18cf33a643013419be8ee0fdb7d9c1ecbfd628713e",
+    "desktop-client/src/test/java/com/flarefitness/monitor/DashboardFxmlSmokeTest.java": "e62f90a4543846d3d060ebd599efc6903af7ab408da7f75c2424a3f9d53e1a7f",
+    "desktop-client/src/test/java/com/flarefitness/monitor/api/SiemApiClientTest.java": "818f3b25cd44ae5d539fa54f6babc7de0dfa45aa5cde6052712e0af53aa9f622",
+    "desktop-client/src/test/java/com/flarefitness/monitor/controller/IncidentLayoutTest.java": "01a5761d0e7c97a0e0c2c73a907e23f19c66d901af4173944aba6f0e2e4c61bb",
+    "desktop-client/src/test/java/com/flarefitness/monitor/controller/SocWorkspaceUiTest.java": "e8dc5ff469b143b213a8837ac052bc6a644f88af461cc5a93da9031e2b6a53a0",
+    "desktop-client/src/test/java/com/flarefitness/monitor/controller/WorkspaceInteractionTest.java": "a97f5d71f8bb48a3e46031e304a18c23c5830abe45693d06d8c032409e38b3ef",
+    "desktop-client/src/test/java/com/flarefitness/monitor/ui/IncidentPresentationTest.java": "08d0cafcb10c65c1a74d075a34c41c0927b96fbf9953e2012a5d268dbc948bf9",
+    "docs/SOC_WORKSPACE_UPGRADE.md": "497b611ad4c3e4f05aa70a3a02ed138f994c6d4def0969016995ccfda43aa8d9",
+    "observability/scripts/build-soc-list-runtime.py": "208b4a2c07235b60d2b6a88aff285bc18a16620a4780a2f0d03170a3fe32a314",
+    "observability/scripts/build-soc-rules-catalog.py": "0753735a7a0e9d173d0f92f18b419f5eb16037e9ebe54830a6ded272895daf6a"
+  },
+  "backend": {
+    "tests": 34,
+    "failed": 0,
+    "query_tests_on_v42": 12,
+    "artifact": "/home/quan/.codex/worktrees/soc-incident-workspace-upgrade/PBL4(UpdateFromPBL3)/backend/target/backend-list-ui-runtime.jar",
+    "sha256": "90cd4780186b80c36c652bc6be0ab2c35fb8aedfa3d564531dbb2d3dd29dcc36",
+    "runtime_framework": "Spring Boot 3.5.16",
+    "build_receipt": {
+      "base_jar_sha256": "cbbd98762b6875cf1de778797d7457adfe949e672c5bb3eb21d1f5a6b0f13de2",
+      "artifact_sha256": "90cd4780186b80c36c652bc6be0ab2c35fb8aedfa3d564531dbb2d3dd29dcc36",
+      "source_base": "d7460e2",
+      "change_base": "60b5059",
+      "changed_entries": [
+        "BOOT-INF/classes/com/flarefitness/backend/controller/PreventionController.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemPreventionService.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemPreventionService$RevokeBlock.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemPreventionService$1Candidate.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemPreventionService$1.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemIncidentService.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemIncidentService$1.class"
+      ],
+      "added_entries": [
+        "BOOT-INF/classes/com/flarefitness/backend/controller/SiemWorkspaceReadController.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/HistoricalRange.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/IncidentConsolidation.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Cursor.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Entry.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Member.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Page.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Query.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService$Source.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemConsolidatedQueueService.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemWorkspaceReadService$1.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemWorkspaceReadService$JourneyCursor.class",
+        "BOOT-INF/classes/com/flarefitness/backend/service/siem/SiemWorkspaceReadService.class",
+        "BOOT-INF/classes/soc-rules-catalog.json"
+      ],
+      "dependencies_unchanged": true,
+      "database_migrations_unchanged": true,
+      "unrelated_classes_unchanged": true
+    }
+  },
+  "desktop": {
+    "tests": 175,
+    "passed": 169,
+    "skipped_live_aws": 6,
+    "artifact": "/home/quan/.codex/worktrees/soc-incident-workspace-upgrade/PBL4(UpdateFromPBL3)/desktop-client/target/list-ui-local-20261110/FlareSecurityMonitor",
+    "pid": 1054136,
+    "runtime_libraries_preserved": true,
+    "build_receipt": {
+      "base_image": "/home/quan/PBL4(UpdateFromPBL3)/desktop-client/target/dist-release.3mu5BWLb/FlareSecurityMonitor",
+      "artifact": "/home/quan/.codex/worktrees/soc-incident-workspace-upgrade/PBL4(UpdateFromPBL3)/desktop-client/target/list-ui-local-20261110/FlareSecurityMonitor",
+      "base_jar_sha256": "afaac3bb76d988090a5d937ac8b15073781afa367c5cd9350a4882d55f448665",
+      "app_jar_sha256": "ccc560098d8186de4fc4813d4fa07c1b43bcf8fd9c6b289dbf060b2451bd74e5",
+      "libraries_unchanged": true,
+      "javafx_runtime_unchanged": true,
+      "changed_source_files": [
+        "controller/DashboardController.java",
+        "api/SiemApiClient.java",
+        "model/SiemModels.java",
+        "ui/IncidentPresentation.java",
+        "ui/HistoryRangePicker.java",
+        "ui/IncidentJourneyPane.java",
+        "ui/RulesAndAiPane.java"
+      ],
+      "changed_resources": [
+        "fxml/dashboard.fxml",
+        "css/siem.css"
+      ]
+    }
+  },
+  "live_reads": {
+    "account_role": "SOC L1",
+    "checks": [
+      {
+        "check": "queue-ELK",
+        "status": 200,
+        "total": 98
+      },
+      {
+        "check": "queue-AI",
+        "status": 200,
+        "total": 0
+      },
+      {
+        "check": "queue-ELK_AI",
+        "status": 200,
+        "total": 98
+      },
+      {
+        "check": "blocks",
+        "status": 200
+      },
+      {
+        "check": "rules",
+        "status": 200
+      },
+      {
+        "check": "ai-summary",
+        "status": 200
+      },
+      {
+        "check": "historical-range",
+        "status": 200
+      },
+      {
+        "check": "journey",
+        "status": 200,
+        "entries": 0
+      },
+      {
+        "check": "logout-test-session",
+        "status": 204
+      }
+    ],
+    "incident_workflow_mutations": 0,
+    "protected_account_changes": 0,
+    "passed": true
+  },
+  "runtime": {
+    "status": "APPLIED_APP_ONLY",
+    "app_id": "2c9d5d89fd0ff9c28968abda8206ed6197d0fa063cfbaf13c4ec63ff6d0dd62e",
+    "image": {
+      "tag": "flare/siem-app:soc-lists-90cd4780186b",
+      "id": "sha256:ddf45d630e89f56b8b26df857216b55b9af938f0567ca4c21e4a42ec369c1eff",
+      "base_id": "sha256:02495bec4b4ec7024f86829b10464c7a283d1a2ecc398858b4eada2f2ae7e628",
+      "jar_sha256": "90cd4780186b80c36c652bc6be0ab2c35fb8aedfa3d564531dbb2d3dd29dcc36",
+      "scope": "existing app image with list/UI classes only; no framework or migration update"
+    },
+    "schema": "42",
+    "protected_state_equal": true,
+    "environment_equal": true,
+    "mounts_equal": true,
+    "unrelated_containers_equal": true,
+    "previous_image": "flare/siem-app:20261025-incident-r2"
+  },
+  "protected": {
+    "postlogin_sources_restored": true,
+    "model_otp_accounts_fingerprint_equal": true,
+    "schema_version": 42,
+    "new_metadata_tables": 0,
+    "migration_added": false,
+    "background_indexer_added": false
+  },
+  "old_whole_siem_admission_applies": false,
+  "remaining_limitation": "Cases without complete existing reference/attempt/request links remain separate. Retention and AI enforcement are unchanged."
+}

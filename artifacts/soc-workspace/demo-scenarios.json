@@ -1,0 +1,73 @@
+{
+  "provenance": "DEMO_ONLY_READ_QUERY_FIXTURES_AND_EXISTING_LIVE_READS",
+  "live_mutations_performed": false,
+  "new_model_fits": 0,
+  "scenarios": [
+    {
+      "id": "elk-only",
+      "account": "demo_soc_customer",
+      "journey": [
+        "Đăng nhập web",
+        "Truy cập chức năng có telemetry",
+        "Xem phát hiện ELK thực tế nếu có"
+      ],
+      "expected": "Nguồn ELK/rule, có mốc thời gian và username khi có principal đã xác thực; không tự gắn AI.",
+      "automated_proof": "SocWorkspaceQueryTest.sourceFiltersAndRoleRemainIndependent"
+    },
+    {
+      "id": "ai-attention",
+      "account": "demo_soc_customer",
+      "journey": [
+        "Thực hiện thao tác hợp lệ theo chính sách OTP hiện có",
+        "Xem kết quả model được lưu",
+        "Mở incident AI nếu model/policy đã tạo"
+      ],
+      "expected": "Hiển thị kết quả thật; STEP_UP, TEMP_HOLD và OPS_ALERT có ý nghĩa riêng. Không ép model phát hiện endpoint scan.",
+      "automated_proof": "SocWorkspaceQueryTest.shadowIsLabelledAsAnalysisOnly"
+    },
+    {
+      "id": "elk-ai-covered-chain",
+      "account": "target (isolated test fixture)",
+      "journey": [
+        "Ca ELK có ID bằng chứng xác định",
+        "Ca AI có attempt đã được chấm điểm liên kết cùng ID hoặc trace có sẵn",
+        "Chọn ELK + AI"
+      ],
+      "expected": "Gộp khi toàn bộ bằng chứng ca ELK được liên kết chắc chắn; ca cũ thiếu lineage giữ riêng. Không ghi metadata mới.",
+      "automated_proof": "SocWorkspaceQueryTest.groupsBeforeCountingWithoutWritingDataOrRequiringNewSchema; nginxDocumentAndValidatedAttemptShareOnlyTheirExactRequestIdentity"
+    },
+    {
+      "id": "soc-already-working",
+      "account": "demo_soc_l1 / demo_soc_l2",
+      "journey": [
+        "Mở ca trong queue của vai trò",
+        "Nhận ca hoặc ghi chú",
+        "Làm mới bộ lọc kết hợp"
+      ],
+      "expected": "Ca đã xử lý được giữ riêng; không tự đóng, chuyển người nhận hoặc gỡ biện pháp bảo vệ.",
+      "automated_proof": "SocWorkspaceQueryTest.handledOrNotedCasesStaySeparate"
+    },
+    {
+      "id": "block-provenance",
+      "account": "demo_soc_l2",
+      "journey": [
+        "Vào Block IP",
+        "Lọc SOC / Rule tự động / AI",
+        "Chọn khoảng lịch sử"
+      ],
+      "expected": "Đúng nguồn và thời gian bắt đầu, trạng thái ACK. Không có writer AI chặn IP thì bộ lọc AI trống.",
+      "automated_proof": "SocWorkspaceQueryTest.ruleBlocksAreNeverRelabelledAsAi"
+    },
+    {
+      "id": "retained-historical-journey",
+      "account": "target (isolated test fixture)",
+      "journey": [
+        "Chọn khoảng 2020–2025",
+        "Mở ca năm 2024",
+        "Duyệt nhiều trang hành trình"
+      ],
+      "expected": "Tra được dữ liệu còn lưu, không giới hạn 7/31 ngày; không trùng bước giữa trang; không suy đoán phần đã hết hạn.",
+      "automated_proof": "SocWorkspaceQueryTest.journeyUsesExistingEventsWithBoundedPages; yearsOfHistoryAreAllowedAndFutureDatesAreRejected"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import java.util.Map;
 
 /** Concise labels from detector identities and observed fields, never an inferred attack verdict. */
 public final class IncidentPresentation {
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("dd/MM HH:mm:ss");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     private IncidentPresentation() { }
 
     public static String scenario(SiemModels.Incident incident) { return scenario(incident, Map.of()); }

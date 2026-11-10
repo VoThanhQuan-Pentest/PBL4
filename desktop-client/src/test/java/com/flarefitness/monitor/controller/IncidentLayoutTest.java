@@ -61,6 +61,7 @@ class IncidentLayoutTest {
             Parent root = loader.load(); DashboardController controller = loader.getController(); Stage stage = new Stage();
             Scene scene = new Scene(root, 1366, 768); scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());
             stage.setScene(scene); stage.show(); controller.initializeSession(api, new SiemModels.User("l1", "l1", "SOC L1", "Analyst", null, null));
+            var show=DashboardController.class.getDeclaredMethod("showAlerts");show.setAccessible(true);show.invoke(controller);
             return new Workspace(controller, stage);
         });
     }
@@ -71,10 +72,10 @@ class IncidentLayoutTest {
                 var table = (TableView<?>) field(workspace.controller(), "incidentTable");
                 Map<String, TableColumn<?, ?>> columns = new LinkedHashMap<>(); table.getColumns().forEach(c -> columns.put(c.getText(), c));
                 assertEquals("Sign in brute force", columns.get("Tình huống").getCellData(0));
-                assertEquals("192.0.2.25", columns.get("Nguồn").getCellData(0));
+                assertEquals("192.0.2.25", columns.get("IP nguồn").getCellData(0));
                 assertEquals("Chưa có người nhận", columns.get("Người nhận").getCellData(0));
                 assertEquals("James-SOC_L1", columns.get("Người nhận").getCellData(1));
-                assertEquals("24/10 08:02:03", columns.get("Thời gian xảy ra").getCellData(0));
+                assertEquals("24/10/2026 08:02:03", columns.get("Thời gian xảy ra").getCellData(0));
                 assertFalse(columns.containsKey("Lần cuối")); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
             });
         }

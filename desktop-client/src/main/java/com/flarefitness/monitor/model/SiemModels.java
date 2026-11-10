@@ -15,7 +15,14 @@ public final class SiemModels {
             Map<String,Object> snapshot,boolean holdActive,java.time.Instant releasedAt,String releasedBy,String releaseReason,
             List<PostloginReview> reviews) { }
     public record GeoSummary(String sourceStatus,long events,long geolocated,long publicWithoutGeo,Map<String,Long> scopes,List<GeoBucket> locations) { }
-    public record BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy) { }
+    public record BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy,Map<String,String> actorNames,boolean aiIpBlockingAvailable) {
+        public BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy){this(blocks,ledger,recurrenceMode,policy,Map.of(),false);}
+    }
+    public record ConsolidatedMember(String id,String title,String source,LocalDateTime firstSeen,LocalDateTime lastSeen) { }
+    public record ConsolidatedEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt,
+            List<String> sources,String accountName,String accountIdentitySource,String effectiveSeverity,long memberCount,
+            List<ConsolidatedMember> members,LocalDateTime occurredFrom,LocalDateTime occurredTo) { }
+    public record ConsolidatedPage(List<ConsolidatedEntry> content,int page,int size,long totalElements,int totalPages,boolean hasNext,String nextCursor) { }
     public record AuthCorrelationPolicy(String mode,String definitionVersion,long version) { }
     public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt) {
         public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus){this(incident,observed,sourceStatus,null);}

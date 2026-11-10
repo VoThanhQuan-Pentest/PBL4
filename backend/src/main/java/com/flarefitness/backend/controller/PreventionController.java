@@ -5,6 +5,8 @@ import com.flarefitness.backend.dto.siem.PreventionDtos;
 import com.flarefitness.backend.service.siem.SiemPreventionService;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.time.LocalDateTime;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -77,8 +79,11 @@ public class PreventionController {
 
     @GetMapping("/prevention/blocks")
     public java.util.Map<String,Object> blocks(@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="50") int size,Authentication authentication) {
-        return service.blocksWithLedger(page,size,authentication);
+            @RequestParam(defaultValue="50") int size,@RequestParam(defaultValue="false") boolean includeActors,@RequestParam(required=false) String source,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,Authentication authentication) {
+        var result=new java.util.LinkedHashMap<>(service.blocksWithLedger(page,size,source,from,to,authentication));
+        if(!includeActors){result.remove("actor_names");result.remove("ai_ip_blocking_available");}return result;
     }
     @PostMapping("/prevention/blocks/{id}/revoke")
     public PreventionDtos.IpBlock revokeBlock(@PathVariable String id,
@@ -89,9 +94,11 @@ public class PreventionController {
     @GetMapping("/ip-blocks")
     public PageResponse<PreventionDtos.IpBlock> ipBlocks(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(defaultValue = "50") int size,@RequestParam(required=false) String source,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
             Authentication authentication) {
-        return service.ipBlocks(page, size, authentication);
+        return service.ipBlocks(page,size,source,from,to,authentication);
     }
 
     @PostMapping("/ip-blocks")
