@@ -133,6 +133,13 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		proxied.Out.Header.Del("X-Request-ID")
 		proxied.Out.Header.Set("X-Forwarded-For", ip.String())
 		proxied.Out.Header.Set("X-Real-IP", ip.String())
+		scheme := "http"
+		if proxied.In.TLS != nil {
+			scheme = "https"
+		}
+		proxied.Out.Header.Set("X-Forwarded-Proto", scheme)
+		proxied.Out.Header.Del("X-Forwarded-Port")
+		proxied.Out.Header.Del("X-Forwarded-Host")
 		proxied.Out.Header.Set("X-Request-ID", proxied.In.Context().Value(traceIDKey{}).(string))
 	}
 	proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
@@ -337,6 +344,9 @@ func (s *server) ServeManagementHTTP(writer http.ResponseWriter, request *http.R
 	request.Header.Del("X-Forwarded-For")
 	request.Header.Del("X-Real-IP")
 	request.Header.Del("X-Request-ID")
+	if host := os.Getenv("PREVENTION_MANAGEMENT_UPSTREAM_HOST"); host != "" {
+		request.Host = host
+	}
 	s.proxy.ServeHTTP(writer, request.WithContext(context.WithValue(
 		context.WithValue(request.Context(), clientIPKey{}, ip), traceIDKey{}, trace)))
 }

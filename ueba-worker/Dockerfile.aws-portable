@@ -1,0 +1,3 @@
+# Narrow derivative of the verified serving image; no dependency upgrades.
+FROM flare/postlogin-worker:auth-shadow-20261024-r2
+COPY app/normal_support.py /service/app/normal_support.py

@@ -28,6 +28,19 @@ def login_only(failed, *, cold=False):
 
 
 class NormalSupportTest(unittest.TestCase):
+    def test_restore_keeps_persisted_scaling_with_bounded_cpu_roundoff(self):
+        model = NormalSupportScorer().fit([normal(i) for i in range(32)])
+        state = model.to_state()
+        state["scale"][0] = float(np.nextafter(state["scale"][0], np.inf))
+        restored = NormalSupportScorer.from_state(copy.deepcopy(state))
+        self.assertEqual(restored.to_state()["scale"], state["scale"])
+        self.assertEqual(restored.to_state()["center"], state["center"])
+        invalid = copy.deepcopy(state)
+        for _ in range(16):
+            invalid["scale"][0] = float(np.nextafter(invalid["scale"][0], np.inf))
+        with self.assertRaises(ValueError):
+            NormalSupportScorer.from_state(invalid)
+
     def test_fixed_recipe_fit_and_sklearn_sign_contract(self):
         scorer = NormalSupportScorer()
         with self.assertRaisesRegex(ValueError, "not fitted"):

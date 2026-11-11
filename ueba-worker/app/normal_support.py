@@ -247,11 +247,17 @@ class NormalSupportScorer:
                     or any(type(value) not in (int, float) for value in values)):
                 raise ValueError("support FIT-only scaling differs from numeric state")
             try:
-                matches = np.array_equal(np.asarray(values, dtype=np.float64), expected)
+                stored = np.asarray(values, dtype=np.float64)
+                # CPU/libm dispatch can change reconstructed quartiles by a few
+                # representable floats. Validate tightly, then restore the
+                # persisted values so deployment never changes learned scaling.
+                tolerance = 4 * np.abs(np.spacing(expected))
+                matches = np.all(np.isfinite(stored)) and np.all(np.abs(stored - expected) <= tolerance)
             except (TypeError, OverflowError):
                 matches = False
             if not matches:
                 raise ValueError("support FIT-only scaling differs from numeric state")
         # Restoration checks/rebuilds learned state without invoking fit().
-        model._install(reference, indices, center, scale)
+        model._install(reference, indices, np.asarray(state["center"], dtype=np.float64),
+                       np.asarray(state["scale"], dtype=np.float64))
         return model
