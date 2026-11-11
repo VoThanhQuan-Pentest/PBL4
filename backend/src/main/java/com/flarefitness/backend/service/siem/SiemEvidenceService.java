@@ -40,8 +40,11 @@ public class SiemEvidenceService {
         return search(filter,token,incidentId,directReferences,directEventIds,directReferences.isEmpty());
     }
     public Page search(Filter filter,String token,String incidentId,Set<String> directReferences,Set<String> directEventIds,boolean includeRelated) {
+        return search(filter,token,incidentId,directReferences,directEventIds,includeRelated,Set.of());
+    }
+    public Page search(Filter filter,String token,String incidentId,Set<String> directReferences,Set<String> directEventIds,boolean includeRelated,Set<String> verifiedTraceIds) {
         validate(filter);
-        String scope=new TreeSet<>(directReferences)+"|"+new TreeSet<>(directEventIds)+"|"+includeRelated;
+        String scope=new TreeSet<>(directReferences)+"|"+new TreeSet<>(directEventIds)+"|"+includeRelated+"|"+new TreeSet<>(verifiedTraceIds);
         if (!elastic.isEnabled()) return new Page(List.of(), null, "DISABLED");
         if(!searchSlots.tryAcquire())return new Page(List.of(),null,"BUSY");
         String pit = null;
@@ -71,7 +74,7 @@ public class SiemEvidenceService {
             body.set("pit", mapper.valueToTree(Map.of("id", pit, "keep_alive", "2m")));
             body.set("sort", mapper.valueToTree(List.of(Map.of("@timestamp", Map.of("order", "desc",
                     "format", "strict_date_optional_time_nanos")), Map.of("_shard_doc", "desc"))));
-            body.set("query", mapper.valueToTree(query(filter,directReferences,directEventIds,includeRelated)));
+            body.set("query", mapper.valueToTree(query(filter,directReferences,directEventIds,includeRelated,verifiedTraceIds)));
             JsonNode response = elastic.request("POST", "/_search", body.toString(), Duration.ofSeconds(8));
             pit = response.path("pit_id").asText(pit);
             List<Item> content = new ArrayList<>();
@@ -81,9 +84,12 @@ public class SiemEvidenceService {
                 String ref = hit.path("_index").asText() + "\n" + hit.path("_id").asText();
                 boolean referenced=directReferences.contains(ref);
                 boolean linked=directEventIds.contains(hit.path("_source").path("event").path("id").asText());
+                JsonNode source=hit.path("_source");
+                String trace=source.has("trace.id")?source.path("trace.id").asText():source.path("trace").path("id").asText();
+                boolean traceLinked=verifiedTraceIds.contains(trace);
                 content.add(new Item(hit, incidentId == null ? null : new Association(incidentId,
-                        referenced || linked ? "DIRECT" : "RELATED",
-                        referenced ? "EVENT_REFERENCE" : linked ? "SERVER_VERIFIED_EVENT_ID" : "IP_ACCOUNT_TIME_WINDOW")));
+                        referenced || linked || traceLinked ? "DIRECT" : "RELATED",
+                        referenced ? "EVENT_REFERENCE" : linked ? "SERVER_VERIFIED_EVENT_ID" : traceLinked ? "SERVER_VERIFIED_TRACE_ID" : "IP_ACCOUNT_TIME_WINDOW")));
                 lastSort = hit.path("sort");
             }
             boolean partial = response.path("timed_out").asBoolean() || response.path("_shards").path("failed").asInt() > 0;
@@ -117,6 +123,9 @@ public class SiemEvidenceService {
         return owner;
     }
     static Object query(Filter filter,Set<String> references,Set<String> eventIds,boolean includeRelated) {
+        return query(filter,references,eventIds,includeRelated,Set.of());
+    }
+    static Object query(Filter filter,Set<String> references,Set<String> eventIds,boolean includeRelated,Set<String> verifiedTraceIds) {
         var time=Map.of("range",Map.of("@timestamp",Map.of("gte",filter.from.toInstant(ZoneOffset.UTC).toString(),"lte",filter.to.toInstant(ZoneOffset.UTC).toString())));
         List<Object> context=new ArrayList<>();term(context,"trace.id",filter.traceId);term(context,"source.ip",filter.ip);
         if(filter.accountId!=null&&!filter.accountId.isBlank())context.add(Map.of("bool",Map.of("minimum_should_match",1,"should",List.of(
@@ -125,6 +134,7 @@ public class SiemEvidenceService {
         for(String ref:references){int separator=ref.indexOf('\n');if(separator>0)direct.add(Map.of("bool",Map.of("filter",List.of(
                 Map.of("term",Map.of("_index",ref.substring(0,separator))),Map.of("ids",Map.of("values",List.of(ref.substring(separator+1))))))));}
         if(!eventIds.isEmpty())direct.add(Map.of("terms",Map.of("event.id",new TreeSet<>(eventIds))));
+        if(!verifiedTraceIds.isEmpty())direct.add(Map.of("terms",Map.of("trace.id",new TreeSet<>(verifiedTraceIds))));
         Object relation;
         if(direct.isEmpty())relation=context.isEmpty()?Map.of("match_all",Map.of()):Map.of("bool",Map.of("filter",context));
         else {
@@ -140,6 +150,9 @@ public class SiemEvidenceService {
     }
     /** Controlled runtime fields support both historical text and new ECS mappings, without rewriting either. */
     public Aggregate aggregate(Filter filter,Set<String> refs,Set<String> ids) {
+        return aggregate(filter,refs,ids,Set.of());
+    }
+    public Aggregate aggregate(Filter filter,Set<String> refs,Set<String> ids,Set<String> verifiedTraceIds) {
         validate(filter);if(!elastic.isEnabled())return new Aggregate(Map.of(),"DISABLED");
         var fields=List.of("source.ip","source.port","destination.ip","destination.port","server.ip","server.port","user.id","user.name","target.user.id","session.pseudonym","observer.type","event.action","event.outcome","http.response.status_code","event.reason","error.message","message","flare.detection.type","http.request.method","url.path","server.address");
         var runtime=new LinkedHashMap<String,Object>();var aggs=new LinkedHashMap<String,Object>();
@@ -151,7 +164,7 @@ public class SiemEvidenceService {
         aggs.put("first_observed_at",Map.of("min",Map.of("field","@timestamp","format","strict_date_time")));
         try {
             String streams=String.join(",",new TreeSet<>(STREAMS.values()));
-            var response=elastic.request("POST","/"+streams+"/_search",mapper.writeValueAsString(Map.of("size",0,"timeout","5s","query",query(filter,refs,ids,false),"runtime_mappings",runtime,"aggs",aggs)),Duration.ofSeconds(8));
+            var response=elastic.request("POST","/"+streams+"/_search",mapper.writeValueAsString(Map.of("size",0,"timeout","5s","query",query(filter,refs,ids,false,verifiedTraceIds),"runtime_mappings",runtime,"aggs",aggs)),Duration.ofSeconds(8));
             var groups=new LinkedHashMap<String,ValueGroup>();
             for(int i=0;i<fields.size();i++){
                 var buckets=response.path("aggregations").path("investigation_"+i).path("buckets");List<ObservedValue> values=new ArrayList<>();
@@ -170,7 +183,7 @@ public class SiemEvidenceService {
         var result=new LinkedHashMap<String,Aggregate>();var filters=new LinkedHashMap<String,Object>();
         scopes.forEach((id,scope)->{
             if(scope.fixture()||scope.references().isEmpty()&&scope.eventIds().isEmpty())result.put(id,new Aggregate(Map.of(),"NO_DETECTION_LOG"));
-            else {validate(scope.filter());filters.put(id,query(scope.filter(),scope.references(),scope.eventIds(),false));}
+            else {validate(scope.filter());filters.put(id,query(scope.filter(),scope.references(),scope.eventIds(),false,scope.verifiedTraceIds()));}
         });
         if(filters.isEmpty())return result;
         if(!elastic.isEnabled()){filters.keySet().forEach(id->result.put(id,new Aggregate(Map.of(),"DISABLED")));return result;}

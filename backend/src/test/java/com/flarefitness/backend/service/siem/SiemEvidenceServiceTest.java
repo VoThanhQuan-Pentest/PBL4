@@ -95,4 +95,19 @@ class SiemEvidenceServiceTest {
         }
     }
 
+    @Test void verifiedServerTraceJoinsNativeRequestWithoutSharedIpAttribution() throws Exception {
+        String trace="b".repeat(32);
+        var hit=mapper.readTree("{\"_index\":\"logs-nginx.access-lab\",\"_id\":\"request\",\"_source\":{\"trace\":{\"id\":\""+trace+"\"},\"url\":{\"path\":\"/api/profile/action-confirmations/challenge/execute\"}},\"sort\":[1,2]}");
+        when(elastic.request(eq("POST"),eq("/_search"),anyString(),any())).thenReturn(
+                mapper.createObjectNode().set("hits",mapper.createObjectNode().set("hits",mapper.createArrayNode().add(hit))));
+        var result=service.search(filter,null,"case",Set.of(),Set.of("verified-backend-event"),false,Set.of(trace));
+        assertThat(result.content().getFirst().association().matchType()).isEqualTo("DIRECT");
+        assertThat(result.content().getFirst().association().provenance()).isEqualTo("SERVER_VERIFIED_TRACE_ID");
+        var scoped=new SiemEvidenceService.Filter(filter.from(),filter.to(),null,null,"shared-ip","other-account",10);
+        String query=mapper.writeValueAsString(SiemEvidenceService.query(scoped,Set.of(),Set.of("verified-backend-event"),false,Set.of(trace)));
+        assertThat(query).contains(trace,"verified-backend-event","trace.id").doesNotContain("shared-ip","other-account");
+        assertThatThrownBy(()->service.search(filter,result.nextCursor(),"case",Set.of(),Set.of("verified-backend-event"),false,Set.of("c".repeat(32))))
+                .isInstanceOf(BadRequestException.class);
+    }
+
 }

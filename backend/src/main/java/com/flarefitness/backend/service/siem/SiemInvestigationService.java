@@ -79,7 +79,8 @@ public class SiemInvestigationService {
         if(scope.incident().targetUserId()!=null)context.put("target_user_id",scope.incident().targetUserId());
         boolean noDirect=scope.references().isEmpty()&&scope.eventIds().isEmpty();
         var aggregate=scope.fixture()||noDirect?new SiemEvidenceService.Aggregate(Map.of(),"NO_DETECTION_LOG")
-                :evidence.aggregate(scope.filter(),scope.references(),scope.eventIds());
+                :scope.verifiedTraceIds().isEmpty()?evidence.aggregate(scope.filter(),scope.references(),scope.eventIds())
+                :evidence.aggregate(scope.filter(),scope.references(),scope.eventIds(),scope.verifiedTraceIds());
         return new Summary(scope.incident(),withActorNames(aggregate.groups()),Map.copyOf(context),aggregate.sourceStatus(),
                 scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?aggregate.firstObservedAt():null);
     }
@@ -112,7 +113,7 @@ public class SiemInvestigationService {
             cursors.entrySet().removeIf(e->e.getValue().expires<System.currentTimeMillis());
             if(cursors.size()>=32)throw new ServiceUnavailableException("Too many investigation snapshots.");
             var scope=workspace.scope(incident,100); // frozen direct references and filter for the entire PIT
-            if(from!=null)scope=new SiemWorkspaceService.EvidenceScope(scope.incident(),new SiemEvidenceService.Filter(from,to,null,null,scope.filter().ip(),scope.filter().accountId(),100),scope.references(),scope.eventIds(),scope.fixture());
+            if(from!=null)scope=new SiemWorkspaceService.EvidenceScope(scope.incident(),new SiemEvidenceService.Filter(from,to,null,null,scope.filter().ip(),scope.filter().accountId(),100),scope.references(),scope.eventIds(),scope.fixture(),scope.verifiedTraceIds());
             state=new State();state.scope=scope;state.from=from;state.to=to;state.incident=incident;state.owner=SiemEvidenceService.cursorOwner();state.types=key;
             state.related=related;state.size=size;state.expires=System.currentTimeMillis()+120_000;
             state.asOf=LocalDateTime.now(ZoneOffset.UTC);state.refs=references(incident,state.asOf,types,from,to);
@@ -155,7 +156,9 @@ public class SiemInvestigationService {
         if(state.elkPosition<state.elk.size()||state.elkFinished)return;
         try {
             var scope=state.scope;
-            var page=evidence.search(scope.filter(),state.elkCursor,state.incident,scope.references(),scope.eventIds(),state.related);
+            var page=scope.verifiedTraceIds().isEmpty()
+                    ?evidence.search(scope.filter(),state.elkCursor,state.incident,scope.references(),scope.eventIds(),state.related)
+                    :evidence.search(scope.filter(),state.elkCursor,state.incident,scope.references(),scope.eventIds(),state.related,scope.verifiedTraceIds());
             state.elk=page.content();state.elkPosition=0;state.elkCursor=page.nextCursor();
             state.sourceStatus=page.sourceStatus();state.elkFinished=page.nextCursor()==null;
         }catch(BadRequestException refused){

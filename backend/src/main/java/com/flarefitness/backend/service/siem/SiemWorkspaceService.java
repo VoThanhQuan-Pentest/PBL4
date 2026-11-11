@@ -29,7 +29,11 @@ public class SiemWorkspaceService {
     public SiemWorkspaceService(SiemEvidenceService evidence,SiemIncidentRepository incidents,SiemIncidentService workflow,JdbcTemplate jdbc,com.flarefitness.backend.repository.UserRepository users) {
         this.evidence=evidence;this.incidents=incidents;this.workflow=workflow;this.jdbc=jdbc;this.users=users;
     }
-    public record EvidenceScope(SiemDtos.Incident incident,SiemEvidenceService.Filter filter,Set<String> references,Set<String> eventIds,boolean fixture) { }
+    public record EvidenceScope(SiemDtos.Incident incident,SiemEvidenceService.Filter filter,Set<String> references,Set<String> eventIds,boolean fixture,Set<String> verifiedTraceIds) {
+        public EvidenceScope(SiemDtos.Incident incident,SiemEvidenceService.Filter filter,Set<String> references,Set<String> eventIds,boolean fixture) {
+            this(incident,filter,references,eventIds,fixture,Set.of());
+        }
+    }
     @Transactional(readOnly=true)
     public EvidenceScope scope(String id,int size) {
         if(size<1 || size>100)throw new BadRequestException("Evidence page size must be 1–100.");
@@ -40,10 +44,21 @@ public class SiemWorkspaceService {
         ids.addAll(jdbc.query("SELECT execution_event_id FROM siem_postlogin_decisions WHERE incident_id=? AND execution_event_id IS NOT NULL",(r,n)->r.getString(1),id));
         ids.addAll(jdbc.query("SELECT r.source_event_id FROM siem_signature_requests r JOIN siem_recurrence_episodes e ON e.id=r.episode_id WHERE e.incident_id=?",(r,n)->r.getString(1),id));
         ids.addAll(jdbc.query("SELECT e.event_id FROM siem_auth_finding_events e JOIN siem_auth_findings f ON f.id=e.finding_id WHERE f.incident_id=?",(r,n)->r.getString(1),id));
+        // Only traces from the server-authored events already linked to this
+        // incident can join access logs. Shared IP/time alone proves no actor.
+        Set<String> traces=new HashSet<>();
+        List<String> linkedEvents=new ArrayList<>(ids);
+        for(int offset=0;offset<linkedEvents.size();offset+=500) {
+            List<String> chunk=linkedEvents.subList(offset,Math.min(offset+500,linkedEvents.size()));
+            String placeholders=String.join(",",Collections.nCopies(chunk.size(),"?"));
+            jdbc.query("SELECT DISTINCT trace_id FROM siem_security_events WHERE id IN ("+placeholders+")",
+                    (row,n)->row.getString(1),chunk.toArray()).stream()
+                    .filter(trace->trace!=null&&trace.matches("[a-f0-9]{32}")).forEach(traces::add);
+        }
         LocalDateTime from=incident.firstSeen().minusMinutes(5),to=incident.lastSeen().plusMinutes(5);
         if(Duration.between(from,to).compareTo(Duration.ofDays(30))>0)from=to.minusDays(30);
         return new EvidenceScope(incident,new SiemEvidenceService.Filter(from,to,null,null,incident.sourceIp(),incident.targetUserId(),size),Set.copyOf(refs),Set.copyOf(ids),
-                incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"));
+                incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"),Set.copyOf(traces));
     }
     @Transactional(readOnly=true)
     public SiemEvidenceService.Page incidentEvidence(String id,String cursor,int size) {
@@ -54,7 +69,7 @@ public class SiemWorkspaceService {
         var scope=scope(id,size);
         if(scope.fixture() || scope.references().isEmpty()&&scope.eventIds().isEmpty()&&(!includeRelated || scope.incident().sourceIp()==null&&scope.incident().targetUserId()==null))
             return new SiemEvidenceService.Page(List.of(),null,"NO_DETECTION_LOG");
-        return evidence.search(scope.filter(),cursor,id,scope.references(),scope.eventIds(),includeRelated&&scope.references().isEmpty());
+        return evidence.search(scope.filter(),cursor,id,scope.references(),scope.eventIds(),includeRelated&&scope.references().isEmpty(),scope.verifiedTraceIds());
     }
     @Transactional
     public SiemDtos.Incident create(Create input,Authentication authentication) {
