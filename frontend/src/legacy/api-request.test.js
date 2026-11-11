@@ -93,3 +93,35 @@ describe('logout cookie transaction', () => {
     expect(dependencies.reloadPublicCatalogAfterSessionClear).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe('authenticated catalog bootstrap', () => {
+  async function bootstrapAs(role) {
+    let epoch = 0;
+    let authenticated = false;
+    const loadProducts = vi.fn(async () => undefined);
+    const dependencies = {
+      renderPromoBannerCarousel: vi.fn(), loadProducts,
+      captureAuthContext: () => ({ epoch }),
+      isAuthContextCurrent: context => context.epoch === epoch,
+      hasAuthenticatedSession: () => authenticated,
+      canManageProducts: () => role === 'staff' && authenticated,
+      ensureSessionRestored: async () => { epoch += 1; authenticated = role !== 'guest'; },
+      updateCartCount: vi.fn(), updateWishlistCount: vi.fn(),
+      loadAdministrativeUnits: async () => {}, ensureCsrfToken: async () => 'token',
+      syncAppStateFromApi: async () => {}, syncCurrentUserStateFromApi: async () => {},
+      updateAuthUI: vi.fn(), console: { error: vi.fn() }
+    };
+    const boot = source.slice(source.indexOf('    async function bootstrap()'), source.indexOf('    function bindEvents()'));
+    const execute = new Function(...Object.keys(dependencies), boot + '\nreturn bootstrap;')(...Object.values(dependencies));
+    await execute();
+    return loadProducts;
+  }
+  it('reloads the discarded guest catalog after restoring a verified customer', async () => {
+    expect(await bootstrapAs('customer')).toHaveBeenCalledTimes(2);
+  });
+  it('keeps staff reload and does not add a guest recovery loop', async () => {
+    expect(await bootstrapAs('staff')).toHaveBeenCalledTimes(2);
+    expect(await bootstrapAs('guest')).toHaveBeenCalledTimes(1);
+  });
+});

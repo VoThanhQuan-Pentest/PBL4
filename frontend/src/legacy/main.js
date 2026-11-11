@@ -687,6 +687,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function bootstrap() {
         renderPromoBannerCarousel();
+        const initialCatalogAuthContext = captureAuthContext();
         const productLoadPromise = loadProducts();
 
         updateCartCount();
@@ -708,7 +709,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         await productLoadPromise;
-        if (canManageProducts()) {
+        // Restoring a customer also invalidates the optimistic guest catalog.
+        // Reload after the verified identity settles, under its current epoch.
+        if (canManageProducts()
+                || (hasAuthenticatedSession() && !isAuthContextCurrent(initialCatalogAuthContext))) {
             await loadProducts();
         }
     }
