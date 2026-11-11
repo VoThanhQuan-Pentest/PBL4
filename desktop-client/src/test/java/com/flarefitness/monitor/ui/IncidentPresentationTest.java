@@ -63,4 +63,12 @@ public class IncidentPresentationTest {
         var model=incident("FLARE_UEBA_ACCOUNT_ANOMALY","Unusual account activity","",null,null,"NEW","UEBA");
         assertEquals("Chưa có trong log",IncidentPresentation.occurredAt(model));
     }
+    @Test void endpointKeepsMethodAndPathButNeverQueryOrFragment() {
+        assertEquals("GET · /api/products", IncidentPresentation.endpoint(Map.of(
+                "http.request.method", group("GET"), "url.path", group("/api/products?token=secret#fragment"))));
+        assertEquals("Chưa ghi nhận", IncidentPresentation.endpoint(Map.of()));
+        assertEquals("/api/profile", IncidentPresentation.endpoint(Map.of(
+                "http.request.method", group("untrusted arbitrary text"), "url.path", group("/api/profile"))));
+    }
+
 }

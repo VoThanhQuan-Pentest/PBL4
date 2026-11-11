@@ -1072,14 +1072,15 @@ public class DashboardController {
         table.getColumns().add(listColumn("Tình huống",270,item->{var view=queueSummaries.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         table.getColumns().add(listColumn("Nguồn phát hiện",155,item->{var entry=consolidated.get(item.id());return entry==null?"Chưa xác định":String.join(" + ",entry.sources())+(entry.memberCount()>1?" · "+entry.memberCount()+" ca":"");}));
         table.getColumns().add(listColumn("IP nguồn",140,item->queueValue(item,"source.ip",item.sourceIp()==null?"Không ghi nhận":item.sourceIp())));
-        table.getColumns().add(listColumn("Đích / server",160,item->{String destination=queueValue(item,"destination.ip",null);return destination!=null?destination:queueValue(item,"server.ip","Không ghi nhận").equals("Không ghi nhận")?"Không ghi nhận":"server "+queueValue(item,"server.ip","");}));
-        table.getColumns().add(listColumn("Tài khoản",160,item->{var entry=consolidated.get(item.id());return entry!=null&&entry.accountName()!=null?entry.accountName():queueValue(item,"user.name",item.targetUserId()==null?"Chưa ghi nhận":item.targetUserId());}));
+        table.getColumns().add(listColumn("Endpoint",240,item->{var summary=queueSummaries.get(item.id());return summary!=null&&"AVAILABLE".equals(summary.sourceStatus())?IncidentPresentation.endpoint(summary.observed()):"Chưa ghi nhận";}));
+        table.getColumns().add(listColumn("Đích / server",180,item->{String destination=queueValue(item,"destination.ip",null);return destination!=null?"Đích "+destination:queueValue(item,"server.address",queueValue(item,"server.ip",null))==null?"Không ghi nhận":"Server (log): "+queueValue(item,"server.address",queueValue(item,"server.ip",""));}));
+        table.getColumns().add(listColumn("Tài khoản",180,item->{String actor=queueValue(item,"actor.user.name",queueValue(item,"user.name",null));if(actor!=null)return "Actor: "+actor;var entry=consolidated.get(item.id());return entry!=null&&entry.accountName()!=null?"Đích: "+entry.accountName():item.targetUserId()==null?"Chưa ghi nhận":"Đích: "+item.targetUserId();}));
         table.getColumns().add(listColumn("Trạng thái",115,item->switch(item.status()){case "NEW"->"Mới";case "IN_PROGRESS"->"Đang xử lý";case "CLOSED"->"Đã đóng";default->item.status();}));
         table.getColumns().add(listColumn("Người nhận",180,IncidentPresentation::assignee));
         table.getColumns().add(listColumn("Thời gian xảy ra",190,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view!=null&&"AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null);}));
-        double[] minimumWidths={80,200,150,130,140,150,115,170,185};
+        double[] minimumWidths={80,200,150,130,200,160,160,115,170,185};
         for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
-        table.getColumns().get(0).getStyleClass().add("center-column");table.getColumns().get(6).getStyleClass().add("center-column");
+        table.getColumns().get(0).getStyleClass().add("center-column");table.getColumns().get(7).getStyleClass().add("center-column");
         table.getStyleClass().add("incident-queue-table");
         table.setFixedCellSize(46);
         table.setRowFactory(t->{
@@ -1093,7 +1094,7 @@ public class DashboardController {
     }
 
     private String queueValue(SiemModels.Incident incident,String field,String fallback){
-        var summary=queueSummaries.get(incident.id());if(summary==null)return fallback;
+        var summary=queueSummaries.get(incident.id());if(summary==null||!"AVAILABLE".equals(summary.sourceStatus()))return fallback;
         var group=summary.observed().get(field);if(group==null||group.values().isEmpty())return fallback;
         return group.values().stream().map(SiemModels.ObservedValue::value).collect(java.util.stream.Collectors.joining(", "))+(group.hasMore()?" …":"");
     }

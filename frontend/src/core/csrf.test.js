@@ -52,4 +52,36 @@ describe('getCsrfToken', () => {
 
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
+  it('rejects an old in-flight response after an authentication transition', async () => {
+    let resolveOld;
+    globalThis.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ token: 'new-account' }) });
+    const { getCsrfToken, resetCsrfToken } = await import('./csrf.js');
+    const oldRequest = getCsrfToken();
+    const oldResult = expect(oldRequest).rejects.toMatchObject({ code: 'STALE_AUTH_CONTEXT' });
+    resetCsrfToken();
+    await expect(getCsrfToken()).resolves.toBe('new-account');
+    resolveOld({ ok: true, json: async () => ({ token: 'old-account' }) });
+    await oldResult;
+    await expect(getCsrfToken()).resolves.toBe('new-account');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one refresh across concurrent denials of the same token', async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ token: 'rejected' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ token: 'replacement' }) });
+    const { getCsrfToken, resetCsrfToken } = await import('./csrf.js');
+    await getCsrfToken();
+    resetCsrfToken('rejected');
+    const firstRetry = getCsrfToken();
+    resetCsrfToken('rejected');
+    const secondRetry = getCsrfToken();
+    await expect(Promise.all([firstRetry, secondRetry])).resolves.toEqual(['replacement', 'replacement']);
+    resetCsrfToken('rejected');
+    await expect(getCsrfToken()).resolves.toBe('replacement');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
 });

@@ -1356,6 +1356,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             const logoutAuthContext = captureAuthContext();
+            let ambiguousLogout = null;
 
             await withAuthCookieMutationLock(async () => {
                 resetCsrfToken();
@@ -1364,7 +1365,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Never let an old logout intent revoke the cookie that
                     // the newer account just established.
                     assertAuthContextCurrent(logoutAuthContext);
-                    await apiRequest('/auth/logout', { method: 'POST' });
+                    await apiRequest('/auth/logout', { method: 'POST', authCookieLockHeld: true });
                 } catch (error) {
                     console.warn(error);
                     resetCsrfToken();
@@ -1382,16 +1383,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     // have revoked the cookie. A stale response may instead mean
                     // another tab established a newer account. Reconcile before
                     // deciding whether any private state may remain visible.
-                    const contextChanged = !isAuthContextCurrent(logoutAuthContext);
+                    ambiguousLogout = { contextChanged: !isAuthContextCurrent(logoutAuthContext) };
                     clearSession({ force: true, reloadCatalog: false });
-                    const reconciled = await reconcileSessionWithServer();
-                    if (!reconciled) {
-                        void reloadPublicCatalogAfterSessionClear();
-                        return;
-                    }
-                    if (!contextChanged && hasAuthenticatedSession()) {
-                        showCenteredMessage('Không thể xác nhận đăng xuất. Phiên hiện tại vẫn được giữ lại.', 'error');
-                    }
                     return;
                 }
 
@@ -1399,6 +1392,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 // so the next queued login cannot be mistaken for this logout.
                 clearSession();
             });
+            // Reconciliation performs authenticated reads and takes a shared
+            // lock. Release the exclusive cookie lock first to avoid re-entry.
+            if (ambiguousLogout) {
+                const reconciled = await reconcileSessionWithServer();
+                if (!reconciled) {
+                    void reloadPublicCatalogAfterSessionClear();
+                } else if (!ambiguousLogout.contextChanged && hasAuthenticatedSession()) {
+                    showCenteredMessage('Không thể xác nhận đăng xuất. Phiên hiện tại vẫn được giữ lại.', 'error');
+                }
+            }
         });
 
         loginForm.addEventListener('submit', async event => {
@@ -4643,10 +4646,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function apiRequest(path, options = {}) {
+        const context = options.auth === false ? null : captureAuthContext();
+        const execute = () => {
+            if (context) assertAuthContextCurrent(context);
+            return performApiRequest(path, options);
+        };
+        const locks = window.navigator?.locks;
+        // Hold a shared lock until the complete response has been processed.
+        // Login/logout take the exclusive side, so cookie rotation cannot
+        // interleave with an old account's background write or token refresh.
+        if (context && !options.authCookieLockHeld && typeof locks?.request === 'function') {
+            return locks.request(AUTH_COOKIE_MUTATION_LOCK, { mode: 'shared' }, execute);
+        }
+        return execute();
+    }
+
+    async function performApiRequest(path, options = {}) {
         const {
             method = 'GET',
             body,
-            auth = true
+            auth = true,
+            keepalive = false
         } = options;
         const normalizedMethod = method.toUpperCase();
         const unsafeMethod = UNSAFE_HTTP_METHODS.has(normalizedMethod);
@@ -4676,7 +4696,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 method,
                 headers,
                 body: body ? JSON.stringify(body) : undefined,
-                credentials: 'same-origin'
+                credentials: 'same-origin',
+                keepalive
             });
         } catch (error) {
             if (auth && !isAuthContextCurrent(requestAuthContext)) {
@@ -4702,7 +4723,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // before the controller executes, so one refresh-and-retry is safe.
         // Never retry a generic authorization failure.
         if (response.status === 403 && unsafeMethod && data?.code === 'CSRF_INVALID') {
-            resetCsrfToken();
+            resetCsrfToken(headers['X-XSRF-TOKEN']);
             headers['X-XSRF-TOKEN'] = await ensureCsrfToken();
             if (auth) {
                 assertAuthContextCurrent(requestAuthContext);
@@ -4712,7 +4733,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     method,
                     headers,
                     body: body ? JSON.stringify(body) : undefined,
-                    credentials: 'same-origin'
+                    credentials: 'same-origin',
+                    keepalive
                 });
             } catch (error) {
                 if (auth && !isAuthContextCurrent(requestAuthContext)) {
@@ -14856,14 +14878,6 @@ document.addEventListener('DOMContentLoaded', () => {
         adminBehaviorOverviewError = '';
     }
 
-    function getAnalyticsHeaders() {
-        const headers = {
-            'Content-Type': 'application/json'
-        };
-
-        return headers;
-    }
-
     async function ensureCsrfToken() {
         // Spring stores the raw token in the cookie but expects the masked
         // value returned by /auth/csrf in the request header.
@@ -14897,22 +14911,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function sendBehaviorEvent(requestBody, options = {}) {
-        const requestAuthContext = captureAuthContext();
-        const headers = getAnalyticsHeaders();
         try {
-            headers['X-XSRF-TOKEN'] = await ensureCsrfToken();
-            if (!isAuthContextCurrent(requestAuthContext)) {
-                return null;
-            }
-            const response = await fetch(`${API_BASE}/analytics/events`, {
+            return await apiRequest('/analytics/events', {
                 method: 'POST',
-                headers,
-                body: JSON.stringify(requestBody),
-                keepalive: Boolean(options.keepalive),
-                credentials: 'same-origin'
+                body: requestBody,
+                keepalive: Boolean(options.keepalive)
             });
-            return isAuthContextCurrent(requestAuthContext) ? response : null;
         } catch (error) {
+            // Analytics must not interrupt shopping. The shared request path
+            // retries only one confirmed CSRF denial and fences account changes.
+            if (!isStaleAuthContextError(error)) {
+                console.warn('Không thể gửi sự kiện hoạt động.', error?.code || error?.httpStatus || 'NETWORK_ERROR');
+            }
             return null;
         }
     }

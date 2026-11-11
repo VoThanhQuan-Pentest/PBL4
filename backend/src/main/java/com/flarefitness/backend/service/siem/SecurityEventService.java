@@ -193,6 +193,17 @@ public class SecurityEventService {
         repository.save(event);
     }
 
+    /** Analytics is intentionally excluded from behavioral HTTP_REQUEST features.
+     * Observe security denials separately without changing the model vocabulary. */
+    @Transactional
+    public void recordCsrfDenial(String actorId, String sourceIp, String method, String userAgent) {
+        if (!enabled) return;
+        var event = createEvent("CSRF_DENIAL", "CSRF_REJECTED", "FAILURE", actorId, null, sourceIp,
+                null, method, 403, SecurityEventNormalizer.userAgentFamily(userAgent));
+        event.setDenialReason("CSRF_INVALID");
+        repository.save(event);
+    }
+
     private void persist(String eventType, String action, String outcome, String actorId,
                          String targetId, String sourceIp, String routeGroup, String method,
                          Integer status, String userAgentFamily) {

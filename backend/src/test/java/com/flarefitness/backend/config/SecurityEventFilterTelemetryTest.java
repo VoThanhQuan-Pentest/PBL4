@@ -83,6 +83,51 @@ class SecurityEventFilterTelemetryTest {
         verifyNoInteractions(repository);
     }
 
+    @Test
+    void csrfDeniedRequestRetainsVerifiedActorWithoutBecomingScan() throws Exception {
+        authenticate();
+        SiemSecurityEventRepository repository = mock(SiemSecurityEventRepository.class);
+        var request = new MockHttpServletRequest("POST", "/api/analytics/events");
+        request.setRemoteAddr("127.0.0.1");
+        var response = new MockHttpServletResponse();
+        new SecurityEventFilter(new SecurityEventService(repository, true), new IpAddressResolver(""))
+                .doFilter(request, response, (req, res) -> {
+                    var http = (jakarta.servlet.http.HttpServletResponse) res;
+                    http.setStatus(403);
+                    http.setHeader("X-Flare-Denial-Reason", "CSRF_INVALID");
+                    http.getOutputStream().write("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    http.flushBuffer();
+                });
+        ArgumentCaptor<SiemSecurityEvent> capture = ArgumentCaptor.forClass(SiemSecurityEvent.class);
+        verify(repository).save(capture.capture());
+        assertThat(capture.getValue().getActorUserId()).isEqualTo("customer-1");
+        assertThat(capture.getValue().getEventType()).isEqualTo("CSRF_DENIAL");
+        assertThat(response.getHeader("X-Flare-Endpoint-Category")).isEqualTo("UNRESOLVED");
+        assertThat(response.getHeader("X-Flare-Scan-Eligible")).isEqualTo("false");
+    }
+
+    @Test
+    void onlyDispatchedApiResource404IsScanEligibleAndHeadersCannotForgeIt() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/nonexistent");
+        request.addHeader("X-Flare-Scan-Eligible", "true");
+        var response = new MockHttpServletResponse();
+        response.setStatus(404);
+        SecurityEventFilter.publishRoutingMetadata(request, response);
+        assertThat(response.getHeader("X-Flare-Scan-Eligible")).isEqualTo("false");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, new ResourceHttpRequestHandler());
+        SecurityEventFilter.publishRoutingMetadata(request, response);
+        assertThat(response.getHeader("X-Flare-Scan-Eligible")).isEqualTo("true");
+        request.setRequestURI("/assets/missing.png");
+        SecurityEventFilter.publishRoutingMetadata(request, response);
+        assertThat(response.getHeader("X-Flare-Scan-Eligible")).isEqualTo("false");
+        request.setRequestURI("/api/products/not-found");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, productHandler());
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/products/{id}");
+        SecurityEventFilter.publishRoutingMetadata(request, response);
+        assertThat(response.getHeader("X-Flare-Endpoint-Category")).isEqualTo("PRODUCT_DETAIL");
+        assertThat(response.getHeader("X-Flare-Scan-Eligible")).isEqualTo("false");
+    }
+
     private static HandlerMethod productHandler() {
         try { return new HandlerMethod(mock(ProductController.class), ProductController.class.getMethod("getProducts")); }
         catch (NoSuchMethodException impossible) { throw new AssertionError(impossible); }

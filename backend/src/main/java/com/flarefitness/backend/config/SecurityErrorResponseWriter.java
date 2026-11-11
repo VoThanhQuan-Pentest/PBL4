@@ -24,6 +24,9 @@ public class SecurityErrorResponseWriter {
         if (response.isCommitted()) {
             return;
         }
+        // Trusted upstream metadata; Nginx logs and removes this technical header.
+        response.setHeader("X-Flare-Denial-Reason",
+                "CSRF_INVALID".equals(code) ? "CSRF_INVALID" : "SECURITY_DENIAL");
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), new ApiErrorResponse(

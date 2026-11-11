@@ -150,14 +150,21 @@ public class SiemPreventionEventIngestionService {
                      action,occurred_at,processed_at,signal_count)
                 VALUES (?,?,?,'SCAN_SIGNAL','FLARE_PREVENTION_ENDPOINT_SCAN',NULL,
                         'OBSERVE',?,?,?)
-                """, marker, marker, candidate.sourceIp(), minute, observedAt,
+                """, marker, "", candidate.sourceIp(), minute, observedAt,
                 Math.max(candidate.distinctPaths(), candidate.errors()));
         if (added == 0) return;
         SiemElasticGateway.PreventionEvent signal = new SiemElasticGateway.PreventionEvent(
-                marker, marker, candidate.sourceIp(), "SCAN_SIGNAL",
+                marker, "", candidate.sourceIp(), "SCAN_SIGNAL",
                 "FLARE_PREVENTION_ENDPOINT_SCAN", 0, "OBSERVE", 1, observedAt);
         SiemIncident incident = upsert(signal, observedAt, "Possible endpoint enumeration",
                 "FLARE_PREVENTION_ENDPOINT_SCAN", 70, IncidentSeverity.HIGH);
+        // The marker is a grouping key, never a fabricated HTTP trace. Keep
+        // bounded native document references so shared IPs do not imply identity.
+        for (var ref : candidate.evidence()) {
+            jdbc.update("INSERT IGNORE INTO siem_evidence_refs (incident_id,elastic_index,elastic_id,trace_id,created_at) VALUES (?,?,?,?,?)",
+                    incident.getId(), ref.index(), ref.id(),
+                    ref.traceId() != null && ref.traceId().matches("[a-f0-9]{32}") ? ref.traceId() : null, observedAt);
+        }
         prevention.requestLookupForSignal(candidate.sourceIp(), "ENDPOINT_ENUMERATION");
         Long previous = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM siem_prevention_events
@@ -226,7 +233,9 @@ public class SiemPreventionEventIngestionService {
         detected.setId("siem-history-" + UUID.randomUUID());
         detected.setIncidentId(created.getId());
         detected.setAction("PREVENTION_DETECTED");
-        detected.setDetail("Gateway decision linked by trace ID; request payload was not retained.");
+        detected.setDetail("SCAN_SIGNAL".equals(event.type())
+                ? "Endpoint scan window; native access-log references retained separately; grouping ID is not a request trace."
+                : "Gateway decision linked by trace ID; request payload was not retained.");
         detected.setCreatedAt(now);
         history.save(detected);
         return created;

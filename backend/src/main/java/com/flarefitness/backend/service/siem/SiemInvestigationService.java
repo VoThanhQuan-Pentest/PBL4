@@ -67,7 +67,7 @@ public class SiemInvestigationService {
         Map<String,SiemWorkspaceService.EvidenceScope> scopes=new LinkedHashMap<>();
         for(var incident:incidents)scopes.put(incident.id(),workspace.scope(incident.id(),50));
         var summaries=evidence.aggregateBatch(scopes);
-        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?group.firstObservedAt():null);}).toList();
+        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,withActorNames(group.groups()),group.sourceStatus(),includeEventTime?group.firstObservedAt():null);}).toList();
     }
     public Summary summary(String incident) {
         return summary(incident,false);
@@ -80,9 +80,25 @@ public class SiemInvestigationService {
         boolean noDirect=scope.references().isEmpty()&&scope.eventIds().isEmpty();
         var aggregate=scope.fixture()||noDirect?new SiemEvidenceService.Aggregate(Map.of(),"NO_DETECTION_LOG")
                 :evidence.aggregate(scope.filter(),scope.references(),scope.eventIds());
-        return new Summary(scope.incident(),aggregate.groups(),Map.copyOf(context),aggregate.sourceStatus(),
+        return new Summary(scope.incident(),withActorNames(aggregate.groups()),Map.copyOf(context),aggregate.sourceStatus(),
                 scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?aggregate.firstObservedAt():null);
     }
+    /** Names are looked up by immutable IDs from direct evidence, never by IP. */
+    private Map<String,SiemEvidenceService.ValueGroup> withActorNames(Map<String,SiemEvidenceService.ValueGroup> observed) {
+        var actors=observed.get("user.id");
+        if(actors==null||actors.values().isEmpty())return observed;
+        var names=new ArrayList<SiemEvidenceService.ObservedValue>();
+        for(var actor:actors.values()) {
+            var found=jdbc.query("SELECT username FROM tbl_nguoi_dung WHERE id=?",
+                    (rs,n)->rs.getString(1),actor.value());
+            if(!found.isEmpty()&&found.getFirst()!=null)
+                names.add(new SiemEvidenceService.ObservedValue(found.getFirst(),actor.index(),actor.id()));
+        }
+        var result=new LinkedHashMap<>(observed);
+        result.put("actor.user.name",new SiemEvidenceService.ValueGroup(List.copyOf(names),actors.hasMore()));
+        return Map.copyOf(result);
+    }
+
     /** Snapshot workflow references only (bounded), never all native log documents. */
     public Timeline timeline(String incident,String token,String requestedTypes,boolean related,int size) {
         return timeline(incident,token,requestedTypes,related,size,null,null);

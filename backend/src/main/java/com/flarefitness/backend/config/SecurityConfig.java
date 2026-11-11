@@ -19,7 +19,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -127,9 +127,10 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(new SecurityEventFilter(securityEventService, ipAddressResolver),
-                        JwtAuthenticationFilter.class);
+                // Resolve the verified actor before CSRF can reject a request. The
+                // event filter encloses CSRF, preserving denial and controller isolation.
+                .addFilterBefore(new SecurityEventFilter(securityEventService, ipAddressResolver), CsrfFilter.class)
+                .addFilterBefore(jwtAuthenticationFilter, SecurityEventFilter.class);
 
         return http.build();
     }

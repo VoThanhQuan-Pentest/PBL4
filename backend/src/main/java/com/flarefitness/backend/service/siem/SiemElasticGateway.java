@@ -216,20 +216,64 @@ public class SiemElasticGateway {
                             "paths", Map.of("cardinality", Map.of(
                                     "field", "url.path", "precision_threshold", 1000)),
                             "errors", Map.of("filter", Map.of("terms", Map.of(
-                                    "http.response.status_code", List.of(401, 403, 404))))));
+                                    "http.response.status_code", List.of(404)))),
+                            "evidence", Map.of("top_hits", Map.of("size", 100,
+                                    "sort", List.of(Map.of("@timestamp", "asc")),
+                                    "_source", List.of("trace.id", "@timestamp")))));
             String body = objectMapper.writeValueAsString(Map.of(
                     "size", 0,
-                    "query", Map.of("range", Map.of("@timestamp", range(since, to))),
+                    "query", Map.of("bool", Map.of("filter", List.of(
+                            Map.of("range", Map.of("@timestamp", range(since, to))),
+                            Map.of("term", Map.of("http.response.status_code", 404)),
+                            Map.of("term", Map.of("flare.request.scan_eligible", "true"))))),
                     "aggs", Map.of("by_ip", byIp)));
             JsonNode root = request("POST", "/" + ACCESS_INDEX + "/_search", body, Duration.ofSeconds(8));
+            if (root.path("timed_out").asBoolean() || root.path("_shards").path("failed").asInt() > 0)
+                throw new ServiceUnavailableException("Endpoint scan evidence is partial; no decision was made.");
             List<IpScanCandidate> candidates = new ArrayList<>();
             for (JsonNode bucket : root.path("aggregations").path("by_ip").path("buckets")) {
                 int paths = bucket.path("paths").path("value").asInt();
                 long errors = bucket.path("errors").path("doc_count").asLong();
                 if (paths >= 20 && errors >= 10) {
+                    List<ScanEvidence> refs = new ArrayList<>();
+                    for (JsonNode hit : bucket.path("evidence").path("hits").path("hits")) {
+                        String index = hit.path("_index").asText(), id = hit.path("_id").asText();
+                        JsonNode source = hit.path("_source");
+                        String trace = source.has("trace.id") ? source.path("trace.id").asText()
+                                : source.path("trace").path("id").asText();
+                        if (!index.isBlank() && index.length() <= 255 && !id.isBlank() && id.length() <= 256)
+                            refs.add(new ScanEvidence(index, id, trace));
+                    }
                     candidates.add(new IpScanCandidate(bucket.path("key").asText(),
-                            paths, errors));
+                            paths, errors, List.copyOf(refs)));
                 }
+            }
+            // Join by real server-issued trace IDs, never by shared source IP.
+            List<String> traces = candidates.stream().flatMap(c -> c.evidence().stream())
+                    .map(ScanEvidence::traceId).filter(t -> t != null && t.matches("[a-f0-9]{32}"))
+                    .distinct().limit(1000).toList();
+            if (!traces.isEmpty()) {
+                String securityBody = objectMapper.writeValueAsString(Map.of("size", 1000,
+                        "_source", List.of("trace.id"), "query", Map.of("bool", Map.of("filter", List.of(
+                                Map.of("terms", Map.of("trace.id", traces)),
+                                Map.of("range", Map.of("@timestamp", range(since.minusSeconds(5), to.plusSeconds(5)))))))));
+                JsonNode linked = request("POST", "/" + SECURITY_INDEX + "/_search", securityBody, Duration.ofSeconds(8));
+                if (linked.path("timed_out").asBoolean() || linked.path("_shards").path("failed").asInt() > 0)
+                    throw new ServiceUnavailableException("Trace evidence is partial; no scan decision was made.");
+                List<ScanEvidence> securityRefs = new ArrayList<>();
+                for (JsonNode hit : linked.path("hits").path("hits")) {
+                    JsonNode source = hit.path("_source");
+                    String trace = source.has("trace.id") ? source.path("trace.id").asText() : source.path("trace").path("id").asText();
+                    String index = hit.path("_index").asText(), id = hit.path("_id").asText();
+                    if (traces.contains(trace) && !index.isBlank() && index.length() <= 255 && !id.isBlank() && id.length() <= 256)
+                        securityRefs.add(new ScanEvidence(index, id, trace));
+                }
+                candidates = candidates.stream().map(candidate -> {
+                    List<ScanEvidence> refs = new ArrayList<>(candidate.evidence());
+                    var owned = candidate.evidence().stream().map(ScanEvidence::traceId).collect(java.util.stream.Collectors.toSet());
+                    securityRefs.stream().filter(ref -> owned.contains(ref.traceId())).limit(100).forEach(refs::add);
+                    return new IpScanCandidate(candidate.sourceIp(), candidate.distinctPaths(), candidate.errors(), List.copyOf(refs));
+                }).toList();
             }
             return candidates;
         } catch (ServiceUnavailableException exception) {
@@ -239,7 +283,12 @@ public class SiemElasticGateway {
         }
     }
 
-    public record IpScanCandidate(String sourceIp, int distinctPaths, long errors) { }
+    public record ScanEvidence(String index, String id, String traceId) { }
+    public record IpScanCandidate(String sourceIp, int distinctPaths, long errors, List<ScanEvidence> evidence) {
+        public IpScanCandidate(String sourceIp, int distinctPaths, long errors) {
+            this(sourceIp, distinctPaths, errors, List.of());
+        }
+    }
 
     String securityQuery(String accountId, String sourceIp,
                          LocalDateTime from, LocalDateTime to, int size) throws Exception {

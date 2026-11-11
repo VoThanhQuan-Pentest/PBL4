@@ -79,4 +79,51 @@ class SiemElasticGatewayTest {
                 .contains("source.geo.country_name", "flare.source_ip_scope")
                 .doesNotContain("cookie", "password", "url.original", "body");
     }
+    @Test
+    void scanRequiresConfirmedUnmatched404AndRetainsRealEvidence() throws Exception {
+        SiemElasticGateway tested = org.mockito.Mockito.spy(gateway);
+        var response = objectMapper.readTree("""
+                {"_shards":{"failed":0},"aggregations":{"by_ip":{"buckets":[
+                  {"key":"203.0.113.9","paths":{"value":20},"errors":{"doc_count":20},
+                   "evidence":{"hits":{"hits":[{"_index":"logs-nginx.access-lab","_id":"doc-1",
+                    "_source":{"trace":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}}},
+                  {"key":"203.0.113.10","paths":{"value":19},"errors":{"doc_count":100}}
+                ]}}}
+                """);
+        org.mockito.Mockito.doReturn(response).when(tested).request(org.mockito.ArgumentMatchers.eq("POST"),
+                org.mockito.ArgumentMatchers.endsWith("/_search"), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        var security = objectMapper.readTree("""
+                {"hits":{"hits":[
+                  {"_index":"logs-flare.security-lab","_id":"actor-evidence","_source":{"trace.id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+                  {"_index":"logs-flare.security-lab","_id":"same-ip-other-account","_source":{"trace.id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+                ]}}
+                """);
+        org.mockito.Mockito.doReturn(security).when(tested).request(org.mockito.ArgumentMatchers.eq("POST"),
+                org.mockito.ArgumentMatchers.eq("/logs-flare.security-lab/_search"), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        var result = tested.endpointScanCandidates(LocalDateTime.of(2026,11,11,0,0), LocalDateTime.of(2026,11,11,0,1));
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().evidence().getFirst().traceId()).isEqualTo("a".repeat(32));
+        assertThat(result.getFirst().evidence()).extracting(SiemElasticGateway.ScanEvidence::id)
+                .containsExactly("doc-1", "actor-evidence").doesNotContain("same-ip-other-account");
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(tested).request(org.mockito.ArgumentMatchers.eq("POST"),
+                org.mockito.ArgumentMatchers.eq("/logs-nginx.access-lab/_search"), body.capture(), org.mockito.ArgumentMatchers.any());
+        var filters = objectMapper.readTree(body.getValue()).path("query").path("bool").path("filter");
+        assertThat(filters.findValues("http.response.status_code")).hasSize(1);
+        assertThat(filters.findValue("http.response.status_code").asInt()).isEqualTo(404);
+        assertThat(filters.findValue("flare.request.scan_eligible").asText()).isEqualTo("true");
+    }
+
+    @Test
+    void partialScanEvidenceCannotMakeADecision() throws Exception {
+        SiemElasticGateway tested = org.mockito.Mockito.spy(gateway);
+        org.mockito.Mockito.doReturn(objectMapper.readTree("{\"_shards\":{\"failed\":1}}"))
+                .when(tested).request(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tested.endpointScanCandidates(
+                LocalDateTime.of(2026,11,11,0,0), LocalDateTime.of(2026,11,11,0,1)))
+                .isInstanceOf(com.flarefitness.backend.exception.ServiceUnavailableException.class)
+                .hasMessageContaining("partial");
+    }
+
 }

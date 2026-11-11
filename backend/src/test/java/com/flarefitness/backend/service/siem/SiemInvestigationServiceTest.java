@@ -38,6 +38,25 @@ class SiemInvestigationServiceTest {
         assertThat(service.summary("case").firstObservedAt()).isNull();assertThat(service.summary("case",true).firstObservedAt()).isEqualTo(at);
         assertThat(service.queue(List.of(incident)).getFirst().firstObservedAt()).isNull();assertThat(service.queue(List.of(incident),true).getFirst().firstObservedAt()).isEqualTo(at);
     }
+    @Test
+    @SuppressWarnings("unchecked")
+    void sharedIpDoesNotChooseOneActorAndNamesUseOnlyDirectImmutableIds() {
+        var incident=mock(SiemDtos.Incident.class);when(incident.id()).thenReturn("shared");
+        var scope=new SiemWorkspaceService.EvidenceScope(incident,new SiemEvidenceService.Filter(
+                LocalDateTime.now().minusHours(1),LocalDateTime.now(),null,null,"203.0.113.9",null,50),Set.of("logs-flare.security-lab\nref"),Set.of(),false);
+        when(workspace.scope("shared",50)).thenReturn(scope);
+        var actors=new SiemEvidenceService.ValueGroup(List.of(
+                new SiemEvidenceService.ObservedValue("account-id-1","logs-flare.security-lab","ref1"),
+                new SiemEvidenceService.ObservedValue("account-id-2","logs-flare.security-lab","ref2")),false);
+        when(evidence.aggregateBatch(anyMap())).thenReturn(Map.of("shared",new SiemEvidenceService.Aggregate(Map.of("user.id",actors),"AVAILABLE")));
+        when(jdbc.query(eq("SELECT username FROM tbl_nguoi_dung WHERE id=?"),any(RowMapper.class),eq("account-id-1"))).thenReturn(List.of("ai_eval_normal"));
+        when(jdbc.query(eq("SELECT username FROM tbl_nguoi_dung WHERE id=?"),any(RowMapper.class),eq("account-id-2"))).thenReturn(List.of("ai_eval_review"));
+        var result=service.queue(List.of(incident)).getFirst().observed().get("actor.user.name");
+        assertThat(result.values()).extracting(SiemEvidenceService.ObservedValue::value).containsExactly("ai_eval_normal","ai_eval_review");
+        assertThat(result.values().get(1).id()).isEqualTo("ref2");
+        verify(jdbc,never()).query(contains("source_ip"),any(RowMapper.class),any(Object[].class));
+    }
+
     @SuppressWarnings("unchecked")
     void workflowNotes(int count){
         when(jdbc.query(anyString(),any(RowMapper.class),any(),any())).thenAnswer(call->{

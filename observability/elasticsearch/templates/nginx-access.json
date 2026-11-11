@@ -45,7 +45,7 @@
         "user_agent": { "properties": { "original": { "type": "keyword", "ignore_above": 2048 } } },
         "event": { "properties": { "duration": { "type": "long" }, "outcome": { "type": "keyword" } } },
         "nginx": { "properties": { "upstream": { "properties": { "status_code": { "type": "keyword" }, "response_time": { "type": "keyword" } } } } },
-        "flare": { "properties": { "detection": { "properties": { "type": { "type": "keyword" }, "severity": { "type": "keyword" }, "reason": { "type": "keyword" } } }, "source_ip_scope": { "type": "keyword" } } }
+        "flare": { "properties": { "request": { "properties": { "endpoint_category": { "type": "keyword" }, "denial_reason": { "type": "keyword" }, "scan_eligible": { "type": "keyword" } } }, "detection": { "properties": { "type": { "type": "keyword" }, "severity": { "type": "keyword" }, "reason": { "type": "keyword" } } }, "source_ip_scope": { "type": "keyword" } } }
       }
     }
   },

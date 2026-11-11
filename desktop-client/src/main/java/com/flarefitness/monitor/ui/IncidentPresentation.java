@@ -12,6 +12,20 @@ public final class IncidentPresentation {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     private IncidentPresentation() { }
 
+    public static String endpoint(Map<String, SiemModels.ObservedGroup> observed) {
+        var paths = observed.get("url.path");
+        if (paths == null || paths.values().isEmpty()) return "Chưa ghi nhận";
+        String path = paths.values().stream().map(SiemModels.ObservedValue::value)
+                .filter(java.util.Objects::nonNull).map(value -> value.split("[?#]", 2)[0])
+                .filter(value -> value.startsWith("/")).distinct().collect(java.util.stream.Collectors.joining(", "));
+        if (path.isBlank()) return "Chưa ghi nhận";
+        var methods = observed.get("http.request.method");
+        String method = methods == null ? "" : methods.values().stream().map(SiemModels.ObservedValue::value)
+                .filter(value -> value != null && value.matches("GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT"))
+                .distinct().collect(java.util.stream.Collectors.joining(", "));
+        return (method.isBlank() ? "" : method + " · ") + path + (paths.hasMore() ? " …" : "");
+    }
+
     public static String scenario(SiemModels.Incident incident) { return scenario(incident, Map.of()); }
 
     public static String scenario(SiemModels.Incident incident, Map<String, SiemModels.ObservedGroup> observed) {

@@ -86,13 +86,14 @@ public class SiemEvidenceService {
                         referenced ? "EVENT_REFERENCE" : linked ? "SERVER_VERIFIED_EVENT_ID" : "IP_ACCOUNT_TIME_WINDOW")));
                 lastSort = hit.path("sort");
             }
+            boolean partial = response.path("timed_out").asBoolean() || response.path("_shards").path("failed").asInt() > 0;
             String next = null;
-            if (content.size() == filter.size() && lastSort != null && lastSort.isArray()) {
+            if (!partial && content.size() == filter.size() && lastSort != null && lastSort.isArray()) {
                 next = UUID.randomUUID().toString();
                 cursors.put(next, new Cursor(filter, incidentId, pit, lastSort, System.currentTimeMillis() + 120_000,cursorOwner(),scope));
             } else elastic.closePointInTime(pit);
             if(token!=null)cursors.remove(token);
-            return new Page(content, next, "AVAILABLE");
+            return new Page(content, next, partial ? "PARTIAL" : "AVAILABLE");
         } catch (ServiceUnavailableException failure) {
             if(pit!=null)elastic.closePointInTime(pit);
             if(token!=null)cursors.remove(token);
@@ -140,7 +141,7 @@ public class SiemEvidenceService {
     /** Controlled runtime fields support both historical text and new ECS mappings, without rewriting either. */
     public Aggregate aggregate(Filter filter,Set<String> refs,Set<String> ids) {
         validate(filter);if(!elastic.isEnabled())return new Aggregate(Map.of(),"DISABLED");
-        var fields=List.of("source.ip","source.port","destination.ip","destination.port","server.ip","server.port","user.id","user.name","target.user.id","session.pseudonym","observer.type","event.action","event.outcome","http.response.status_code","event.reason","error.message","message","flare.detection.type","url.path");
+        var fields=List.of("source.ip","source.port","destination.ip","destination.port","server.ip","server.port","user.id","user.name","target.user.id","session.pseudonym","observer.type","event.action","event.outcome","http.response.status_code","event.reason","error.message","message","flare.detection.type","http.request.method","url.path","server.address");
         var runtime=new LinkedHashMap<String,Object>();var aggs=new LinkedHashMap<String,Object>();
         for(int i=0;i<fields.size();i++){
             String key="investigation_"+i;String field=fields.get(i);
@@ -173,7 +174,7 @@ public class SiemEvidenceService {
         });
         if(filters.isEmpty())return result;
         if(!elastic.isEnabled()){filters.keySet().forEach(id->result.put(id,new Aggregate(Map.of(),"DISABLED")));return result;}
-        var fields=List.of("source.ip","destination.ip","server.ip","user.id","user.name","target.user.id","flare.detection.type","url.path");
+        var fields=List.of("source.ip","destination.ip","server.ip","user.id","user.name","target.user.id","flare.detection.type","http.request.method","url.path","server.address");
         var runtime=new LinkedHashMap<String,Object>();var aggs=new LinkedHashMap<String,Object>();
         for(int i=0;i<fields.size();i++){
             String key="queue_"+i,field=fields.get(i);

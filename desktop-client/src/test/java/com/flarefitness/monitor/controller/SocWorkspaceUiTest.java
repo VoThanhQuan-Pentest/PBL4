@@ -30,7 +30,8 @@ class SocWorkspaceUiTest {
                     List<String> options=new ArrayList<>();root.lookupAll(".combo-box").forEach(n->((ComboBox<?>)n).getItems().forEach(item->options.add(item.toString())));
                     assertFalse(options.stream().anyMatch(s->s.contains("My tier")||s.contains("Both tiers")));
                     assertTrue(options.stream().anyMatch(s->s.contains("ELK + AI")));assertTrue(root.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast).anyMatch(b->b.getText().contains("Khoảng thời gian")));
-                    var table=(TableView<?>)WorkspaceInteractionTest.field(controller,"incidentTable");assertEquals(9,table.getColumns().size());
+                    var table=(TableView<?>)WorkspaceInteractionTest.field(controller,"incidentTable");assertEquals(10,table.getColumns().size());
+                    assertEquals("Endpoint",table.getColumns().get(4).getText());assertEquals("Tài khoản",table.getColumns().get(6).getText());
                     assertEquals("IP nguồn",table.getColumns().get(3).getText());assertEquals("Nguồn phát hiện",table.getColumns().get(2).getText());
                     for(int[] size:new int[][]{{1366,768},{1920,1080}}){stage.setWidth(size[0]);stage.setHeight(size[1]);root.applyCss();root.layout();WorkspaceInteractionTest.snapshot(root,"soc-workspace-"+role.replace(" ","")+"-"+size[0]);}
                 }finally{controller.dispose();stage.close();}return null;
