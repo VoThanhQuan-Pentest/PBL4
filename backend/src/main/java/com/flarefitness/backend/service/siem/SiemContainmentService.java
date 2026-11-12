@@ -160,8 +160,8 @@ public class SiemContainmentService {
     }
     private User actor(Authentication authentication) {
         if (authentication==null || !(authentication.getPrincipal() instanceof CurrentUserPrincipal p)
-                || !Set.of("ROLE_ADMIN","ROLE_SOC_L2").contains(CurrentUserPrincipal.toAuthority(p.getUser().getRole())))
-            throw new AccessDeniedException("SOC L2 or Admin required.");
+                || !Set.of("ROLE_ADMIN","ROLE_SOC").contains(CurrentUserPrincipal.toAuthority(p.getUser().getRole())))
+            throw new AccessDeniedException("SOC or Admin required.");
         return p.getUser();
     }
     private static void validateReason(String reason) {

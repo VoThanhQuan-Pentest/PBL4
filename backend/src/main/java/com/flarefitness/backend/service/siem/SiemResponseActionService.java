@@ -57,12 +57,12 @@ public class SiemResponseActionService {
     public SiemDtos.SessionRevocationResult revokeCustomerSessions(
             String incidentId, SiemDtos.RevokeSessions request, Authentication authentication) {
         if (!(authentication != null && authentication.getPrincipal() instanceof CurrentUserPrincipal principal)) {
-            throw new AccessDeniedException("Chi SOC L2 duoc xu ly phien khach hang.");
+            throw new AccessDeniedException("Chi SOC duoc xu ly phien khach hang.");
         }
         User actor = principal.getUser();
         String authority = CurrentUserPrincipal.toAuthority(actor.getRole());
-        if (!"ROLE_SOC_L2".equals(authority) && !"ROLE_ADMIN".equals(authority)) {
-            throw new AccessDeniedException("Chi SOC L2 duoc thu hoi phien khach hang.");
+        if (!"ROLE_SOC".equals(authority) && !"ROLE_ADMIN".equals(authority)) {
+            throw new AccessDeniedException("Chi SOC duoc thu hoi phien khach hang.");
         }
         SiemResponseAction prior = actionRepository.findByRequestId(request.requestId()).orElse(null);
         if (prior != null) {

@@ -104,7 +104,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/sync/app/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/promo-hunt/campaigns/*/claim").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/reviews").authenticated()
-                        .requestMatchers("/api/siem/**").hasAnyAuthority("ROLE_ADMIN", "ROLE_SOC_L1", "ROLE_SOC_L2")
+                        .requestMatchers("/api/siem/**").hasAnyAuthority("ROLE_ADMIN", "ROLE_SOC")
                         .requestMatchers(HttpMethod.GET, "/api/reviews", "/api/reviews/page").hasAnyAuthority("ROLE_ADMIN", "ROLE_STAFF")
                         .requestMatchers(HttpMethod.PATCH, "/api/reviews/*").hasAnyAuthority("ROLE_ADMIN", "ROLE_STAFF")
                         .requestMatchers(HttpMethod.DELETE, "/api/reviews/*").hasAnyAuthority("ROLE_ADMIN", "ROLE_STAFF")

@@ -59,7 +59,7 @@ class SiemIncidentServiceTest {
         var page = new com.flarefitness.backend.dto.common.PageResponse<>(java.util.List.of(original, original), 0, 50, 2, 1, false);
         var enriched = service.includeAssignedAnalysts(page);
         assertThat(enriched.content()).allSatisfy(item -> {
-            assertThat(item.assignedAnalyst()).isEqualTo(new SiemDtos.AssignedAnalyst("James", "SOC_L1"));
+            assertThat(item.assignedAnalyst()).isEqualTo(new SiemDtos.AssignedAnalyst("James", "SOC"));
             assertThat(item.queueTier()).isEqualTo(IncidentQueueTier.L2);
         });
         org.mockito.Mockito.verify(users, org.mockito.Mockito.times(1)).findAnalystIdentities(java.util.List.of("analyst-1"));
@@ -68,7 +68,7 @@ class SiemIncidentServiceTest {
         assertThat(json.valueToTree(original).has("assigned_analyst")).isFalse();
         var identity = json.valueToTree(enriched.content().getFirst()).path("assigned_analyst");
         assertThat(identity.size()).isEqualTo(2); assertThat(identity.path("name").asText()).isEqualTo("James");
-        assertThat(identity.path("role").asText()).isEqualTo("SOC_L1");
+        assertThat(identity.path("role").asText()).isEqualTo("SOC");
     }
 
     @Test
@@ -147,21 +147,24 @@ class SiemIncidentServiceTest {
     }
 
     @Test
-    void l1CannotClaimL2OrCloseHighIncident() {
+    void socCanClaimAndCloseCaseFromFormerHigherQueue() {
         SiemIncident incident = incident();
         incident.setQueueTier(IncidentQueueTier.L2);
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
-        assertThatThrownBy(() -> service.transitionIncident("inc-1",
-                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLAIM, null, null), auth()))
-                .isInstanceOf(AccessDeniedException.class);
+        when(incidents.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        incident.setQueueTier(IncidentQueueTier.L1);
-        incident.setStatus(IncidentStatus.IN_PROGRESS);
-        incident.setAssigneeUserId("analyst-1");
-        assertThatThrownBy(() -> service.transitionIncident("inc-1",
+        SiemDtos.Incident claimed = service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLAIM, null, null), auth("SOC"));
+        assertThat(claimed.status()).isEqualTo(IncidentStatus.IN_PROGRESS);
+        assertThat(claimed.assigneeUserId()).isEqualTo("analyst-1");
+
+        incident.setResponseVerifiedAt(LocalDateTime.now());
+        incident.setRecoveryVerifiedAt(LocalDateTime.now());
+        incident.setResponseVerificationVersion(1L);
+        SiemDtos.Incident closed = service.transitionIncident("inc-1",
                 new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLOSE,
-                        "Confirmed account takeover", IncidentConclusion.TRUE_POSITIVE), auth()))
-                .isInstanceOf(AccessDeniedException.class);
+                        "Confirmed account takeover", IncidentConclusion.TRUE_POSITIVE), auth("SOC"));
+        assertThat(closed.status()).isEqualTo(IncidentStatus.CLOSED);
     }
 
     @Test
@@ -176,7 +179,7 @@ class SiemIncidentServiceTest {
 
         SiemDtos.Incident result = service.transitionIncident("inc-1",
                 new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLOSE,
-                        "Confirmed by timeline review", IncidentConclusion.TRUE_POSITIVE), auth("SOC L2"));
+                "Confirmed by timeline review", IncidentConclusion.TRUE_POSITIVE), auth("SOC"));
 
         assertThat(result.status()).isEqualTo(IncidentStatus.CLOSED);
         assertThat(result.conclusion()).isEqualTo(IncidentConclusion.TRUE_POSITIVE);
@@ -187,9 +190,9 @@ class SiemIncidentServiceTest {
         SiemIncident incident=incident();incident.setQueueTier(IncidentQueueTier.L2);incident.setStatus(IncidentStatus.IN_PROGRESS);incident.setAssigneeUserId("analyst-1");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
         var request=new SiemDtos.TransitionIncident(1L,SiemDtos.TransitionAction.CLOSE,"Confirmed after response checks",IncidentConclusion.TRUE_POSITIVE);
-        assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC L2"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
+        assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
         incident.setResponseVerifiedAt(LocalDateTime.now());incident.setRecoveryVerifiedAt(LocalDateTime.now());incident.setResponseVerificationVersion(0L);
-        assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC L2"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
+        assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
     }
 
     @Test

@@ -34,8 +34,7 @@ public class AdminService {
     private static final int LEGACY_LIST_LIMIT = 100;
     private static final String ROLE_ADMIN = "Quan tri vien";
     private static final String ROLE_STAFF = "Nhan vien";
-    private static final String ROLE_SOC_L1 = "SOC L1";
-    private static final String ROLE_SOC_L2 = "SOC L2";
+    private static final String ROLE_SOC = "SOC";
     private static final String ROLE_CUSTOMER = "Khach hang";
     private static final String STATUS_ACTIVE = "Hoat dong";
     private static final String STATUS_DELETED = "Da xoa";
@@ -322,8 +321,7 @@ public class AdminService {
         return switch (normalizeRole(role)) {
             case ROLE_ADMIN -> "user-admin-";
             case ROLE_STAFF -> "user-staff-";
-            case ROLE_SOC_L1 -> "user-soc-l1-";
-            case ROLE_SOC_L2 -> "user-soc-l2-";
+            case ROLE_SOC -> "user-soc-";
             default -> "user-customer-";
         };
     }
@@ -336,13 +334,12 @@ public class AdminService {
         if (normalized.contains("nhan vien") || normalized.contains("staff")) {
             return ROLE_STAFF;
         }
-        if (normalized.equals("soc l2") || normalized.equals("role soc l2")) {
-            return ROLE_SOC_L2;
+        if (normalized.equals("soc")) {
+            return ROLE_SOC;
         }
-        if (normalized.equals("soc l1") || normalized.equals("role soc l1")
-                || normalized.contains("analyst") || normalized.contains("chuyen vien an ninh")
-                || normalized.contains("chuyen vien bao mat")) {
-            return ROLE_SOC_L1;
+        if (java.util.Set.of("soc l1", "role soc l1", "soc l2", "role soc l2", "analyst",
+                "security analyst", "chuyen vien an ninh", "chuyen vien bao mat").contains(normalized)) {
+            throw new BadRequestException("Vai tro SOC cu da duoc gop. Hay chon SOC.");
         }
         return ROLE_CUSTOMER;
     }

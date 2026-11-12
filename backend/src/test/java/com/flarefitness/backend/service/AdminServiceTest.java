@@ -1,11 +1,14 @@
 package com.flarefitness.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.flarefitness.backend.entity.Customer;
 import com.flarefitness.backend.entity.User;
+import com.flarefitness.backend.dto.admin.AdminUserRequest;
+import com.flarefitness.backend.exception.BadRequestException;
 import com.flarefitness.backend.repository.CustomerRepository;
 import com.flarefitness.backend.repository.OrderRepository;
 import com.flarefitness.backend.repository.UserRepository;
@@ -71,6 +74,16 @@ class AdminServiceTest {
         assertThat(response.content()).hasSize(1);
         assertThat(response.content().get(0).sdt()).isEqualTo("0900000000");
         assertThat(response.hasNext()).isTrue();
+    }
+
+    @Test
+    void rejectsRetiredSocRoleNamesInsteadOfCreatingAnotherOrCustomerRole() {
+        for (String retired : List.of("SOC L1", "SOC L2", "Security analyst", "Chuyen vien an ninh")) {
+            var request = new AdminUserRequest("SOC User", "soc-user-test", "soc@example.test", null,
+                    retired, "Hoat dong", "Strong#Password1");
+            assertThatThrownBy(() -> adminService.createUser(request)).isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("Hay chon SOC");
+        }
     }
 
     private User user() {

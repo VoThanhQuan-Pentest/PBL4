@@ -994,7 +994,7 @@ public class SiemPreventionService {
             throw new AccessDeniedException("SOC authentication required.");
         }
         String authority = CurrentUserPrincipal.toAuthority(principal.getUser().getRole());
-        if (!Set.of("ROLE_ADMIN", "ROLE_SOC_L1", "ROLE_SOC_L2").contains(authority)) {
+        if (!Set.of("ROLE_ADMIN", "ROLE_SOC").contains(authority)) {
             throw new AccessDeniedException("SOC role required.");
         }
         return principal.getUser().getId();
@@ -1004,8 +1004,8 @@ public class SiemPreventionService {
         String id = actor(authentication);
         CurrentUserPrincipal principal = (CurrentUserPrincipal) authentication.getPrincipal();
         String authority = CurrentUserPrincipal.toAuthority(principal.getUser().getRole());
-        if (!"ROLE_ADMIN".equals(authority) && !"ROLE_SOC_L2".equals(authority)) {
-            throw new AccessDeniedException("SOC L2 or Admin required.");
+        if (!"ROLE_ADMIN".equals(authority) && !"ROLE_SOC".equals(authority)) {
+            throw new AccessDeniedException("SOC or Admin required.");
         }
         return id;
     }

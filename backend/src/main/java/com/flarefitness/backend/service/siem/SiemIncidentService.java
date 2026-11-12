@@ -176,9 +176,7 @@ public class SiemIncidentService {
         int validSize = validSize(size);
         validateRange(from, to);
         String role = authentication == null ? null : actorAuthority(authentication);
-        IncidentQueueTier effectiveTier = queueTier != null ? queueTier
-                : "ROLE_SOC_L1".equals(role) ? IncidentQueueTier.L1
-                : "ROLE_SOC_L2".equals(role) ? IncidentQueueTier.L2 : null;
+        IncidentQueueTier effectiveTier = queueTier;
         String actorFilter = mine ? actorId(authentication) : null;
         String targetFilter = validatedUserId(targetUserId);
         String assigneeFilter = validatedUserId(assigneeUserId);
@@ -546,15 +544,14 @@ public class SiemIncidentService {
             throw new AccessDeniedException("Phien SOC khong hop le.");
         }
         String authority = CurrentUserPrincipal.toAuthority(principal.getUser().getRole());
-        if (!"ROLE_ADMIN".equals(authority) && !"ROLE_SOC_L1".equals(authority)
-                && !"ROLE_SOC_L2".equals(authority)) {
+        if (!"ROLE_ADMIN".equals(authority) && !"ROLE_SOC".equals(authority)) {
             throw new AccessDeniedException("Tai khoan khong co quyen SOC.");
         }
         return authority;
     }
 
     private boolean isHigherTier(String authority) {
-        return "ROLE_ADMIN".equals(authority) || "ROLE_SOC_L2".equals(authority);
+        return "ROLE_ADMIN".equals(authority) || "ROLE_SOC".equals(authority);
     }
 
     private int validPage(int page) {
