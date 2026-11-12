@@ -34,7 +34,6 @@ class AuthInvestigationIntegrationTest extends ContainerizedIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SiemAuthCorrelationService correlation;
     @Autowired SiemSecurityEventRepository events;
-    @Autowired AccountBehaviorAggregationWorker aggregation;
     User user(String role){var u=new User();String id="auth42-"+UUID.randomUUID().toString().substring(0,12);u.setId(id);u.setUsername(id);u.setPassword(encoder.encode("Integration#1"));u.setRole(role);u.setHoTen("Owned auth investigation integration");u.setEmail(id+"@example.test");u.setStatus("Hoat dong");u.setDeleted(false);u.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));return users.saveAndFlush(u);}
     String csrf()throws Exception{return json.readTree(http.perform(get("/api/auth/csrf")).andReturn().getResponse().getContentAsString()).path("token").asText();}
     String login(User user)throws Exception {String csrf=csrf();String cookie=http.perform(post("/api/auth/login").cookie(new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("username",user.getUsername(),"password","Integration#1")))).andExpect(status().isOk()).andReturn().getResponse().getHeader("Set-Cookie");return cookie.substring(cookie.indexOf("access_token=")+13,cookie.indexOf(';'));}
@@ -68,12 +67,21 @@ class AuthInvestigationIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(incident.get("first_seen")).isNotEqualTo(incident.get("last_seen"));
         assertThat(jdbc.queryForObject("SELECT severity FROM siem_incidents WHERE id=?",String.class,incident.get("id"))).isEqualTo("HIGH");
     }
-    @Test void newInvestigationEventsRemainVisibleWithoutChangingBaselineWindows(){
-        User target=user("CUSTOMER");LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);var e=new SiemSecurityEvent();e.setId(UUID.randomUUID().toString());e.setAuthRequestId(UUID.randomUUID().toString());e.setEventTimestamp(now.minusMinutes(30));e.setCreatedAt(e.getEventTimestamp());e.setEventType("AUTH_INVESTIGATION");e.setAction("OTP_CHECK");e.setOutcome("FAILURE");e.setActorUserId(target.getId());e.setTargetUserId(target.getId());e.setSourceIp("192.0.2.26");events.saveAndFlush(e);
-        var page=org.springframework.data.domain.PageRequest.of(0,100);
-        assertThat(events.findAccountWindow(target.getId(),now.minusHours(1),now,page).getContent()).isEmpty();
-        assertThat(events.findAccountEvidence(target.getId(),now.minusHours(1),now,page).getContent()).extracting(SiemSecurityEvent::getId).contains(e.getId());
-        aggregation.aggregatePendingAt(now.plusHours(1));
+    @Test void sensitiveChainUsesRawAuthEvidenceWithoutBehaviorWindows(){
+        User target=user("CUSTOMER");jdbc.update("UPDATE siem_auth_correlation_policy SET mode='ALERT',version=version+1 WHERE id=1");
+        LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);String session="1".repeat(64);
+        for(int i=0;i<3;i++)saveEvent(target,"AUTH","LOGIN","FAILURE",now.minusSeconds(100-i*10),"192.0.2.26",null,"auth");
+        saveEvent(target,"DOMAIN_ACTION","PASSWORD_RESET","SUCCESS",now.minusSeconds(70),null,null,"account");
+        saveEvent(target,"AUTH","LOGIN","SUCCESS",now.minusSeconds(60),"192.0.2.26",session,"auth");
+        saveEvent(target,"AUTH_INVESTIGATION","SENSITIVE_EXECUTE","ATTEMPT",now.minusSeconds(50),"192.0.2.26",session,"PASSWORD_CHANGE");
+        correlation.process();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_incidents WHERE target_user_id=? AND rule_id='AUTH_LOGIN_SENSITIVE_CHAIN'",Long.class,target.getId())).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_account_behavior_windows WHERE account_id=?",Long.class,target.getId())).isZero();
+    }
+    private void saveEvent(User actor,String type,String action,String outcome,LocalDateTime at,String ip,String session,String routeGroup){
+        var event=new SiemSecurityEvent();event.setId(UUID.randomUUID().toString());event.setAuthRequestId(UUID.randomUUID().toString());
+        event.setEventTimestamp(at);event.setCreatedAt(at);event.setEventType(type);event.setAction(action);event.setOutcome(outcome);
+        event.setActorUserId("FAILURE".equals(outcome)?null:actor.getId());event.setTargetUserId(actor.getId());event.setSourceIp(ip);
+        event.setSessionPseudonym(session);event.setUserAgentFamily("CHROMIUM");event.setRouteGroup(routeGroup);events.saveAndFlush(event);
     }
 }

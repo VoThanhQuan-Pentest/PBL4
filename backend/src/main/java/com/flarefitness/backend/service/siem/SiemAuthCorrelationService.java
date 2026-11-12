@@ -58,21 +58,9 @@ public class SiemAuthCorrelationService {
                     (r,n)->event(r),current.at().minusMinutes(30),current.at(),current.source(),current.target(),current.actor());
             boolean fixture=Boolean.TRUE.equals(jdbc.queryForObject("SELECT demo_label IS NOT NULL FROM siem_security_events WHERE id=?",Boolean.class,current.id()));
             if(fixture)continue;
-            var signals=AuthInvestigationRules.assess(current,rows,rows.size()<=10000,novelty(current));
+            var signals=AuthInvestigationRules.assess(current,rows,rows.size()<=10000);
             for(var signal:signals)record(signal,current,policy,now);
         }
-    }
-    private AuthInvestigationRules.Novelty novelty(AuthInvestigationRules.Event current){
-        if(current.actor()==null)return new AuthInvestigationRules.Novelty(false,false,false);
-        Long windows=jdbc.queryForObject("SELECT COUNT(DISTINCT window_start) FROM siem_account_behavior_windows WHERE account_id=? AND window_end<? AND window_start>=? AND event_count>0 AND demo_label='REAL' AND http_4xx_count=0 AND http_5xx_count=0 AND failed_login_count=0 AND sensitive_action_count=0 AND new_ip_flag=0 AND new_user_agent_flag=0 AND (risk_score IS NULL OR risk_score<30)",Long.class,current.actor(),current.at(),current.at().minusDays(14));
-        if(windows==null||windows<30)return new AuthInvestigationRules.Novelty(false,false,false);
-        // Novelty is relative to retained pre-session history, never to future/current-session events.
-        var login=jdbc.queryForList("SELECT event_timestamp,source_ip,user_agent_family FROM siem_security_events WHERE actor_user_id=? AND session_pseudonym=? AND action='LOGIN' AND outcome='SUCCESS' AND event_timestamp<=? ORDER BY event_timestamp LIMIT 1",current.actor(),current.session(),current.at());
-        if(login.isEmpty())return new AuthInvestigationRules.Novelty(false,false,false);
-        var row=login.getFirst();LocalDateTime before=UtcJdbcDateTimes.from(row.get("event_timestamp"));
-        Long ips=jdbc.queryForObject("SELECT COUNT(*) FROM siem_security_events WHERE actor_user_id=? AND event_timestamp>=? AND event_timestamp<? AND source_ip=?",Long.class,current.actor(),before.minusDays(14),before,row.get("source_ip"));
-        Long agents=jdbc.queryForObject("SELECT COUNT(*) FROM siem_security_events WHERE actor_user_id=? AND event_timestamp>=? AND event_timestamp<? AND user_agent_family=?",Long.class,current.actor(),before.minusDays(14),before,row.get("user_agent_family"));
-        return new AuthInvestigationRules.Novelty(true,row.get("source_ip")!=null&&ips!=null&&ips==0,row.get("user_agent_family")!=null&&agents!=null&&agents==0);
     }
     private void record(AuthInvestigationRules.Signal signal,AuthInvestigationRules.Event current,Policy policy,LocalDateTime now){
         String grouping=hash(signal.rule()+"|"+signal.group()+"|"+policy.version());

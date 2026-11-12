@@ -5,16 +5,15 @@ import java.util.*;
 
 /** Versioned investigation signals. No response side effects or signature strikes. */
 public final class AuthInvestigationRules {
-    public static final String VERSION="AUTH_INVESTIGATION_V1";
+    public static final String VERSION="AUTH_INVESTIGATION_V2_RULES_ONLY";
     public record Event(String id,String requestId,LocalDateTime at,String type,String action,String outcome,
             String actor,String target,String fingerprint,String keyId,String source,String ua,String session,String operation,String reason) {
         public String targetKey(){return target!=null?"user:"+target:fingerprint!=null&&keyId!=null?"fp:"+keyId+":"+fingerprint:null;}
         boolean failure(){return "LOGIN".equals(action)&&"FAILURE".equals(outcome);}
     }
-    public record Novelty(boolean ready,boolean sourceNew,boolean uaNew) { }
     public record Signal(String rule,String group,String severity,List<Event> evidence) { }
     private AuthInvestigationRules() { }
-    public static List<Signal> assess(Event current,List<Event> observations,boolean complete,Novelty novelty) {
+    public static List<Signal> assess(Event current,List<Event> observations,boolean complete) {
         if(!complete||current.requestId()==null)return List.of();
         Map<String,Event> distinct=new LinkedHashMap<>();
         observations.stream().filter(e->e.requestId()!=null&&!e.at().isAfter(current.at())&& !e.at().isBefore(current.at().minusMinutes(30)))
@@ -39,8 +38,7 @@ public final class AuthInvestigationRules {
             if(("SENSITIVE_ACTION_ATTEMPT".equals(current.type())||"SENSITIVE_EXECUTE".equals(current.action()))&&login.isPresent()){
                 var failures=ten.stream().filter(e->e.failure()&&Objects.equals(e.target(),current.actor())&&e.at().isBefore(login.get().at())).toList();
                 boolean reset=events.stream().anyMatch(e->"PASSWORD_RESET".equals(e.action())&&"SUCCESS".equals(e.outcome())&&current.actor().equals(e.target())&&e.at().isBefore(login.get().at()));
-                int flags=(novelty.ready()&&novelty.sourceNew()?1:0)+(novelty.ready()&&novelty.uaNew()?1:0)+(failures.size()>=3?1:0)+(reset?1:0);
-                if(flags>=2)signals.add(signal("AUTH_LOGIN_SENSITIVE_CHAIN",current.actor()+":"+current.session(),"MEDIUM",events.stream().filter(e->Objects.equals(e.actor(),current.actor())||Objects.equals(e.target(),current.actor())).toList(),current));
+                if(failures.size()>=3&&reset)signals.add(signal("AUTH_LOGIN_SENSITIVE_CHAIN",current.actor()+":"+current.session(),"MEDIUM",events.stream().filter(e->Objects.equals(e.actor(),current.actor())||Objects.equals(e.target(),current.actor())).toList(),current));
             }
             var account=fifteen.stream().filter(e->current.actor().equals(e.actor())&&e.session()!=null&&e.source()!=null&&e.ua()!=null&&("HTTP_REQUEST".equals(e.type())||"LOGIN".equals(e.action()))).toList();
             int switches=0;for(int i=1;i<account.size();i++)if(!account.get(i-1).session().equals(account.get(i).session()))switches++;
