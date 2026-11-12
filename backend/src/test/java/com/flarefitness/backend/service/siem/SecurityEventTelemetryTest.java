@@ -25,7 +25,7 @@ class SecurityEventTelemetryTest {
     void newHttpCaptureExportsOnlyBoundedServerFieldsWhileLegacyAndAuthStayAbsent() throws Exception {
         SiemSecurityEventRepository repository = mock(SiemSecurityEventRepository.class);
         SecurityEventService service = new SecurityEventService(repository, true);
-        var session = UebaSessionTelemetry.fromVerifiedClaims("customer-1", "4e86ad52-994e-4e6e-a39d-6bc9df3f8537",
+        var session = SecuritySessionContext.fromVerifiedClaims("customer-1", "4e86ad52-994e-4e6e-a39d-6bc9df3f8537",
                 Instant.now().minusSeconds(60)).orElseThrow();
         service.recordCustomerRequest("customer-1", "127.0.0.1", "GET", "/api/products/private-product-id",
                 404, "Firefox/128 agent-secret", EndpointCategory.PRODUCT_DETAIL, session);

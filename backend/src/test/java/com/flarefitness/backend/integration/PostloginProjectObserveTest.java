@@ -42,7 +42,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FLARE_POSTLOGIN_OBSERVE",matches="true")
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "server.address=127.0.0.1","siem.enabled=false","siem.ueba.enabled=false","siem.prevention.enabled=false",
-    "siem.postlogin.enabled=true","siem.security-events.enabled=true","siem.security-events.post-login-enabled=true",
+    "siem.postlogin.enabled=true","siem.security-events.enabled=true","siem.security-events.session-context-enabled=true",
     "management.health.mail.enabled=false","logging.level.AUDIT=OFF","siem.ueba.initial-delay-ms=7200000",
     "siem.security-events.output-file=/tmp/flare-project-observe-events.ndjson",
     "app.sensitive-action-confirmation.enabled=true",

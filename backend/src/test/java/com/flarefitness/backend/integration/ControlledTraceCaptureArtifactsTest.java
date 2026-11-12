@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -292,7 +292,7 @@ class ControlledTraceCaptureArtifactsTest {
         var event = base("source-event-" + status, timestamp);
         event.setEventType("HTTP_REQUEST"); event.setAction("API_REQUEST"); event.setOutcome(status >= 400 ? "FAILURE" : "SUCCESS");
         event.setRouteGroup("products"); event.setHttpMethod("GET"); event.setHttpStatus(status);
-        event.setTelemetryContractVersion(UebaSessionTelemetry.CONTRACT_VERSION); event.setEndpointCategory("PRODUCT_LIST");
+        event.setTelemetryContractVersion(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION); event.setEndpointCategory("PRODUCT_LIST");
         event.setSessionPseudonym(SESSION); event.setSessionIssuedAt(START.atOffset(ZoneOffset.UTC).toLocalDateTime());
         return event;
     }

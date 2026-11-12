@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -51,7 +51,7 @@ class SensitiveActionControlledCaptureArtifactsTest {
         assertThat(domain.has("http_status")).isFalse();
         assertThat(domain.path("event_timestamp").asText()).isEqualTo(START.plusMillis(900).toString());
         assertThat(rows.stream().filter(row -> "HTTP_REQUEST".equals(row.path("event_type").asText()))
-                .allMatch(row -> row.path("telemetry_contract_version").asInt() == UebaSessionTelemetry.CONTRACT_VERSION
+                .allMatch(row -> row.path("telemetry_contract_version").asInt() == SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION
                         && row.has("session_pseudonym") && row.has("session_issued_at"))).isTrue();
         assertThat(eventText).doesNotContain(SOURCE, PRIVATE, SCENARIO, "planned_cause", "expected_label", "BENIGN", "/api/", "jti");
         String ledgerText = Files.readString(output.resolve(SensitiveActionControlledCaptureArtifacts.ATTEMPTS_FILE));
@@ -94,7 +94,7 @@ class SensitiveActionControlledCaptureArtifactsTest {
         for (Consumer<SiemSecurityEvent> change : List.<Consumer<SiemSecurityEvent>>of(
                 event -> event.setSourceIp("127.0.0.1"), event -> event.setUserAgentFamily("FIREFOX"),
                 event -> event.setSessionPseudonym("c".repeat(64)), event -> event.setHttpMethod("PUT"),
-                event -> event.setTelemetryContractVersion(UebaSessionTelemetry.CONTRACT_VERSION))) {
+                event -> event.setTelemetryContractVersion(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION))) {
             List<SiemSecurityEvent> source = events(); change.accept(source.get(2)); rejected(source, attempts(), Set.of(PRIVATE));
         }
         List<SiemSecurityEvent> source = events(); source.get(0).setSessionPseudonym("c".repeat(64));
@@ -183,7 +183,7 @@ class SensitiveActionControlledCaptureArtifactsTest {
     private static SiemSecurityEvent http(String id, long millis, String method, int status, String session) {
         SiemSecurityEvent event = base(id, millis, "HTTP_REQUEST", "API_REQUEST", "profile");
         event.setSourceIp("127.0.0.1"); event.setUserAgentFamily("FIREFOX"); event.setHttpMethod(method); event.setHttpStatus(status);
-        event.setTelemetryContractVersion(UebaSessionTelemetry.CONTRACT_VERSION);
+        event.setTelemetryContractVersion(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION);
         event.setEndpointCategory("GET".equals(method) ? "PROFILE_READ" : "PROFILE_PASSWORD");
         event.setSessionPseudonym(session.repeat(64)); event.setSessionIssuedAt(START.atOffset(ZoneOffset.UTC).toLocalDateTime()); return event;
     }

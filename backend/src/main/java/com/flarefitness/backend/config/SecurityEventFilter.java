@@ -5,7 +5,7 @@ import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.security.JwtAuthenticationFilter;
 import com.flarefitness.backend.service.siem.EndpointCategory;
 import com.flarefitness.backend.service.siem.SecurityEventService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -46,7 +46,7 @@ public class SecurityEventFilter extends OncePerRequestFilter {
                                 request.getMethod(), request.getRequestURI(), response.getStatus(),
                                 request.getHeader("User-Agent"), endpointCategory(request, response.getStatus()),
                                 request.getAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE)
-                                        instanceof UebaSessionTelemetry session ? session : null);
+                                        instanceof SecuritySessionContext session ? session : null);
                     } catch (RuntimeException exception) {
                         LOGGER.warn("Security event persistence failed exceptionType={}",
                                 exception.getClass().getSimpleName());

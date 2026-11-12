@@ -127,7 +127,7 @@ public class AuthService {
         ipRateLimitService.recordSuccessfulLogin(ipAddress, username);
         LoginResponse response = issueLoginResponse(user);
         auditLogService.success("AUTH_LOGIN", user.getId(), user.getId(), "USER", user.getId());
-        if (securityEventService.isPostLoginEnabled()) {
+        if (securityEventService.isSessionContextEnabled()) {
             try {
                 securityEventService.recordSuccessfulLogin(user.getId(), ipAddress, userAgent,
                         jwtTokenService.extractSessionTelemetry(response.accessToken(), user.getId()).orElse(null));

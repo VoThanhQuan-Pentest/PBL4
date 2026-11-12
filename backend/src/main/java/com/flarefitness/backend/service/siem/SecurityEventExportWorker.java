@@ -122,14 +122,14 @@ public class SecurityEventExportWorker {
             if (value.getHttpStatus() != null) http.putObject("response").put("status_code", value.getHttpStatus());
         }
         boolean httpSession = "HTTP_REQUEST".equals(value.getEventType())
-                && Integer.valueOf(UebaSessionTelemetry.CONTRACT_VERSION).equals(value.getTelemetryContractVersion());
-        boolean postLoginSession = Integer.valueOf(UebaSessionTelemetry.POST_LOGIN_CONTRACT_VERSION)
+                && Integer.valueOf(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION).equals(value.getTelemetryContractVersion());
+        boolean postLoginSession = Integer.valueOf(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION)
                 .equals(value.getTelemetryContractVersion())
                 && (("AUTH".equals(value.getEventType()) && "LOGIN".equals(value.getAction()) && "SUCCESS".equals(value.getOutcome()))
                     || (java.util.Set.of("DOMAIN_ACTION", "SENSITIVE_ACTION_ATTEMPT").contains(value.getEventType())
                         && java.util.Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(value.getAction())));
         boolean investigationSession="AUTH_INVESTIGATION".equals(value.getEventType())&&value.getActorUserId()!=null
-                &&Integer.valueOf(UebaSessionTelemetry.POST_LOGIN_CONTRACT_VERSION).equals(value.getTelemetryContractVersion());
+                &&Integer.valueOf(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION).equals(value.getTelemetryContractVersion());
         if (httpSession || postLoginSession || investigationSession) {
             root.putObject("telemetry").putObject("contract").put("version", value.getTelemetryContractVersion());
             if (httpSession) EndpointCategory.fromStored(value.getEndpointCategory()).ifPresent(category ->

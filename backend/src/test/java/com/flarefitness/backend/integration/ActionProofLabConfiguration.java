@@ -10,7 +10,7 @@ import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.security.IpRateLimitService;
 import com.flarefitness.backend.security.JwtAuthenticationFilter;
 import com.flarefitness.backend.service.EmailOtpService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -80,7 +80,7 @@ class ActionProofLabConfiguration {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         Object session = request.getAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE);
         if (authentication == null || !(authentication.getPrincipal() instanceof CurrentUserPrincipal principal)
-                || !(session instanceof UebaSessionTelemetry metadata)) {
+                || !(session instanceof SecuritySessionContext metadata)) {
             throw new BadRequestException("Verified lab session required.");
         }
         var user = principal.getUser();

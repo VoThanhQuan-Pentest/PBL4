@@ -1,6 +1,6 @@
 package com.flarefitness.backend.security;
 
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -74,13 +74,13 @@ public class JwtTokenService {
     }
 
     /** Additive telemetry only; caller must finish allowlist/account checks before attaching it. */
-    public Optional<UebaSessionTelemetry> extractSessionTelemetry(String token, String actorId) {
+    public Optional<SecuritySessionContext> extractSessionTelemetry(String token, String actorId) {
         if (token == null || token.length() > 16_384) return Optional.empty();
         try {
             Claims claims = extractClaims(token);
             if (!java.util.Objects.equals(actorId, claims.get("user_id", String.class))) return Optional.empty();
             Date issuedAt = claims.getIssuedAt();
-            return UebaSessionTelemetry.fromVerifiedClaims(actorId, claims.getId(),
+            return SecuritySessionContext.fromVerifiedClaims(actorId, claims.getId(),
                     issuedAt == null ? null : issuedAt.toInstant());
         } catch (Exception invalidMetadata) {
             // Invalid/missing legacy metadata never changes authentication or leaks claim values.

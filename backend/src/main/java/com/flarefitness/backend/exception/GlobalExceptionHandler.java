@@ -24,17 +24,6 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler(PostloginActionException.class)
-    public ResponseEntity<ApiErrorResponse> handlePostloginAction(PostloginActionException exception) {
-        HttpStatus status = HttpStatus.valueOf(exception.status());
-        ApiErrorResponse base = build(status, exception.code(), exception.getMessage()).getBody();
-        ApiErrorResponse body = new ApiErrorResponse(base.timestamp(), base.status(), base.error(), base.message(),
-                base.code(), base.traceId(), exception.decisionId(), exception.retryAfterSeconds());
-        var response = ResponseEntity.status(status);
-        if (exception.retryAfterSeconds() != null) response.header("Retry-After", exception.retryAfterSeconds().toString());
-        return response.body(body);
-    }
-
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ResourceNotFoundException.class)

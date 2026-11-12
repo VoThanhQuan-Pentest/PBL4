@@ -24,7 +24,7 @@ public class SecurityEventService {
     private record RecordedAttempt(String id, String userId, String operation, String session) { }
 
     /** Server request attribute only; never accepts an event ID from the client. */
-    public static String recordedAttemptId(String userId, String operation, UebaSessionTelemetry session) {
+    public static String recordedAttemptId(String userId, String operation, SecuritySessionContext session) {
         if (session == null || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) return null;
         Object value = attributes.getRequest().getAttribute(RECORDED_ATTEMPT);
         if (!(value instanceof RecordedAttempt reference) || !reference.userId().equals(userId)
@@ -37,7 +37,7 @@ public class SecurityEventService {
     private SiemAuthTelemetry authTelemetry;
     private final SiemSecurityEventRepository repository;
     private final boolean enabled;
-    private final boolean postLoginEnabled;
+    private final boolean sessionContextEnabled;
 
     public SecurityEventService(SiemSecurityEventRepository repository,
                                 boolean enabled) {
@@ -47,14 +47,14 @@ public class SecurityEventService {
     @org.springframework.beans.factory.annotation.Autowired
     public SecurityEventService(SiemSecurityEventRepository repository,
                                 @Value("${siem.security-events.enabled:false}") boolean enabled,
-                                @Value("${siem.security-events.post-login-enabled:false}") boolean postLoginEnabled) {
+                                @Value("${siem.security-events.session-context-enabled:false}") boolean sessionContextEnabled) {
         this.repository = repository;
         this.enabled = enabled;
-        this.postLoginEnabled = postLoginEnabled;
+        this.sessionContextEnabled = sessionContextEnabled;
     }
 
     public boolean isEnabled() { return enabled; }
-    public boolean isPostLoginEnabled() { return enabled && postLoginEnabled; }
+    public boolean isSessionContextEnabled() { return enabled && sessionContextEnabled; }
 
     @Transactional
     public void recordAuth(String action, String outcome, String actorId,
@@ -75,20 +75,20 @@ public class SecurityEventService {
         if (!enabled) return;
         SiemSecurityEvent event = createEvent("DOMAIN_ACTION", action, "SUCCESS", actorId, targetId,
                 null, "account", null, null, null);
-        if (isPostLoginEnabled() && Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(action)
+        if (isSessionContextEnabled() && Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(action)
                 && java.util.Objects.equals(actorId, targetId)) {
-            attachPostLoginSession(event, currentRequestSession(actorId));
+            attachSessionContext(event, currentSessionContext(actorId));
         }
         repository.save(event);
     }
 
     /** The caller has issued and allowlisted this token after credential/account checks. */
     @Transactional
-    public void recordSuccessfulLogin(String actorId, String sourceIp, String userAgent, UebaSessionTelemetry session) {
+    public void recordSuccessfulLogin(String actorId, String sourceIp, String userAgent, SecuritySessionContext session) {
         if (!enabled) return;
         SiemSecurityEvent event = createEvent("AUTH", "LOGIN", "SUCCESS", actorId, actorId,
                 sourceIp, "auth", null, null, SecurityEventNormalizer.userAgentFamily(userAgent));
-        if (isPostLoginEnabled()) attachPostLoginSession(event, session);
+        if (isSessionContextEnabled()) attachSessionContext(event, session);
         repository.save(event);
     }
 
@@ -98,12 +98,12 @@ public class SecurityEventService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordSensitiveActionAttempt(String action, String actorId) {
-        if (!isPostLoginEnabled() || !Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(action)) return;
-        UebaSessionTelemetry session = currentRequestSession(actorId);
+        if (!isSessionContextEnabled() || !Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(action)) return;
+        SecuritySessionContext session = currentSessionContext(actorId);
         if (session == null) return; // Missing coverage is never invented from IP/trace/window.
         SiemSecurityEvent event = createEvent("SENSITIVE_ACTION_ATTEMPT", action, "ATTEMPT", actorId, actorId,
                 null, "account", null, null, null);
-        attachPostLoginSession(event, session);
+        attachSessionContext(event, session);
         if (event.getSessionPseudonym() != null) {
             repository.save(event);
             if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
@@ -117,10 +117,10 @@ public class SecurityEventService {
     public record RecordedExecution(String eventId,String userId,String operation,String session) { }
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void recordSensitiveExecution(String actor,String operation,String challenge,String requestId,String sourceIp) {
-        if(!isPostLoginEnabled()||!Set.of("PASSWORD_CHANGE","EMAIL_CHANGE").contains(operation))return;
-        var session=currentRequestSession(actor);if(session==null)return;
+        if(!isSessionContextEnabled()||!Set.of("PASSWORD_CHANGE","EMAIL_CHANGE").contains(operation))return;
+        var session=currentSessionContext(actor);if(session==null)return;
         var event=createEvent("AUTH_INVESTIGATION","SENSITIVE_EXECUTE","ATTEMPT",actor,actor,sourceIp,operation,null,null,null);
-        attachPostLoginSession(event,session);event.setChallengeReference(challenge);
+        attachSessionContext(event,session);event.setChallengeReference(challenge);
         if(requestId!=null&&requestId.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))event.setExecutionRequestId(requestId);
         repository.saveAndFlush(event);
         if(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes request)
@@ -136,7 +136,7 @@ public class SecurityEventService {
     public void recordSensitiveRejection(String actorId,String operation,String challenge,boolean otpFailure,String ip,String ua) {
         if(!enabled)return;
         var event=createEvent("AUTH_INVESTIGATION",otpFailure?"OTP_CHECK":"SENSITIVE_REJECTED","FAILURE",actorId,actorId,ip,"account",null,null,SecurityEventNormalizer.userAgentFamily(ua));
-        attachPostLoginSession(event,currentRequestSession(actorId));event.setChallengeReference(challenge);
+        attachSessionContext(event,currentSessionContext(actorId));event.setChallengeReference(challenge);
         event.setDenialReason(otpFailure?"OTP_INVALID":"SENSITIVE_ATTEMPT_REJECTED");
         event.setRouteGroup(operation);repository.save(event);
     }
@@ -146,20 +146,20 @@ public class SecurityEventService {
         var event=createEvent("AUTH_INVESTIGATION","SESSION_DENIED","DENIED",null,target,ip,"auth",null,401,SecurityEventNormalizer.userAgentFamily(ua));
         event.setDenialReason(reason);event.setRevocationReference(reference);repository.save(event);
     }
-    private UebaSessionTelemetry currentRequestSession(String actorId) {
+    private SecuritySessionContext currentSessionContext(String actorId) {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (actorId == null || authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof CurrentUserPrincipal principal)
                 || !actorId.equals(principal.getUser().getId())
                 || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) return null;
         Object value = attributes.getRequest().getAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE);
-        return value instanceof UebaSessionTelemetry session ? session : null;
+        return value instanceof SecuritySessionContext session ? session : null;
     }
 
-    private void attachPostLoginSession(SiemSecurityEvent event, UebaSessionTelemetry session) {
+    private void attachSessionContext(SiemSecurityEvent event, SecuritySessionContext session) {
         if (event.getActorUserId() == null || event.getActorUserId().isBlank() || session == null
                 || session.sessionIssuedAt().isAfter(event.getEventTimestamp())) return;
-        event.setTelemetryContractVersion(UebaSessionTelemetry.POST_LOGIN_CONTRACT_VERSION);
+        event.setTelemetryContractVersion(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION);
         event.setSessionPseudonym(session.sessionPseudonym());
         event.setSessionIssuedAt(session.sessionIssuedAt());
     }
@@ -178,13 +178,13 @@ public class SecurityEventService {
     @Transactional
     public void recordCustomerRequest(String actorId, String sourceIp, String method,
                                       String requestPath, int status, String userAgent,
-                                      EndpointCategory endpointCategory, UebaSessionTelemetry session) {
+                                      EndpointCategory endpointCategory, SecuritySessionContext session) {
         if (!enabled) return;
         String routeGroup = SecurityEventNormalizer.routeGroup(requestPath);
         if (routeGroup == null) return;
         SiemSecurityEvent event = createEvent("HTTP_REQUEST", "API_REQUEST", status >= 400 ? "FAILURE" : "SUCCESS",
                 actorId, null, sourceIp, routeGroup, method, status, SecurityEventNormalizer.userAgentFamily(userAgent));
-        event.setTelemetryContractVersion(UebaSessionTelemetry.CONTRACT_VERSION);
+        event.setTelemetryContractVersion(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION);
         event.setEndpointCategory((endpointCategory == null ? EndpointCategory.UNRESOLVED : endpointCategory).name());
         if (session != null && session.sessionIssuedAt().compareTo(event.getEventTimestamp()) <= 0) {
             event.setSessionPseudonym(session.sessionPseudonym());

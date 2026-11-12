@@ -21,9 +21,5 @@ public final class ActionConfirmationDtos {
                             Instant expiresAt, String policyId) { }
     public record Policy(boolean required, boolean contactAvailable, String policyId) { }
     public record Executed(String id, String operation, String state, boolean loginRequired,
-                           CurrentUserResponse profile, String decisionId) {
-        public Executed(String id, String operation, String state, boolean loginRequired, CurrentUserResponse profile) {
-            this(id, operation, state, loginRequired, profile, null);
-        }
-    }
+                           CurrentUserResponse profile) { }
 }

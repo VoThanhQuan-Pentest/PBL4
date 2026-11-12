@@ -6,7 +6,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.flarefitness.backend.entity.User;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +38,7 @@ class JwtSessionTelemetryTest {
         accept(token);
         MockHttpServletRequest request = filter(token);
         assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal()).isSameAs(principal);
-        UebaSessionTelemetry metadata = (UebaSessionTelemetry)
+        SecuritySessionContext metadata = (SecuritySessionContext)
                 request.getAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE);
         assertThat(metadata.sessionPseudonym()).matches("[0-9a-f]{64}");
         assertThat(metadata.sessionIssuedAt().toInstant(ZoneOffset.UTC)).isBeforeOrEqualTo(Instant.now());

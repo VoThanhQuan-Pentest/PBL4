@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
 import com.flarefitness.backend.service.siem.EndpointCategory;
 import com.flarefitness.backend.service.siem.SecurityEventNormalizer;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -124,7 +124,7 @@ final class ControlledTraceCaptureArtifacts {
                 require((event.getHttpStatus() >= 400 ? "FAILURE" : "SUCCESS").equals(event.getOutcome()),
                         "HTTP outcome/status mismatch");
                 require(SecurityEventNormalizer.REQUEST_GROUPS.contains(event.getRouteGroup()), "Bounded route group required");
-                require(Integer.valueOf(UebaSessionTelemetry.CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
+                require(Integer.valueOf(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
                         && EndpointCategory.fromStored(event.getEndpointCategory()).isPresent(), "Server endpoint contract required");
                 require(event.getSessionPseudonym() != null && event.getSessionPseudonym().matches("[a-f0-9]{64}")
                         && event.getSessionIssuedAt() != null && !event.getSessionIssuedAt().isAfter(event.getEventTimestamp()),

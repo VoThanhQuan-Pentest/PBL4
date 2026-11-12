@@ -2,24 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { confirmSensitiveAction } from './sensitive-action-confirmation.js';
 
 describe('sensitive action confirmation', () => {
-    it('shows a bounded hold countdown without replaying the mutation and requires a fresh challenge', async () => {
-        vi.useFakeTimers();
-        const input = { disabled: false };
-        const note = { setAttribute: vi.fn(), textContent: '' };
-        vi.stubGlobal('document', { createElement: () => note });
-        const form = { querySelectorAll: () => [input], append: vi.fn() };
-        const overlay = new EventTarget();
-        const held = Object.assign(new Error('Held'), { code: 'ACTION_TEMPORARILY_HELD', retryAfterSeconds: 2, decisionId: 'pld-test' });
-        const apiRequest = vi.fn().mockResolvedValueOnce({ required: true, contact_available: true }).mockRejectedValueOnce(held);
-        try {
-            await expect(confirmSensitiveAction({ apiRequest, operation: 'PASSWORD_CHANGE', payload: {}, form, overlay,
-                isAuthCurrent: () => true })).rejects.toBe(held);
-            expect(input.disabled).toBe(true);expect(note.textContent).toContain('2 giây');
-            await vi.advanceTimersByTimeAsync(2000);
-            expect(input.disabled).toBe(false);expect(note.textContent).toContain('OTP mới');
-            expect(apiRequest).toHaveBeenCalledTimes(2);
-        } finally { vi.useRealTimers();vi.unstubAllGlobals(); }
-    });
     const challenge = { id: 'server-id', operation: 'EMAIL_CHANGE', expires_at: '2099-01-01T00:00:00Z' };
     it('keeps the legacy path only when the server policy does not require confirmation', async () => {
         const apiRequest = vi.fn().mockResolvedValue({ required: false });

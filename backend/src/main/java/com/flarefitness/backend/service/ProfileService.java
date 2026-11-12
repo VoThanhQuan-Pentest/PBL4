@@ -211,7 +211,7 @@ public class ProfileService {
     }
 
     private void recordSensitiveAttempt(String action, String actorId) {
-        if (!securityEventService.isPostLoginEnabled()) return;
+        if (!securityEventService.isSessionContextEnabled()) return;
         try {
             securityEventService.recordSensitiveActionAttempt(action, actorId);
         } catch (RuntimeException exception) {

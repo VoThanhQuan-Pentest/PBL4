@@ -14,7 +14,7 @@ import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.security.JwtAuthenticationFilter;
 import com.flarefitness.backend.service.siem.EndpointCategory;
 import com.flarefitness.backend.service.siem.SecurityEventService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +41,7 @@ class SecurityEventFilterTelemetryTest {
         request.addHeader("X-Endpoint-Category", "PRIVILEGED");
         request.addHeader("X-Session-Pseudonym", "forged-secret");
         request.setAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE,
-                UebaSessionTelemetry.fromVerifiedClaims("customer-1", "4e86ad52-994e-4e6e-a39d-6bc9df3f8537",
+                SecuritySessionContext.fromVerifiedClaims("customer-1", "4e86ad52-994e-4e6e-a39d-6bc9df3f8537",
                         Instant.now().minusSeconds(60)).orElseThrow());
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
             // Attributes become available only once the MVC handler has actually matched.

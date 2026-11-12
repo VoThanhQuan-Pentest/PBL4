@@ -60,7 +60,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1", "siem.enabled=false", "siem.ueba.enabled=false",
         "siem.prevention.enabled=false", "siem.prevention.demo-enabled=false",
-        "siem.security-events.enabled=true", "siem.security-events.post-login-enabled=true",
+        "siem.security-events.enabled=true", "siem.security-events.session-context-enabled=true",
         "app.security.trusted-proxy-cidrs=", "logging.level.AUDIT=OFF", "management.health.mail.enabled=false"
 })
 class UebaPostLoginGroundTruthCaptureIntegrationTest extends ContainerizedIntegrationTest {

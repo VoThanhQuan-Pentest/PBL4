@@ -40,7 +40,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /** Isolated MySQL/Redis HTTP proof of the limited action guard; no live mail or model fits. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1", "siem.enabled=false", "siem.ueba.enabled=false", "siem.prevention.enabled=false",
-        "siem.security-events.enabled=true", "siem.security-events.post-login-enabled=true",
+        "siem.security-events.enabled=true", "siem.security-events.session-context-enabled=true",
         "management.health.mail.enabled=false", "logging.level.AUDIT=OFF", "siem.postlogin.enabled=true",
         "siem.postlogin.manifest-sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "siem.postlogin.operator-hold-file=/tmp/flare-postlogin-integration-hold.json",
@@ -175,7 +175,7 @@ class PostloginGuardIntegrationTest extends ContainerizedIntegrationTest {
             var action=actions.findById(c.path("id").asText()).orElseThrow();
             var issued=jdbc.queryForObject("SELECT session_issued_at FROM siem_security_events WHERE id=?",LocalDateTime.class,action.getObservedAttemptId());
             var actor=new SensitiveActionConfirmationService.Actor(user.getUsername(),user.getId(),user.getAuthVersion()==null?0:user.getAuthVersion(),
-                    new com.flarefitness.backend.service.siem.UebaSessionTelemetry(action.getSessionPseudonym(),issued));
+                    new com.flarefitness.backend.service.siem.SecuritySessionContext(action.getSessionPseudonym(),issued));
             String source=owner.localAddress.getHostAddress(),other="127.99.99.99";
             seedScan(user.getId(),other);
             cacheAbuse(source,"REAL",true);

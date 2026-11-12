@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
 import com.flarefitness.backend.service.siem.EndpointCategory;
 import com.flarefitness.backend.service.siem.SecurityEventNormalizer;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -158,7 +158,7 @@ final class ControlledOperationalCaptureArtifacts {
                         && (event.getHttpStatus() >= 400 ? "FAILURE" : "SUCCESS").equals(event.getOutcome()),
                         "Actual controlled GET status/outcome required");
                 require(SecurityEventNormalizer.REQUEST_GROUPS.contains(event.getRouteGroup())
-                        && Integer.valueOf(UebaSessionTelemetry.CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
+                        && Integer.valueOf(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
                         && EndpointCategory.fromStored(event.getEndpointCategory()).filter(EndpointCategory::isMatched).isPresent(),
                         "Server-resolved endpoint contract 3 required");
                 require(event.getSessionPseudonym() != null && event.getSessionPseudonym().matches("[a-f0-9]{64}")

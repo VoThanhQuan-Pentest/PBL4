@@ -4744,8 +4744,6 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const error = new Error(message);
             error.code = data?.code;
-            error.decisionId = data?.decision_id;
-            error.retryAfterSeconds = Number(data?.retry_after_seconds ?? response.headers.get('Retry-After'));
             error.httpStatus = response.status;
             error.responseReceived = true;
             throw error;

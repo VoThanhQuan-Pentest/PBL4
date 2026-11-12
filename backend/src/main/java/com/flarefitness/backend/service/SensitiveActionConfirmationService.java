@@ -10,8 +10,7 @@ import com.flarefitness.backend.exception.ResourceNotFoundException;
 import com.flarefitness.backend.repository.SensitiveActionConfirmationRepository;
 import com.flarefitness.backend.repository.UserRepository;
 import com.flarefitness.backend.security.IpRateLimitService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
-import com.flarefitness.backend.service.siem.PostloginDecisionService;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import com.flarefitness.backend.service.siem.SecurityEventService;
 import com.flarefitness.backend.exception.ActionConfirmationCodeException;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +34,7 @@ public class SensitiveActionConfirmationService {
     private com.flarefitness.backend.service.siem.SecurityEventService authInvestigationEvents;
 
     /** Immutable snapshot copied from verified authentication before acquiring DB locks. */
-    public record Actor(String username, String userId, long authVersion, UebaSessionTelemetry session) { }
+    public record Actor(String username, String userId, long authVersion, SecuritySessionContext session) { }
     private final UserRepository users;
     private final SensitiveActionConfirmationRepository actions;
     private final EmailOtpService otp;
@@ -45,17 +44,8 @@ public class SensitiveActionConfirmationService {
     private final AuditLogService audit;
     private final TransactionTemplate transactions;
     private final Clock clock;
-    private PostloginDecisionService postlogin;
 
     @Autowired
-    public SensitiveActionConfirmationService(UserRepository users, SensitiveActionConfirmationRepository actions,
-            EmailOtpService otp, ProfileService profiles, SensitiveActionPolicy policy,
-            IpRateLimitService rateLimits, AuditLogService audit, PlatformTransactionManager transactionManager,
-            PostloginDecisionService postlogin) {
-        this(users, actions, otp, profiles, policy, rateLimits, audit, transactionManager, Clock.systemUTC());
-        this.postlogin = postlogin;
-    }
-
     public SensitiveActionConfirmationService(UserRepository users, SensitiveActionConfirmationRepository actions,
             EmailOtpService otp, ProfileService profiles, SensitiveActionPolicy policy,
             IpRateLimitService rateLimits, AuditLogService audit, PlatformTransactionManager transactionManager) {
@@ -86,7 +76,6 @@ public class SensitiveActionConfirmationService {
                 && (request.password() == null || request.profile() != null)) {
             throw new BadRequestException("Chi duoc chuan bi mot thao tac hop le.");
         }
-        if (postlogin != null) postlogin.beforePrepare(actor, request.operation().name());
         SensitiveActionConfirmation action = transactions.execute(tx -> {
             User user = users.findByUsernameIgnoreCaseForUpdate(actor.username()).orElseThrow(this::missing);
             requireCurrentActor(actor, user);
@@ -140,7 +129,6 @@ public class SensitiveActionConfirmationService {
             if(observed!=null&&actor.userId().equals(observed.getUserId())&&actor.session().sessionPseudonym().equals(observed.getSessionPseudonym()))
                 try{authInvestigationEvents.recordSensitiveExecution(actor.userId(),observed.getOperation(),id,request==null?null:request.requestId(),sourceIp);}catch(RuntimeException telemetryFailure){/* Missing observation cannot alter the accepted guard. */}
         }
-        var ticket = postlogin == null ? null : postlogin.beforeExecute(actor, id, request == null ? null : request.requestId(), sourceIp);
         try {
             return transactions.execute(tx -> {
             // Stable lock order: account first, then challenge. All profile
@@ -158,9 +146,8 @@ public class SensitiveActionConfirmationService {
             }
             boolean password = "PASSWORD_CHANGE".equals(action.getOperation());
             if ("COMMITTED".equals(action.getState())) {
-                if (postlogin != null) postlogin.replayedCommitted(ticket);
                 return new ActionConfirmationDtos.Executed(id, action.getOperation(), "COMMITTED", password,
-                        password ? null : profiles.getProfile(actor.username()), ticket == null ? null : ticket.id());
+                        password ? null : profiles.getProfile(actor.username()));
             }
             if (!"PENDING".equals(action.getState()) || !action.getExpiresAt().isAfter(now())
                     || !Objects.equals(version(user), action.getAuthVersion())
@@ -169,7 +156,6 @@ public class SensitiveActionConfirmationService {
                 throw new ConflictException("Tai khoan hoac yeu cau da thay doi/het han. Hay tao yeu cau moi.");
             }
             if (request == null) throw new BadRequestException("Can ma xac nhan thao tac.");
-            if (postlogin != null) postlogin.enforceInsideTransaction(ticket, actor, action);
             otp.verifySensitiveActionOtp(action.getContactEmail(), scope(action), accountScope(user.getId()), request.confirmationCode());
             if (!action.getExpiresAt().isAfter(now())) throw new ConflictException("Yeu cau da het han trong khi xac nhan. Hay tao yeu cau moi.");
             com.flarefitness.backend.dto.auth.CurrentUserResponse profile = null;
@@ -184,17 +170,11 @@ public class SensitiveActionConfirmationService {
             if (!action.getExpiresAt().isAfter(now())) throw new ConflictException("Yeu cau da het han truoc khi hoan tat. Du lieu khong duoc luu.");
             action.setState("COMMITTED"); action.setCompletedAt(now());
             scrub(action); actions.saveAndFlush(action);
-            if (postlogin != null) postlogin.committed(ticket);
             audit.success("SENSITIVE_ACTION_CONFIRMED:" + action.getPolicyId(), user.getId(), user.getId(),
                     action.getOperation(), action.getId());
-            return new ActionConfirmationDtos.Executed(id, action.getOperation(), "COMMITTED", password, profile, ticket == null ? null : ticket.id());
+            return new ActionConfirmationDtos.Executed(id, action.getOperation(), "COMMITTED", password, profile);
         });
         } catch (RuntimeException failure) {
-            if (postlogin != null && ticket != null) {
-                // The business transaction has rolled back before failure accounting is persisted.
-                var action = actions.findById(id).orElse(null);
-                if (action != null) postlogin.failed(ticket, actor, action.getOperation(), failure instanceof ActionConfirmationCodeException);
-            }
             if(authInvestigationEvents!=null){
                 var rejected=actions.findById(id).orElse(null);
                 if(rejected!=null)try{authInvestigationEvents.recordSensitiveRejection(actor.userId(),rejected.getOperation(),id,failure instanceof ActionConfirmationCodeException,null,null);}catch(RuntimeException telemetryFailure){/* Existing guard remains authoritative; coverage is visible through the outbox. */}

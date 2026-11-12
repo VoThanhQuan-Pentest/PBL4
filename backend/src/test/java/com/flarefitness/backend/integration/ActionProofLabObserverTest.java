@@ -10,7 +10,7 @@ import com.flarefitness.backend.dto.profile.ChangePasswordRequest;
 import com.flarefitness.backend.entity.User;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.security.JwtAuthenticationFilter;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,7 +25,7 @@ class ActionProofLabObserverTest {
     @Test void proofBackendFailureDoesNotRejectOrRewriteTheExistingBusinessRequest() {
         var request = new MockHttpServletRequest(); request.addHeader(ActionProofLabConfiguration.HEADER, "a".repeat(43));
         request.setAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE,
-                new UebaSessionTelemetry("b".repeat(64), LocalDateTime.of(2026, 10, 19, 0, 0)));
+                new SecuritySessionContext("b".repeat(64), LocalDateTime.of(2026, 10, 19, 0, 0)));
         var user = new User(); user.setId("owned"); user.setAuthVersion(0L);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new CurrentUserPrincipal(user), null));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));

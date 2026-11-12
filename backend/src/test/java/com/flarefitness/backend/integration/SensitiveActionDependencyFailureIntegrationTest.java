@@ -156,7 +156,7 @@ class SensitiveActionDependencyFailureIntegrationTest extends SensitiveActionCon
     @Test @Timeout(120)
     void failedBehaviorTelemetryDoesNotBypassTheMandatoryProof() throws Exception {
         captureMail();var user=fixture("confirmation-worker-fault");
-        when(events.isPostLoginEnabled()).thenReturn(true);
+        when(events.isSessionContextEnabled()).thenReturn(true);
         doThrow(new IllegalStateException("controlled behavior dependency outage")).when(events).recordSensitiveActionAttempt(anyString(),anyString());
         try(var owner=new Client()) {
             login(owner,user);

@@ -5,7 +5,7 @@ import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.security.JwtAuthenticationFilter;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.service.SensitiveActionConfirmationService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
@@ -41,7 +41,7 @@ public class ActionConfirmationController {
     private SensitiveActionConfirmationService.Actor actor(Authentication authentication, HttpServletRequest request) {
         Object metadata = request.getAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE);
         if (!(authentication.getPrincipal() instanceof CurrentUserPrincipal principal)
-                || !(metadata instanceof UebaSessionTelemetry session)) return null;
+                || !(metadata instanceof SecuritySessionContext session)) return null;
         var user = principal.getUser();
         return new SensitiveActionConfirmationService.Actor(authentication.getName(), user.getId(),
                 user.getAuthVersion() == null ? 0L : user.getAuthVersion(), session);

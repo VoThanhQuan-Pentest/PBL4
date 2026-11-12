@@ -17,7 +17,7 @@ import com.flarefitness.backend.exception.ConflictException;
 import com.flarefitness.backend.repository.SensitiveActionConfirmationRepository;
 import com.flarefitness.backend.repository.UserRepository;
 import com.flarefitness.backend.security.IpRateLimitService;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.time.*;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +35,7 @@ class SensitiveActionConfirmationServiceTest {
     final AuditLogService audit = mock(AuditLogService.class);
     final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
     final Clock clock = Clock.fixed(Instant.parse("2026-10-20T00:00:00Z"), ZoneOffset.UTC);
-    final UebaSessionTelemetry session = new UebaSessionTelemetry("a".repeat(64), LocalDateTime.parse("2026-10-19T23:00:00"));
+    final SecuritySessionContext session = new SecuritySessionContext("a".repeat(64), LocalDateTime.parse("2026-10-19T23:00:00"));
     User user;
     SensitiveActionConfirmationService service;
 
@@ -65,7 +65,7 @@ class SensitiveActionConfirmationServiceTest {
         when(actions.findForUpdate(a.getId())).thenReturn(Optional.of(a));
         return a;
     }
-    private SensitiveActionConfirmationService.Actor actor(UebaSessionTelemetry metadata) {
+    private SensitiveActionConfirmationService.Actor actor(SecuritySessionContext metadata) {
         return new SensitiveActionConfirmationService.Actor("owner", "lab-a", 3L, metadata);
     }
     private ActionConfirmationDtos.ExecuteRequest code() { return new ActionConfirmationDtos.ExecuteRequest("123456", null); }
@@ -123,7 +123,7 @@ class SensitiveActionConfirmationServiceTest {
 
     @Test void differentSessionCannotUseEvenCorrectOtp() {
         var action = pending();
-        var other = new UebaSessionTelemetry("b".repeat(64), session.sessionIssuedAt());
+        var other = new SecuritySessionContext("b".repeat(64), session.sessionIssuedAt());
         assertThatThrownBy(() -> service.execute(actor(other), action.getId(), code())).isInstanceOf(ConflictException.class);
         verify(otp, never()).verifySensitiveActionOtp(any(), any(), any(), any());
     }

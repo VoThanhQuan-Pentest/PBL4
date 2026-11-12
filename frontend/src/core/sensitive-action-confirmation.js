@@ -8,9 +8,6 @@ export async function confirmSensitiveAction(options) {
             if (closed) throw new Error('Đã hủy xác nhận. Thao tác chưa được gửi để thực hiện.');
             return options.isAuthCurrent();
         } });
-    } catch (error) {
-        if (error.code === 'ACTION_TEMPORARILY_HELD') showTemporaryHold(options.form, options.overlay, error);
-        throw error;
     } finally {
         options.overlay?.removeEventListener('overlay:close', markClosed);
     }
@@ -63,30 +60,6 @@ async function confirmPreparedAction({ apiRequest, operation, payload, form, ove
             confirmation.release();
         }
     }
-}
-
-/** No automatic mutation retry after a hold; a fresh challenge is required when it ends. */
-function showTemporaryHold(form, overlay, error) {
-    if (!form || !overlay) return;
-    const seconds = Number(error.retryAfterSeconds);
-    const until = Date.now() + Math.max(1, Math.min(600, Number.isFinite(seconds) ? seconds : 600)) * 1000;
-    const note = document.createElement('p'); note.setAttribute('role', 'alert');
-    const controls = [...form.querySelectorAll('input, button, select, textarea')].map(e => [e, e.disabled]);
-    controls.forEach(([element]) => { element.disabled = true; });
-    form.append(note);
-    const finish = () => {
-        clearInterval(timer); overlay.removeEventListener('overlay:close', finish);
-        controls.forEach(([element, disabled]) => { element.disabled = disabled; });
-    };
-    const update = () => {
-        const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-        note.textContent = left > 0
-            ? `Thao tác tạm dừng ${left} giây. OTP vẫn bắt buộc. Có thể liên hệ SOC với mã ${error.decisionId || 'trên thông báo'}.`
-            : 'Đã hết thời gian tạm dừng. Hãy gửi lại biểu mẫu để tạo yêu cầu và OTP mới.';
-        if (left === 0) finish();
-    };
-    const timer = setInterval(update, 1000);
-    overlay.addEventListener('overlay:close', finish, { once: true }); update();
 }
 
 function requestInlineCode({ form, overlay, challenge, target, previousError }) {

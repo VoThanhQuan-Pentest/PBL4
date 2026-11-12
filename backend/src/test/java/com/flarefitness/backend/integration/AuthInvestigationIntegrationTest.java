@@ -22,7 +22,7 @@ import org.springframework.mock.web.MockCookie;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest(properties={"siem.enabled=false","siem.security-events.enabled=true","siem.security-events.post-login-enabled=true",
+@SpringBootTest(properties={"siem.enabled=false","siem.security-events.enabled=true","siem.security-events.session-context-enabled=true",
     "siem.auth.correlation.initial-delay-ms=3600000","siem.ueba.initial-delay-ms=3600000","siem.postlogin.enabled=false",
     "app.security.login.max-attempts-per-minute=100","app.security.login.max-account-attempts-per-minute=100"})
 @AutoConfigureMockMvc

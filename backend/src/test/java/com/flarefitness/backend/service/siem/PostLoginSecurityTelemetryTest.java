@@ -27,7 +27,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 class PostLoginSecurityTelemetryTest {
     private final SiemSecurityEventRepository repository = mock(SiemSecurityEventRepository.class);
     private final SecurityEventService events = new SecurityEventService(repository, true, true);
-    private final UebaSessionTelemetry session = UebaSessionTelemetry.fromVerifiedClaims("customer-1",
+    private final SecuritySessionContext session = SecuritySessionContext.fromVerifiedClaims("customer-1",
             "4e86ad52-994e-4e6e-a39d-6bc9df3f8537", Instant.now().minusSeconds(60)).orElseThrow();
     @TempDir Path output;
 
@@ -81,7 +81,7 @@ class PostLoginSecurityTelemetryTest {
         request.removeAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE);
         events.recordSensitiveActionAttempt("PASSWORD_CHANGE", "customer-1");
         request.setAttribute(JwtAuthenticationFilter.SESSION_TELEMETRY_REQUEST_ATTRIBUTE,
-                new UebaSessionTelemetry("b".repeat(64), session.sessionIssuedAt().plusDays(1)));
+                new SecuritySessionContext("b".repeat(64), session.sessionIssuedAt().plusDays(1)));
         events.recordSensitiveActionAttempt("PASSWORD_CHANGE", "customer-1");
         verifyNoInteractions(repository);
     }
@@ -89,7 +89,7 @@ class PostLoginSecurityTelemetryTest {
     @Test void experimentalCaptureIsDisabledByDefaultAndRetainsLegacySemantics() {
         verifiedRequest();
         var legacy = new SecurityEventService(repository, true);
-        assertThat(legacy.isPostLoginEnabled()).isFalse();
+        assertThat(legacy.isSessionContextEnabled()).isFalse();
         legacy.recordSensitiveActionAttempt("PASSWORD_CHANGE", "customer-1");
         verifyNoInteractions(repository);
         legacy.recordDomainAction("PASSWORD_CHANGE", "customer-1", "customer-1");

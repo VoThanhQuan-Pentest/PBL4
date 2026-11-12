@@ -69,7 +69,7 @@ public class SiemAuthCorrelationService {
         // Novelty is relative to retained pre-session history, never to future/current-session events.
         var login=jdbc.queryForList("SELECT event_timestamp,source_ip,user_agent_family FROM siem_security_events WHERE actor_user_id=? AND session_pseudonym=? AND action='LOGIN' AND outcome='SUCCESS' AND event_timestamp<=? ORDER BY event_timestamp LIMIT 1",current.actor(),current.session(),current.at());
         if(login.isEmpty())return new AuthInvestigationRules.Novelty(false,false,false);
-        var row=login.getFirst();LocalDateTime before=PostloginDecisionService.dateTime(row.get("event_timestamp"));
+        var row=login.getFirst();LocalDateTime before=UtcJdbcDateTimes.from(row.get("event_timestamp"));
         Long ips=jdbc.queryForObject("SELECT COUNT(*) FROM siem_security_events WHERE actor_user_id=? AND event_timestamp>=? AND event_timestamp<? AND source_ip=?",Long.class,current.actor(),before.minusDays(14),before,row.get("source_ip"));
         Long agents=jdbc.queryForObject("SELECT COUNT(*) FROM siem_security_events WHERE actor_user_id=? AND event_timestamp>=? AND event_timestamp<? AND user_agent_family=?",Long.class,current.actor(),before.minusDays(14),before,row.get("user_agent_family"));
         return new AuthInvestigationRules.Novelty(true,row.get("source_ip")!=null&&ips!=null&&ips==0,row.get("user_agent_family")!=null&&agents!=null&&agents==0);

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
 import com.flarefitness.backend.service.siem.EndpointCategory;
 import com.flarefitness.backend.service.siem.SecurityEventNormalizer;
-import com.flarefitness.backend.service.siem.UebaSessionTelemetry;
+import com.flarefitness.backend.service.siem.SecuritySessionContext;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -156,7 +156,7 @@ final class SensitiveActionControlledCaptureArtifacts {
                             && (("GET".equals(event.getHttpMethod()) && Integer.valueOf(200).equals(event.getHttpStatus()))
                             || ("PUT".equals(event.getHttpMethod()) && Integer.valueOf(204).equals(event.getHttpStatus()))),
                             "Actual bounded password/profile HTTP telemetry required");
-                    require(Integer.valueOf(UebaSessionTelemetry.CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
+                    require(Integer.valueOf(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION).equals(event.getTelemetryContractVersion())
                             && EndpointCategory.fromStored(event.getEndpointCategory()).isPresent()
                             && ("GET".equals(event.getHttpMethod()) ? "PROFILE_READ" : "PROFILE_PASSWORD")
                                 .equals(event.getEndpointCategory()), "Server endpoint metadata required");

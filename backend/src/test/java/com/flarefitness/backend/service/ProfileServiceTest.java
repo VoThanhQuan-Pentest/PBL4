@@ -77,7 +77,7 @@ class ProfileServiceTest {
     @Test void sensitiveAttemptPrecedesPasswordMutationAndCompletedAction() {
         User user = new User(); user.setId("user-a"); user.setUsername("customer-a"); user.setPassword("old-hash");
         when(userRepository.findByUsernameIgnoreCaseForUpdate("customer-a")).thenReturn(Optional.of(user));
-        when(securityEventService.isPostLoginEnabled()).thenReturn(true);
+        when(securityEventService.isSessionContextEnabled()).thenReturn(true);
         when(authService.passwordMatches("current", user)).thenReturn(true);
         when(passwordEncoder.encode("NewPassword1!")).thenReturn("new-hash");
         profileService.changePassword("customer-a", new com.flarefitness.backend.dto.profile.ChangePasswordRequest(
@@ -92,7 +92,7 @@ class ProfileServiceTest {
     @Test void failedPasswordValidationStillObservesAttemptWithoutACompletedAction() {
         User user = new User(); user.setId("user-a"); user.setUsername("customer-a");
         when(userRepository.findByUsernameIgnoreCaseForUpdate("customer-a")).thenReturn(Optional.of(user));
-        when(securityEventService.isPostLoginEnabled()).thenReturn(true);
+        when(securityEventService.isSessionContextEnabled()).thenReturn(true);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> profileService.changePassword("customer-a",
                 new com.flarefitness.backend.dto.profile.ChangePasswordRequest("current", "new", "different")))
                 .isInstanceOf(com.flarefitness.backend.exception.BadRequestException.class);
