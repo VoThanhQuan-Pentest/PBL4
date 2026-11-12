@@ -80,14 +80,17 @@ public class PostloginDecisionService {
                     try {
                         var list=json.readTree(row.getString("account_allowlist_json"));
                         Set<String> accounts=new HashSet<>();
-                        if (!list.isArray() || list.size()>3) throw new IllegalArgumentException();
+                        String mode=row.getString("mode");
+                        if (!Set.of("OFF","OBSERVE","ENFORCE_LIMITED").contains(mode)) throw new IllegalArgumentException();
+                        // Multiple demo clients may observe decisions without expanding enforcement.
+                        // Validate the configured mode before any operator-hold downgrade to OBSERVE.
+                        int accountLimit="OBSERVE".equals(mode)?8:3;
+                        if (!list.isArray() || list.size()>accountLimit) throw new IllegalArgumentException();
                         for (var id:list) {
                             if (!id.isTextual() || !id.asText().matches("[A-Za-z0-9_-]{1,64}")) throw new IllegalArgumentException();
                             accounts.add(id.asText());
                         }
-                        String mode=row.getString("mode");
-                        if (!Set.of("OFF","OBSERVE","ENFORCE_LIMITED").contains(mode)
-                                || !PostloginDecisionPolicy.MODEL.equals(row.getString("model_version"))) throw new IllegalArgumentException();
+                        if (!PostloginDecisionPolicy.MODEL.equals(row.getString("model_version"))) throw new IllegalArgumentException();
                         if ("ENFORCE_LIMITED".equals(mode) && (operatorHeld()
                                 || !expectedManifest.matches("[a-f0-9]{64}")
                                 || !expectedManifest.equals(row.getString("model_manifest_sha256")))) mode="OBSERVE";
