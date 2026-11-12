@@ -60,12 +60,12 @@ class SiemIncidentServiceTest {
         var enriched = service.includeAssignedAnalysts(page);
         assertThat(enriched.content()).allSatisfy(item -> {
             assertThat(item.assignedAnalyst()).isEqualTo(new SiemDtos.AssignedAnalyst("James", "SOC"));
-            assertThat(item.queueTier()).isEqualTo(IncidentQueueTier.L2);
         });
         org.mockito.Mockito.verify(users, org.mockito.Mockito.times(1)).findAnalystIdentities(java.util.List.of("analyst-1"));
         var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
                 .setPropertyNamingStrategy(com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
         assertThat(json.valueToTree(original).has("assigned_analyst")).isFalse();
+        assertThat(json.valueToTree(original).has("queue_tier")).isFalse();
         var identity = json.valueToTree(enriched.content().getFirst()).path("assigned_analyst");
         assertThat(identity.size()).isEqualTo(2); assertThat(identity.path("name").asText()).isEqualTo("James");
         assertThat(identity.path("role").asText()).isEqualTo("SOC");
@@ -88,49 +88,51 @@ class SiemIncidentServiceTest {
         incident.setAssigneeUserId("other-analyst");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
 
-        assertThatThrownBy(() -> service.updateIncident("inc-1",
-                new SiemDtos.UpdateIncident(0L, IncidentStatus.IN_PROGRESS, null, null, null), auth()))
+        assertThatThrownBy(() -> service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(0L, SiemDtos.TransitionAction.CLAIM, null, null), auth()))
                 .isInstanceOf(ConflictException.class);
-        assertThatThrownBy(() -> service.updateIncident("inc-1",
-                new SiemDtos.UpdateIncident(1L, IncidentStatus.IN_PROGRESS, null, null, null), auth()))
+        assertThatThrownBy(() -> service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLAIM, null, null), auth()))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("analyst khac");
+                .hasMessageContaining("khong con");
     }
 
     @Test
     void closingRequiresConclusionAndNote() {
         SiemIncident incident = incident();
+        incident.setStatus(IncidentStatus.IN_PROGRESS);
+        incident.setAssigneeUserId("analyst-1");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
 
-        assertThatThrownBy(() -> service.updateIncident("inc-1",
-                new SiemDtos.UpdateIncident(1L, IncidentStatus.CLOSED,
-                        IncidentConclusion.UNREVIEWED, "checked", null), auth()))
+        assertThatThrownBy(() -> service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLOSE,
+                        "checked", IncidentConclusion.UNREVIEWED), auth()))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.updateIncident("inc-1",
-                new SiemDtos.UpdateIncident(1L, IncidentStatus.CLOSED,
-                        IncidentConclusion.TRUE_POSITIVE, " ", null), auth()))
+        assertThatThrownBy(() -> service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.CLOSE,
+                        " ", IncidentConclusion.TRUE_POSITIVE), auth()))
                 .isInstanceOf(BadRequestException.class);
     }
 
     @Test
-    void reopeningMovesClosedIncidentToInProgressAndClearsConclusion() {
+    void reopeningMovesClosedIncidentToNewAndClearsConclusionAndAssignee() {
         SiemIncident incident = incident();
         incident.setStatus(IncidentStatus.CLOSED);
         incident.setConclusion(IncidentConclusion.TRUE_POSITIVE);
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
         when(incidents.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        SiemDtos.Incident result = service.updateIncident("inc-1",
-                new SiemDtos.UpdateIncident(1L, IncidentStatus.IN_PROGRESS,
-                        IncidentConclusion.UNREVIEWED, "New evidence", true), auth());
+        SiemDtos.Incident result = service.transitionIncident("inc-1",
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.REOPEN,
+                        "New evidence", null), auth());
 
-        assertThat(result.status()).isEqualTo(IncidentStatus.IN_PROGRESS);
+        assertThat(result.status()).isEqualTo(IncidentStatus.NEW);
         assertThat(result.conclusion()).isEqualTo(IncidentConclusion.UNREVIEWED);
-        assertThat(result.assigneeUserId()).isEqualTo("analyst-1");
+        assertThat(result.assigneeUserId()).isNull();
     }
 
     @Test
-    void l1EscalationReleasesIncidentIntoL2Queue() {
+    void socCanReturnAnAssignedCaseToTheSharedQueue() {
         SiemIncident incident = incident();
         incident.setStatus(IncidentStatus.IN_PROGRESS);
         incident.setAssigneeUserId("analyst-1");
@@ -138,10 +140,9 @@ class SiemIncidentServiceTest {
         when(incidents.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         SiemDtos.Incident result = service.transitionIncident("inc-1",
-                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.ESCALATE,
-                        "Multiple independent signals", null), auth());
+                new SiemDtos.TransitionIncident(1L, SiemDtos.TransitionAction.UNCLAIM,
+                        "Analyst workload changed", null), auth("SOC"));
 
-        assertThat(result.queueTier()).isEqualTo(IncidentQueueTier.L2);
         assertThat(result.status()).isEqualTo(IncidentStatus.NEW);
         assertThat(result.assigneeUserId()).isNull();
     }

@@ -31,6 +31,32 @@ public class SiemWorkspaceService {
     }
     public record EvidenceScope(SiemDtos.Incident incident,SiemEvidenceService.Filter filter,Set<String> references,Set<String> eventIds,boolean fixture) { }
     @Transactional(readOnly=true)
+    public boolean evidenceConfirmsCustomerTarget(String incidentId,String targetUserId) {
+        if (incidentId == null || targetUserId == null) return false;
+        var incident=workflow.incidentProjection(incidentId);
+        if (!targetUserId.equals(incident.targetUserId())
+                || incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE")) return false;
+        if (incident.origin()==IncidentOrigin.CORRELATION) {
+            Long count=jdbc.queryForObject("""
+                SELECT COUNT(DISTINCT e.id) FROM siem_auth_findings f
+                JOIN siem_auth_finding_events fe ON fe.finding_id=f.id
+                JOIN siem_security_events e ON e.id=fe.event_id
+                WHERE f.incident_id=? AND e.target_user_id=?
+                  AND e.event_type IN ('AUTH','AUTH_INVESTIGATION','DOMAIN_ACTION')
+                """,Long.class,incidentId,targetUserId);
+            return count!=null&&count>0;
+        }
+        if (incident.origin()!=IncidentOrigin.MANUAL) return false;
+        for (var reference:jdbc.query("SELECT elastic_index,elastic_id FROM siem_evidence_refs WHERE incident_id=?",
+                (r,n)->new Reference(r.getString(1),r.getString(2)),incidentId)) {
+            var source=evidence.fetch(reference.index(),reference.id()).path("_source");
+            String target=source.path("target").path("user").path("id").asText();
+            if(target.isBlank())target=source.path("user").path("id").asText();
+            if(targetUserId.equals(target))return true;
+        }
+        return false;
+    }
+    @Transactional(readOnly=true)
     public EvidenceScope scope(String id,int size) {
         if(size<1 || size>100)throw new BadRequestException("Evidence page size must be 1–100.");
         var incident=workflow.incidentProjection(id);

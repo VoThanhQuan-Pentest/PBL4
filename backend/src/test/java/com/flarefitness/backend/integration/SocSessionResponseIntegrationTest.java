@@ -11,13 +11,15 @@ import com.flarefitness.backend.entity.User;
 import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
 import com.flarefitness.backend.entity.siem.SiemIncident;
+import com.flarefitness.backend.entity.siem.IncidentNature;
+import com.flarefitness.backend.entity.siem.SiemSecurityEvent;
 import com.flarefitness.backend.repository.UserRepository;
 import com.flarefitness.backend.repository.siem.SiemIncidentRepository;
 import com.flarefitness.backend.repository.siem.SiemResponseActionRepository;
+import com.flarefitness.backend.repository.siem.SiemSecurityEventRepository;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.service.AuthService;
 import com.flarefitness.backend.service.siem.SiemResponseActionService;
@@ -33,6 +35,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(properties = {
         "app.security.login.max-attempts-per-minute=100",
@@ -43,17 +46,19 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
     @Autowired private UserRepository users;
     @Autowired private SiemIncidentRepository incidents;
     @Autowired private SiemResponseActionRepository actions;
+    @Autowired private SiemSecurityEventRepository securityEvents;
+    @Autowired private JdbcTemplate jdbc;
     @Autowired private PasswordEncoder passwords;
     @Autowired private AuthService authService;
     @Autowired private SiemResponseActionService responseActions;
     @Autowired private MockMvc mockMvc;
 
     @Test
-    void onlyAssignedL2CanRevokeAndOldCustomerJwtStopsWorking() throws Exception {
+    void onlyAssignedSocCanRevokeWithDirectAuthEvidenceAndOldCustomerJwtStopsWorking() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         User customer = user("customer-" + suffix, "customer_" + suffix, "Khach hang");
-        User l1 = user("l1-" + suffix, "l1_" + suffix, "SOC L1");
-        User l2 = user("l2-" + suffix, "l2_" + suffix, "SOC L2");
+        User soc = user("soc-" + suffix, "soc_" + suffix, "SOC");
+        User otherSoc = user("soc-other-" + suffix, "soc_other_" + suffix, "SOC");
         String oldToken = authService.login(new LoginRequest(customer.getUsername(), "Integration#1"),
                 "127.0.0.1").accessToken();
         mockMvc.perform(get("/api/auth/me").cookie(new MockCookie("access_token", oldToken)))
@@ -65,8 +70,8 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
         incident.setServiceId("flare-web");
         incident.setRuleId("FLARE_UEBA_ACCOUNT_ANOMALY");
         incident.setSourceIp("203.0.113.55");
-        incident.setQueueTier(IncidentQueueTier.L2);
-        incident.setOrigin(IncidentOrigin.UEBA);
+        incident.setOrigin(IncidentOrigin.CORRELATION);
+        incident.setNature(IncidentNature.SECURITY_DETECTION);
         incident.setTargetUserId(customer.getId());
         incident.setBucketStart(LocalDateTime.now(ZoneOffset.UTC).minusHours(1));
         incident.setTitle("Suspected customer account takeover");
@@ -78,7 +83,7 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
         incident.setMissingData(false);
         incident.setStatus(IncidentStatus.IN_PROGRESS);
         incident.setConclusion(IncidentConclusion.UNREVIEWED);
-        incident.setAssigneeUserId(l2.getId());
+        incident.setAssigneeUserId(soc.getId());
         incident.setManualInvestigateOverride(false);
         incident.setAlertCount(1);
         incident.setDistinctRuleCount(1);
@@ -87,18 +92,29 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
         incident.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         incident.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
         incidents.saveAndFlush(incident);
+        LocalDateTime eventAt=LocalDateTime.now(ZoneOffset.UTC);
+        String eventId=UUID.randomUUID().toString(),findingId="auth-finding-"+UUID.randomUUID();
+        var evidence=new SiemSecurityEvent();evidence.setId(eventId);evidence.setAuthRequestId(UUID.randomUUID().toString());
+        evidence.setEventTimestamp(eventAt);evidence.setCreatedAt(eventAt);evidence.setActorUserId(customer.getId());
+        evidence.setTargetUserId(customer.getId());evidence.setEventType("AUTH");evidence.setAction("LOGIN");evidence.setOutcome("SUCCESS");
+        securityEvents.saveAndFlush(evidence);
+        jdbc.update("INSERT INTO siem_auth_findings (id,grouping_hash,rule_id,policy_version,first_seen,last_seen,incident_id,severity,evidence_count) VALUES (?,?,?,?,?,?,?,?,?)",
+                findingId,UUID.randomUUID().toString().replace("-","")+"0".repeat(32),"AUTH_TEST",1L,eventAt,eventAt,incident.getId(),"HIGH",1);
+        jdbc.update("INSERT INTO siem_auth_finding_events (finding_id,event_id,request_id) VALUES (?,?,?)",findingId,eventId,evidence.getAuthRequestId());
         SiemDtos.RevokeSessions request = new SiemDtos.RevokeSessions(incident.getVersion(),
                 "ueba-revoke-" + suffix, "Confirmed account takeover indicators");
 
         assertThatThrownBy(() -> responseActions.revokeCustomerSessions(
-                incident.getId(), request, principal(l1))).isInstanceOf(AccessDeniedException.class);
+                incident.getId(), request, principal(customer))).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> responseActions.revokeCustomerSessions(
+                incident.getId(), request, principal(otherSoc))).isInstanceOf(AccessDeniedException.class);
         assertThat(users.findById(customer.getId()).orElseThrow().getAuthVersion()).isZero();
 
         SiemDtos.SessionRevocationResult result = responseActions.revokeCustomerSessions(
-                incident.getId(), request, principal(l2));
+                incident.getId(), request, principal(soc));
         assertThat(result.newAuthVersion()).isEqualTo(1);
         assertThat(actions.findByRequestId(request.requestId())).isPresent();
-        assertThat(responseActions.revokeCustomerSessions(incident.getId(), request, principal(l2)).id())
+        assertThat(responseActions.revokeCustomerSessions(incident.getId(), request, principal(soc)).id())
                 .isEqualTo(result.id());
         assertThat(users.findById(customer.getId()).orElseThrow().getAuthVersion()).isEqualTo(1);
 

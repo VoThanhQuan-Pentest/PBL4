@@ -47,15 +47,15 @@ public class SiemInvestigationService {
         long cacheBytes;
     }
     public record TrendPoint(String hour,long count) { }
-    public record Metrics(long open,long highOpen,long l2Open,long responsePendingFailed,List<TrendPoint> trend) { }
+    public record Metrics(long open,long highOpen,long unassignedOpen,long responsePendingFailed,List<TrendPoint> trend) { }
     public Metrics metrics(LocalDateTime from,LocalDateTime to) {
         if(from==null||to==null||!from.isBefore(to)||Duration.between(from,to).compareTo(Duration.ofDays(31))>0)
             throw new BadRequestException("Invalid dashboard range.");
-        var counts=jdbc.queryForMap("SELECT COALESCE(SUM(status<>'CLOSED'),0) AS open_count,COALESCE(SUM(status<>'CLOSED' AND severity IN ('HIGH','URGENT')),0) AS high_count,COALESCE(SUM(status<>'CLOSED' AND queue_tier='L2'),0) AS l2_count FROM siem_incidents WHERE last_seen>=? AND last_seen<=?",from,to);
+        var counts=jdbc.queryForMap("SELECT COALESCE(SUM(status<>'CLOSED'),0) AS open_count,COALESCE(SUM(status<>'CLOSED' AND severity IN ('HIGH','URGENT')),0) AS high_count,COALESCE(SUM(status='NEW' AND assignee_user_id IS NULL),0) AS unassigned_count FROM siem_incidents WHERE last_seen>=? AND last_seen<=?",from,to);
         Long pending=jdbc.queryForObject("SELECT COUNT(*) FROM siem_containment_actions WHERE status IN ('PENDING','FAILED') AND created_at>=? AND created_at<=?",Long.class,from,to);
         Long policies=jdbc.queryForObject("SELECT COUNT(*) FROM siem_prevention_policies WHERE acknowledged_at IS NULL AND published_at>=? AND published_at<=?",Long.class,from,to);
         var trend=jdbc.query("SELECT DATE_FORMAT(last_seen,'%Y-%m-%dT%H:00:00') AS hour,COUNT(*) AS count FROM siem_incidents WHERE last_seen>=? AND last_seen<=? GROUP BY hour ORDER BY hour",(r,n)->new TrendPoint(r.getString(1),r.getLong(2)),from,to);
-        return new Metrics(((Number)counts.get("open_count")).longValue(),((Number)counts.get("high_count")).longValue(),((Number)counts.get("l2_count")).longValue(),(pending==null?0:pending)+(policies==null?0:policies),trend);
+        return new Metrics(((Number)counts.get("open_count")).longValue(),((Number)counts.get("high_count")).longValue(),((Number)counts.get("unassigned_count")).longValue(),(pending==null?0:pending)+(policies==null?0:policies),trend);
     }
     public record QueueEntry(SiemDtos.Incident incident,Map<String,SiemEvidenceService.ValueGroup> observed,String sourceStatus,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt) { }

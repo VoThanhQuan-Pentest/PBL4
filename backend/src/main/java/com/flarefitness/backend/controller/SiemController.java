@@ -5,7 +5,6 @@ import com.flarefitness.backend.dto.siem.SiemDtos;
 import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
 import com.flarefitness.backend.service.siem.SiemElasticGateway;
 import com.flarefitness.backend.service.siem.SiemIncidentService;
@@ -14,14 +13,15 @@ import com.flarefitness.backend.service.siem.SiemResponseActionService;
 import com.flarefitness.backend.service.siem.SiemUebaModelService;
 import com.flarefitness.backend.service.siem.SiemAccountWatchService;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -162,7 +162,6 @@ public class SiemController {
             @RequestParam(required = false) IncidentClassification classification,
             @RequestParam(required = false) SiemDtos.IncidentScope scope,
             @RequestParam(required = false) SiemDtos.IncidentSort sort,
-            @RequestParam(required = false) IncidentQueueTier queueTier,
             @RequestParam(required = false) IncidentOrigin origin,
             @RequestParam(required = false) String targetUserId,
             @RequestParam(required = false) String assigneeUserId,
@@ -171,12 +170,20 @@ public class SiemController {
             @RequestParam(required = false, name = "q") String query,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            HttpServletRequest request,
             Authentication authentication
     ) {
+        rejectQueueTier(request);
         var found = incidentService.findIncidents(
                 page, size, status, severity, classification, scope, sort, query, from, to,
-                queueTier, origin, targetUserId, assigneeUserId, mine, authentication);
+                origin, targetUserId, assigneeUserId, mine, authentication);
         return includeAssignedAnalyst ? incidentService.includeAssignedAnalysts(found) : found;
+    }
+
+    private void rejectQueueTier(HttpServletRequest request) {
+        if (request.getParameterMap().containsKey("queueTier") || request.getParameterMap().containsKey("queue_tier")) {
+            throw new com.flarefitness.backend.exception.BadRequestException("Queue tiers are no longer supported.");
+        }
     }
 
     @GetMapping("/incidents/{id}")
@@ -218,15 +225,6 @@ public class SiemController {
         }
         return elasticGateway.searchIncidentPreventionDocuments(value.sourceIp(),
                 value.firstSeen().minusMinutes(5), value.lastSeen().plusMinutes(5), 100);
-    }
-
-    @PatchMapping("/incidents/{id}")
-    public SiemDtos.Incident updateIncident(
-            @PathVariable String id,
-            @Valid @RequestBody SiemDtos.UpdateIncident request,
-            Authentication authentication
-    ) {
-        return incidentService.updateIncident(id, request, authentication);
     }
 
     @PostMapping("/incidents/{id}/transitions")

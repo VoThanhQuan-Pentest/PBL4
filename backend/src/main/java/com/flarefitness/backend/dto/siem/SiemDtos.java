@@ -5,7 +5,6 @@ import com.flarefitness.backend.entity.siem.IncidentNature;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -43,8 +42,7 @@ public final class SiemDtos {
 
     public enum TransitionAction {
         CLAIM,
-        ESCALATE,
-        RETURN_TO_L1,
+        UNCLAIM,
         CLOSE,
         REOPEN
     }
@@ -147,7 +145,6 @@ public final class SiemDtos {
             Map<IncidentSeverity, Long> bySeverity,
             Map<IncidentStatus, Long> byStatus,
             Map<IncidentClassification, Long> byClassification,
-            Map<IncidentQueueTier, Long> byQueueTier,
             Map<IncidentOrigin, Long> byOrigin
     ) {
     }
@@ -178,7 +175,6 @@ public final class SiemDtos {
             LocalDateTime lastSeen,
             LocalDateTime updatedAt,
             long version,
-            IncidentQueueTier queueTier,
             IncidentOrigin origin,
             String targetUserId,
             String detectorModelVersion,
@@ -194,7 +190,7 @@ public final class SiemDtos {
             return new Incident(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score,
                     severity, classification, classificationReason, missingData, status, conclusion,
                     assigneeUserId, manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen,
-                    lastSeen, updatedAt, version, queueTier, origin, targetUserId, detectorModelVersion, nature, analyst);
+                    lastSeen, updatedAt, version, origin, targetUserId, detectorModelVersion, nature, analyst);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -203,12 +199,12 @@ public final class SiemDtos {
                         IncidentStatus status, IncidentConclusion conclusion, String assigneeUserId,
                         boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
                         LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
-                        IncidentQueueTier queueTier, IncidentOrigin origin, String targetUserId,
+                        IncidentOrigin origin, String targetUserId,
                         String detectorModelVersion, IncidentNature nature) {
             this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, queueTier, origin, targetUserId, detectorModelVersion, nature, null);
+                    version, origin, targetUserId, detectorModelVersion, nature, null);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -217,12 +213,12 @@ public final class SiemDtos {
                         IncidentStatus status, IncidentConclusion conclusion, String assigneeUserId,
                         boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
                         LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
-                        IncidentQueueTier queueTier, IncidentOrigin origin, String targetUserId,
+                        IncidentOrigin origin, String targetUserId,
                         String detectorModelVersion) {
             this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, queueTier, origin, targetUserId, detectorModelVersion, IncidentNature.UNKNOWN);
+                    version, origin, targetUserId, detectorModelVersion, IncidentNature.UNKNOWN);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -231,24 +227,15 @@ public final class SiemDtos {
                         IncidentStatus status, IncidentConclusion conclusion, String assigneeUserId,
                         boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
                         LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
-                        IncidentQueueTier queueTier, IncidentOrigin origin, String targetUserId) {
+                        IncidentOrigin origin, String targetUserId) {
             this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, queueTier, origin, targetUserId, null, IncidentNature.UNKNOWN);
+                    version, origin, targetUserId, null, IncidentNature.UNKNOWN);
         }
     }
 
     public record IncidentDetail(Incident incident, List<Note> notes) {
-    }
-
-    public record UpdateIncident(
-            @NotNull Long version,
-            IncidentStatus status,
-            IncidentConclusion conclusion,
-            @Size(max = 2000) String note,
-            Boolean manualInvestigateOverride
-    ) {
     }
 
     public record AddNote(@NotBlank @Size(max = 2000) String content) {

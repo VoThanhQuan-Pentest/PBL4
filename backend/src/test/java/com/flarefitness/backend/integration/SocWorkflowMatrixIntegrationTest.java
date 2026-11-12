@@ -11,6 +11,7 @@ import com.flarefitness.backend.repository.UserRepository;
 import com.flarefitness.backend.repository.siem.SiemIncidentHistoryRepository;
 import com.flarefitness.backend.repository.siem.SiemIncidentRepository;
 import com.flarefitness.backend.repository.siem.SiemResponseActionRepository;
+import com.flarefitness.backend.repository.siem.SiemSecurityEventRepository;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.service.siem.SiemIncidentService;
 import com.flarefitness.backend.service.siem.SiemContainmentService;
@@ -40,8 +41,10 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
     @Autowired private SiemIncidentService workflow;
     @Autowired private SiemResponseActionService responses;
     @Autowired private SiemContainmentService containment;
+    @Autowired private SiemSecurityEventRepository securityEvents;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-    enum Path { CLAIM, ESCALATE, CLOSE_TP, CLOSE_FP, RETURN, FORBIDDEN, STALE, COMPETING_CLAIM, SESSION_IDEMPOTENT, REOPEN }
+    enum Path { CLAIM, UNCLAIM, CLOSE_TP, CLOSE_FP, ADMIN_UNCLAIM, FORBIDDEN, STALE, COMPETING_CLAIM, SESSION_IDEMPOTENT, REOPEN }
 
     static Stream<Arguments> cases() {
         return Stream.of("request_burst", "endpoint_scan", "auth_failure_burst", "sensitive_action_burst", "http_error_burst")
@@ -55,86 +58,81 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
     void realPersistedTransitionsPreserveActorPermissionsHistoryAndIdempotency(String family, int variant, Path path) {
         String suffix = family.substring(0, 4) + "-" + variant + "-" + path.ordinal();
         User customer = user("customer-" + suffix, "CUSTOMER");
-        User l1 = user("l1-" + suffix, "SOC L1"), l2 = user("l2-" + suffix, "SOC L2"), other = user("other-" + suffix, "SOC L1");
+        User soc = user("soc-" + suffix, "SOC"), other = user("other-" + suffix, "SOC");
         SiemIncident incident = incident(family, variant, suffix, customer.getId());
-        if (List.of(Path.RETURN, Path.FORBIDDEN, Path.SESSION_IDEMPOTENT).contains(path)) incident.setQueueTier(IncidentQueueTier.L2);
         incidents.saveAndFlush(incident);
         long initialVersion = incident.getVersion();
         String reason = "Owned matrix timeline/evidence variant " + variant;
         switch (path) {
             case CLAIM -> {
-                var result = transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
+                var result = transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
                 assertThat(result.status()).isEqualTo(IncidentStatus.IN_PROGRESS);
-                assertThat(result.assigneeUserId()).isEqualTo(l1.getId());
+                assertThat(result.assigneeUserId()).isEqualTo(soc.getId());
                 assertActions(incident, "CLAIM");
             }
-            case ESCALATE -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
-                var result = transition(incident, SiemDtos.TransitionAction.ESCALATE, l1, reason, null);
-                assertThat(result.queueTier()).isEqualTo(IncidentQueueTier.L2);
+            case UNCLAIM -> {
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
+                var result = transition(incident, SiemDtos.TransitionAction.UNCLAIM, soc, reason, null);
                 assertThat(result.status()).isEqualTo(IncidentStatus.NEW); assertThat(result.assigneeUserId()).isNull();
-                assertActions(incident, "CLAIM", "ESCALATE");
+                assertActions(incident, "CLAIM", "UNCLAIM");
             }
             case CLOSE_TP, CLOSE_FP -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
-                transition(incident, SiemDtos.TransitionAction.ESCALATE, l1, reason, null);
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l2, null, null);
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
                 IncidentConclusion conclusion = path == Path.CLOSE_TP ? IncidentConclusion.TRUE_POSITIVE : IncidentConclusion.FALSE_POSITIVE;
-                if (path == Path.CLOSE_TP) verifyNoResponseRequired(incident, l2, reason);
-                var result = transition(incident, SiemDtos.TransitionAction.CLOSE, l2, reason, conclusion);
+                if (path == Path.CLOSE_TP) verifyNoResponseRequired(incident, soc, reason);
+                var result = transition(incident, SiemDtos.TransitionAction.CLOSE, soc, reason, conclusion);
                 assertThat(result.status()).isEqualTo(IncidentStatus.CLOSED); assertThat(result.conclusion()).isEqualTo(conclusion);
-                assertThat(result.assigneeUserId()).isEqualTo(l2.getId());
-                if (path == Path.CLOSE_TP) assertActions(incident, "CLAIM", "ESCALATE", "CLAIM", "RESPONSE_RECOVERY_VERIFIED", "CLOSE");
-                else assertActions(incident, "CLAIM", "ESCALATE", "CLAIM", "CLOSE");
+                assertThat(result.assigneeUserId()).isEqualTo(soc.getId());
+                if (path == Path.CLOSE_TP) assertActions(incident, "CLAIM", "RESPONSE_RECOVERY_VERIFIED", "CLOSE");
+                else assertActions(incident, "CLAIM", "CLOSE");
             }
-            case RETURN -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l2, null, null);
-                var result = transition(incident, SiemDtos.TransitionAction.RETURN_TO_L1, l2, reason, null);
-                assertThat(result.queueTier()).isEqualTo(IncidentQueueTier.L1);
+            case ADMIN_UNCLAIM -> {
+                User admin = user("admin-" + suffix, "ADMIN");
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
+                var result = transition(incident, SiemDtos.TransitionAction.UNCLAIM, admin, reason, null);
                 assertThat(result.status()).isEqualTo(IncidentStatus.NEW); assertThat(result.assigneeUserId()).isNull();
-                assertActions(incident, "CLAIM", "RETURN_TO_L1");
+                assertActions(incident, "CLAIM", "UNCLAIM");
             }
             case FORBIDDEN -> {
-                User denied = variant % 2 == 0 ? customer : l1;
+                User denied = variant % 2 == 0 ? customer : user("staff-" + suffix, "STAFF");
                 assertThatThrownBy(() -> transition(incident, SiemDtos.TransitionAction.CLAIM, denied, null, null))
                         .isInstanceOf(AccessDeniedException.class);
                 assertThat(incidents.findById(incident.getId()).orElseThrow().getStatus()).isEqualTo(IncidentStatus.NEW);
                 assertThat(history.findTop100ByIncidentIdOrderByCreatedAtDesc(incident.getId())).isEmpty();
             }
             case STALE -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
                 assertThatThrownBy(() -> workflow.transitionIncident(incident.getId(),
-                        new SiemDtos.TransitionIncident(initialVersion, SiemDtos.TransitionAction.ESCALATE, reason, null), auth(l1)))
+                        new SiemDtos.TransitionIncident(initialVersion, SiemDtos.TransitionAction.UNCLAIM, reason, null), auth(soc)))
                         .isInstanceOf(ConflictException.class);
                 assertActions(incident, "CLAIM");
             }
             case COMPETING_CLAIM -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
                 assertThatThrownBy(() -> transition(incident, SiemDtos.TransitionAction.CLAIM, other, null, null))
                         .isInstanceOf(ConflictException.class);
-                assertThat(incidents.findById(incident.getId()).orElseThrow().getAssigneeUserId()).isEqualTo(l1.getId());
+                assertThat(incidents.findById(incident.getId()).orElseThrow().getAssigneeUserId()).isEqualTo(soc.getId());
                 assertActions(incident, "CLAIM");
             }
             case SESSION_IDEMPOTENT -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l2, null, null);
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
+                addAuthTargetEvidence(incident, customer);
                 var request = new SiemDtos.RevokeSessions(incidents.findById(incident.getId()).orElseThrow().getVersion(), "matrix-request-" + suffix, reason);
-                var first = responses.revokeCustomerSessions(incident.getId(), request, auth(l2));
-                var again = responses.revokeCustomerSessions(incident.getId(), request, auth(l2));
+                var first = responses.revokeCustomerSessions(incident.getId(), request, auth(soc));
+                var again = responses.revokeCustomerSessions(incident.getId(), request, auth(soc));
                 assertThat(again.id()).isEqualTo(first.id()); assertThat(first.newAuthVersion()).isEqualTo(1);
                 assertThat(users.findById(customer.getId()).orElseThrow().getAuthVersion()).isEqualTo(1);
                 assertThat(actions.findByRequestId(request.requestId())).isPresent();
                 assertActions(incident, "CLAIM", "CUSTOMER_SESSIONS_REVOKED");
             }
             case REOPEN -> {
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l1, null, null);
-                transition(incident, SiemDtos.TransitionAction.ESCALATE, l1, reason, null);
-                transition(incident, SiemDtos.TransitionAction.CLAIM, l2, null, null);
-                verifyNoResponseRequired(incident, l2, reason);
-                transition(incident, SiemDtos.TransitionAction.CLOSE, l2, reason, IncidentConclusion.TRUE_POSITIVE);
-                var result = transition(incident, SiemDtos.TransitionAction.REOPEN, l2, reason, null);
+                transition(incident, SiemDtos.TransitionAction.CLAIM, soc, null, null);
+                verifyNoResponseRequired(incident, soc, reason);
+                transition(incident, SiemDtos.TransitionAction.CLOSE, soc, reason, IncidentConclusion.TRUE_POSITIVE);
+                var result = transition(incident, SiemDtos.TransitionAction.REOPEN, soc, reason, null);
                 assertThat(result.status()).isEqualTo(IncidentStatus.NEW); assertThat(result.assigneeUserId()).isNull();
                 assertThat(result.conclusion()).isEqualTo(IncidentConclusion.UNREVIEWED);
-                assertActions(incident, "CLAIM", "ESCALATE", "CLAIM", "RESPONSE_RECOVERY_VERIFIED", "CLOSE", "REOPEN");
+                assertActions(incident, "CLAIM", "RESPONSE_RECOVERY_VERIFIED", "CLOSE", "REOPEN");
             }
         }
     }
@@ -148,6 +146,17 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
                 "Workflow-only fixture has no containment action requiring recovery.", "NOT_REQUIRED", "NOT_REQUIRED"), auth(analyst));
     }
 
+    private void addAuthTargetEvidence(SiemIncident incident,User customer){
+        var at=LocalDateTime.now(ZoneOffset.UTC);String eventId=java.util.UUID.randomUUID().toString();
+        String findingId="auth-finding-"+java.util.UUID.randomUUID();var event=new SiemSecurityEvent();
+        event.setId(eventId);event.setAuthRequestId(java.util.UUID.randomUUID().toString());event.setEventTimestamp(at);event.setCreatedAt(at);
+        event.setActorUserId(customer.getId());event.setTargetUserId(customer.getId());event.setEventType("AUTH");event.setAction("LOGIN");event.setOutcome("SUCCESS");
+        securityEvents.saveAndFlush(event);
+        jdbc.update("INSERT INTO siem_auth_findings (id,grouping_hash,rule_id,policy_version,first_seen,last_seen,incident_id,severity,evidence_count) VALUES (?,?,?,?,?,?,?,?,?)",
+                findingId,java.util.UUID.randomUUID().toString().replace("-","")+"0".repeat(32),"AUTH_TEST",1L,at,at,incident.getId(),"HIGH",1);
+        jdbc.update("INSERT INTO siem_auth_finding_events (finding_id,event_id,request_id) VALUES (?,?,?)",findingId,eventId,event.getAuthRequestId());
+    }
+
     private SiemDtos.Incident transition(SiemIncident incident, SiemDtos.TransitionAction action, User actor, String reason, IncidentConclusion conclusion) {
         long version = incidents.findById(incident.getId()).orElseThrow().getVersion();
         return workflow.transitionIncident(incident.getId(), new SiemDtos.TransitionIncident(version, action, reason, conclusion), auth(actor));
@@ -157,7 +166,7 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
     void twoActualConcurrentTransactionsCannotBothClaimOneIncident() throws Exception {
         String suffix = "race-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         User target = user("customer-" + suffix, "CUSTOMER");
-        User first = user("l1-first-" + suffix, "SOC L1"), second = user("l1-second-" + suffix, "SOC L1");
+        User first = user("soc-first-" + suffix, "SOC"), second = user("soc-second-" + suffix, "SOC");
         SiemIncident incident = incidents.saveAndFlush(incident("request_burst", 0, suffix, target.getId()));
         long version = incident.getVersion();
         var barrier = new java.util.concurrent.CyclicBarrier(2);
@@ -206,7 +215,7 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         SiemIncident value = new SiemIncident(); value.setId("matrix-incident-" + suffix); value.setGroupingKey("matrix-group-" + suffix);
         value.setTitle(family + " owned evidence variant " + variant); value.setServiceId("flare-web"); value.setRuleId("FLARE_UEBA_" + family);
-        value.setOrigin(IncidentOrigin.UEBA); value.setTargetUserId(customer); value.setQueueTier(IncidentQueueTier.L1);
+        value.setOrigin(IncidentOrigin.CORRELATION); value.setTargetUserId(customer);
         value.setBucketStart(now.minusHours(1)); value.setSourceIp("198.51.100." + (variant + 1)); value.setSourceSeverity("high");
         value.setScore(45 + variant * 5); value.setSeverity(IncidentSeverity.values()[variant % IncidentSeverity.values().length]);
         value.setClassification(variant % 2 == 0 ? IncidentClassification.INVESTIGATE : IncidentClassification.POTENTIAL_NOISE);

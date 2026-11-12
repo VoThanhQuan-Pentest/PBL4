@@ -7,7 +7,6 @@ import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
 import com.flarefitness.backend.entity.siem.SiemIncident;
 import com.flarefitness.backend.repository.siem.SiemIncidentRepository;
@@ -55,8 +54,8 @@ class SiemDashboardIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(summary.potentialNoiseIncidents()).isEqualTo(1);
         assertThat(summary.closedIncidents()).isEqualTo(1);
         assertThat(summary.bySeverity().get(IncidentSeverity.URGENT)).isEqualTo(3);
-        assertThat(summary.byQueueTier().get(IncidentQueueTier.L1)).isEqualTo(4);
-        assertThat(summary.byQueueTier().get(IncidentQueueTier.L2)).isEqualTo(1);
+        assertThat(summary.byStatus().get(IncidentStatus.NEW)).isEqualTo(2);
+        assertThat(summary.byStatus().get(IncidentStatus.IN_PROGRESS)).isEqualTo(2);
         assertThat(summary.byOrigin().get(IncidentOrigin.UEBA)).isEqualTo(1);
 
         var page = incidentService.findIncidents(
@@ -89,7 +88,6 @@ class SiemDashboardIntegrationTest extends ContainerizedIntegrationTest {
         incident.setServiceId("dashboard-test");
         incident.setRuleId("rule-" + suffix);
         incident.setSourceIp("203.0.113.10");
-        incident.setQueueTier("high-progress".equals(suffix) ? IncidentQueueTier.L2 : IncidentQueueTier.L1);
         incident.setOrigin("high-progress".equals(suffix) ? IncidentOrigin.UEBA : IncidentOrigin.ELASTIC);
         incident.setBucketStart(lastSeen.withSecond(0).withNano(0));
         incident.setTitle(marker + " " + suffix);

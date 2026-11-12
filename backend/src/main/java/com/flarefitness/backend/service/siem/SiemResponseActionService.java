@@ -3,7 +3,6 @@ package com.flarefitness.backend.service.siem;
 import com.flarefitness.backend.dto.siem.SiemDtos;
 import com.flarefitness.backend.entity.User;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
 import com.flarefitness.backend.entity.siem.SiemIncident;
 import com.flarefitness.backend.entity.siem.SiemIncidentHistory;
@@ -19,6 +18,7 @@ import com.flarefitness.backend.security.RedisTokenStore;
 import com.flarefitness.backend.service.AuditLogService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,18 +39,20 @@ public class SiemResponseActionService {
     private final UserRepository userRepository;
     private final RedisTokenStore tokenStore;
     private final AuditLogService auditLogService;
+    private final SiemWorkspaceService workspace;
 
     public SiemResponseActionService(SiemIncidentRepository incidentRepository,
                                      SiemResponseActionRepository actionRepository,
                                      SiemIncidentHistoryRepository historyRepository,
                                      UserRepository userRepository, RedisTokenStore tokenStore,
-                                     AuditLogService auditLogService) {
+                                     AuditLogService auditLogService,SiemWorkspaceService workspace) {
         this.incidentRepository = incidentRepository;
         this.actionRepository = actionRepository;
         this.historyRepository = historyRepository;
         this.userRepository = userRepository;
         this.tokenStore = tokenStore;
         this.auditLogService = auditLogService;
+        this.workspace=workspace;
     }
 
     @Transactional
@@ -79,11 +81,11 @@ public class SiemResponseActionService {
         if (!incident.getVersion().equals(request.expectedVersion())) {
             throw new ConflictException("Incident da thay doi. Hay tai lai truoc khi xu ly.");
         }
-        if (incident.getQueueTier() != IncidentQueueTier.L2
-                || incident.getStatus() != IncidentStatus.IN_PROGRESS
+        if (incident.getStatus() != IncidentStatus.IN_PROGRESS
                 || !actor.getId().equals(incident.getAssigneeUserId())
-                || incident.getOrigin() != IncidentOrigin.UEBA
-                || incident.getTargetUserId() == null) {
+                || !Set.of(IncidentOrigin.CORRELATION,IncidentOrigin.MANUAL).contains(incident.getOrigin())
+                || incident.getTargetUserId() == null
+                || !workspace.evidenceConfirmsCustomerTarget(incidentId,incident.getTargetUserId())) {
             throw new AccessDeniedException("Incident khong du dieu kien thu hoi phien.");
         }
         User target = userRepository.findActiveByIdForUpdate(incident.getTargetUserId())

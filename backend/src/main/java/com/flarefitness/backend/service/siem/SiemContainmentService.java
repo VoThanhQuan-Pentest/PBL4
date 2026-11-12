@@ -34,9 +34,10 @@ public class SiemContainmentService {
     private final UserRepository users;
     private final RedisTokenStore tokens;
     private final AuditLogService audit;
+    private final SiemWorkspaceService workspace;
     public SiemContainmentService(JdbcTemplate jdbc, SiemIncidentRepository incidents, UserRepository users,
-                                  RedisTokenStore tokens, AuditLogService audit) {
-        this.jdbc=jdbc; this.incidents=incidents; this.users=users; this.tokens=tokens; this.audit=audit;
+                                  RedisTokenStore tokens, AuditLogService audit,SiemWorkspaceService workspace) {
+        this.jdbc=jdbc; this.incidents=incidents; this.users=users; this.tokens=tokens; this.audit=audit;this.workspace=workspace;
     }
     @Transactional(readOnly=true)
     public List<Action> list(String id) {
@@ -66,6 +67,8 @@ public class SiemContainmentService {
         }
         SiemIncident incident = assigned(id, request.expectedVersion(), actor);
         if (incident.getTargetUserId()==null) throw new BadRequestException("No verified customer target in incident.");
+        if (!workspace.evidenceConfirmsCustomerTarget(id,incident.getTargetUserId()))
+            throw new AccessDeniedException("A direct server or ELK reference to the customer is required.");
         User target = users.findActiveByIdForUpdate(incident.getTargetUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer not found."));
         if (target.getId().equals(actor.getId()) || !"ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(target.getRole())))
@@ -154,8 +157,8 @@ public class SiemContainmentService {
         SiemIncident i=incidents.findById(id).orElseThrow(() -> new ResourceNotFoundException("Incident not found."));
         if (version!=null && !version.equals(i.getVersion())) throw new ConflictException("Incident changed; refresh first.");
         boolean admin="ROLE_ADMIN".equals(CurrentUserPrincipal.toAuthority(actor.getRole()));
-        if (!admin && (i.getQueueTier()!=IncidentQueueTier.L2 || i.getStatus()!=IncidentStatus.IN_PROGRESS
-                || !actor.getId().equals(i.getAssigneeUserId()))) throw new AccessDeniedException("An assigned L2 incident in progress is required.");
+        if (!admin && (i.getStatus()!=IncidentStatus.IN_PROGRESS
+                || !actor.getId().equals(i.getAssigneeUserId()))) throw new AccessDeniedException("An assigned incident in progress is required.");
         return i;
     }
     private User actor(Authentication authentication) {

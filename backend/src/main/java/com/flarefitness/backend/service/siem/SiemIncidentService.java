@@ -6,7 +6,6 @@ import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
 import com.flarefitness.backend.entity.siem.SiemAlertRef;
 import com.flarefitness.backend.entity.siem.SiemIncident;
@@ -69,13 +68,10 @@ public class SiemIncidentService {
 
     public SiemDtos.Capabilities capabilities(Authentication authentication) {
         String role = actorAuthority(authentication);
-        boolean higherTier = isHigherTier(role);
         return new SiemDtos.Capabilities(role,
-                higherTier
-                        ? List.of(SiemDtos.TransitionAction.values())
-                        : List.of(SiemDtos.TransitionAction.CLAIM, SiemDtos.TransitionAction.ESCALATE,
-                                SiemDtos.TransitionAction.CLOSE, SiemDtos.TransitionAction.REOPEN),
-                higherTier, "ROLE_ADMIN".equals(role));
+                List.of(SiemDtos.TransitionAction.CLAIM, SiemDtos.TransitionAction.UNCLAIM,
+                        SiemDtos.TransitionAction.CLOSE, SiemDtos.TransitionAction.REOPEN),
+                true, "ROLE_ADMIN".equals(role));
     }
 
     @Transactional(readOnly = true)
@@ -122,10 +118,6 @@ public class SiemIncidentService {
                     classification,
                     incidentRepository.count(timeRange.and(equal("classification", classification))));
         }
-        EnumMap<IncidentQueueTier, Long> byQueueTier = new EnumMap<>(IncidentQueueTier.class);
-        for (IncidentQueueTier tier : IncidentQueueTier.values()) {
-            byQueueTier.put(tier, incidentRepository.count(timeRange.and(equal("queueTier", tier))));
-        }
         EnumMap<IncidentOrigin, Long> byOrigin = new EnumMap<>(IncidentOrigin.class);
         for (IncidentOrigin origin : IncidentOrigin.values()) {
             byOrigin.put(origin, incidentRepository.count(timeRange.and(equal("origin", origin))));
@@ -143,7 +135,6 @@ public class SiemIncidentService {
                 bySeverity,
                 byStatus,
                 byClassification,
-                byQueueTier,
                 byOrigin);
     }
 
@@ -161,7 +152,7 @@ public class SiemIncidentService {
             LocalDateTime to
     ) {
         return findIncidents(page, size, status, severity, classification, scope, sort,
-                query, from, to, null, null, null, null, false, null);
+                query, from, to, null, null, null, false, null);
     }
 
     @Transactional(readOnly = true)
@@ -169,14 +160,12 @@ public class SiemIncidentService {
             int page, int size, IncidentStatus status, IncidentSeverity severity,
             IncidentClassification classification, SiemDtos.IncidentScope scope,
             SiemDtos.IncidentSort sort, String query, LocalDateTime from, LocalDateTime to,
-            IncidentQueueTier queueTier, IncidentOrigin origin, String targetUserId,
+            IncidentOrigin origin, String targetUserId,
             String assigneeUserId, boolean mine, Authentication authentication
     ) {
         int validPage = validPage(page);
         int validSize = validSize(size);
         validateRange(from, to);
-        String role = authentication == null ? null : actorAuthority(authentication);
-        IncidentQueueTier effectiveTier = queueTier;
         String actorFilter = mine ? actorId(authentication) : null;
         String targetFilter = validatedUserId(targetUserId);
         String assigneeFilter = validatedUserId(assigneeUserId);
@@ -193,7 +182,6 @@ public class SiemIncidentService {
         LocalDateTime finalTo = effectiveTo;
         Specification<SiemIncident> spec = (root, criteriaQuery, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
-            if (effectiveTier != null) predicates.add(builder.equal(root.get("queueTier"), effectiveTier));
             if (origin != null) predicates.add(origin==IncidentOrigin.UNKNOWN?builder.or(builder.isNull(root.get("origin")),builder.equal(root.get("origin"),origin)):builder.equal(root.get("origin"),origin));
             if (targetFilter != null) predicates.add(builder.equal(root.get("targetUserId"), targetFilter));
             if (assigneeFilter != null) predicates.add(builder.equal(root.get("assigneeUserId"), assigneeFilter));
@@ -274,11 +262,7 @@ public class SiemIncidentService {
         }
         String actorId = actorId(authentication);
         String authority = actorAuthority(authentication);
-        IncidentQueueTier tier = incident.getQueueTier();
-        if (tier == IncidentQueueTier.L2 && !isHigherTier(authority)) {
-            throw new AccessDeniedException("Hang doi L2 chi danh cho SOC L2.");
-        }
-        String previous = incident.getQueueTier() + "/" + incident.getStatus() + "/" + incident.getConclusion();
+        String previous = incident.getStatus() + "/" + incident.getConclusion() + "/" + incident.getAssigneeUserId();
         String reason = trimToNull(request.reason());
 
         switch (request.action()) {
@@ -289,26 +273,14 @@ public class SiemIncidentService {
                 incident.setStatus(IncidentStatus.IN_PROGRESS);
                 incident.setAssigneeUserId(actorId);
             }
-            case ESCALATE -> {
-                if (tier != IncidentQueueTier.L1 || incident.getStatus() != IncidentStatus.IN_PROGRESS) {
-                    throw new ConflictException("Chi incident dang xu ly o L1 moi duoc chuyen len L2.");
+            case UNCLAIM -> {
+                if (incident.getStatus() != IncidentStatus.IN_PROGRESS) {
+                    throw new ConflictException("Chi co the tra ca dang duoc xu ly ve hang doi.");
                 }
-                requireAssignedToActor(incident, actorId);
+                if (!actorId.equals(incident.getAssigneeUserId()) && !"ROLE_ADMIN".equals(authority)) {
+                    throw new AccessDeniedException("Chi nguoi dang nhan ca hoac Admin duoc tra ca ve hang doi.");
+                }
                 requireTransitionReason(reason);
-                incident.setQueueTier(IncidentQueueTier.L2);
-                incident.setStatus(IncidentStatus.NEW);
-                incident.setAssigneeUserId(null);
-            }
-            case RETURN_TO_L1 -> {
-                if (!isHigherTier(authority)) {
-                    throw new AccessDeniedException("Chi SOC L2 duoc tra incident ve L1.");
-                }
-                if (tier != IncidentQueueTier.L2 || incident.getStatus() != IncidentStatus.IN_PROGRESS) {
-                    throw new ConflictException("Chi incident dang xu ly o L2 moi duoc tra ve L1.");
-                }
-                requireAssignedToActor(incident, actorId);
-                requireTransitionReason(reason);
-                incident.setQueueTier(IncidentQueueTier.L1);
                 incident.setStatus(IncidentStatus.NEW);
                 incident.setAssigneeUserId(null);
             }
@@ -337,7 +309,7 @@ public class SiemIncidentService {
         SiemIncident saved = incidentRepository.saveAndFlush(incident);
         if (reason != null) saveNote(saved.getId(), actorId, reason);
         saveHistory(saved.getId(), actorId, request.action().name(), previous,
-                saved.getQueueTier() + "/" + saved.getStatus() + "/" + saved.getConclusion(), reason);
+                saved.getStatus() + "/" + saved.getConclusion() + "/" + saved.getAssigneeUserId(), reason);
         return toIncident(saved);
     }
 
@@ -345,12 +317,6 @@ public class SiemIncidentService {
                                         IncidentConclusion conclusion) {
         if (conclusion == null || conclusion == IncidentConclusion.UNREVIEWED) {
             throw new BadRequestException("Can chon ket luan truoc khi dong incident.");
-        }
-        if (!isHigherTier(authority) && (conclusion == IncidentConclusion.TRUE_POSITIVE
-                || Boolean.TRUE.equals(incident.getMissingData())
-                || incident.getSeverity() == IncidentSeverity.HIGH
-                || incident.getSeverity() == IncidentSeverity.URGENT)) {
-            throw new AccessDeniedException("Incident nay can SOC L2 ket luan.");
         }
         if (conclusion==IncidentConclusion.TRUE_POSITIVE && (incident.getResponseVerifiedAt()==null
                 || incident.getRecoveryVerifiedAt()==null || !java.util.Objects.equals(incident.getVersion(),incident.getResponseVerificationVersion()))) {
@@ -366,69 +332,6 @@ public class SiemIncidentService {
         if (!actorId.equals(incident.getAssigneeUserId())) {
             throw new ConflictException("Incident dang duoc mot analyst khac xu ly.");
         }
-    }
-
-    @Transactional
-    public SiemDtos.Incident updateIncident(String id, SiemDtos.UpdateIncident request, Authentication authentication) {
-        SiemIncident incident = requireIncident(id);
-        if (!incident.getVersion().equals(request.version())) {
-            throw new ConflictException("Incident da thay doi. Hay tai lai truoc khi cap nhat.");
-        }
-        String actorId = actorId(authentication);
-        String authority = actorAuthority(authentication);
-        if (incident.getQueueTier() == IncidentQueueTier.L2 && !isHigherTier(authority)) {
-            throw new AccessDeniedException("Hang doi L2 chi danh cho SOC L2.");
-        }
-        IncidentStatus previousStatus = incident.getStatus();
-        IncidentConclusion previousConclusion = incident.getConclusion();
-
-        if (request.status() == IncidentStatus.IN_PROGRESS) {
-            if (incident.getAssigneeUserId() != null && !incident.getAssigneeUserId().equals(actorId)) {
-                throw new ConflictException("Incident dang duoc mot analyst khac xu ly.");
-            }
-            if (previousStatus == IncidentStatus.CLOSED) {
-                requireTransitionReason(trimToNull(request.note()));
-                incident.setConclusion(IncidentConclusion.UNREVIEWED);
-            }
-            incident.setAssigneeUserId(actorId);
-            incident.setStatus(IncidentStatus.IN_PROGRESS);
-        } else if (request.status() == IncidentStatus.CLOSED) {
-            if (incident.getAssigneeUserId() != null && !incident.getAssigneeUserId().equals(actorId)) {
-                throw new ConflictException("Incident dang duoc mot analyst khac xu ly.");
-            }
-            if (request.conclusion() == null || request.conclusion() == IncidentConclusion.UNREVIEWED) {
-                throw new BadRequestException("Can chon ket luan truoc khi dong incident.");
-            }
-            if (request.note() == null || request.note().isBlank()) {
-                throw new BadRequestException("Can ghi chu ket luan truoc khi dong incident.");
-            }
-            if (previousStatus != IncidentStatus.IN_PROGRESS) {
-                throw new ConflictException("Can nhan incident truoc khi dong.");
-            }
-            requireAssignedToActor(incident, actorId);
-            requireClosePermission(incident, authority, request.conclusion());
-            incident.setStatus(IncidentStatus.CLOSED);
-            incident.setConclusion(request.conclusion());
-            if (incident.getAssigneeUserId() == null) incident.setAssigneeUserId(actorId);
-        } else if (request.status() == IncidentStatus.NEW) {
-            throw new BadRequestException("NEW chi duoc tao tu luong canh bao; dung IN_PROGRESS de mo lai incident.");
-        }
-
-        if (request.manualInvestigateOverride() != null) {
-            incident.setManualInvestigateOverride(request.manualInvestigateOverride());
-            if (request.manualInvestigateOverride()) {
-                incident.setClassification(IncidentClassification.INVESTIGATE);
-            }
-        }
-        incident.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        SiemIncident saved = incidentRepository.saveAndFlush(incident);
-        if (request.note() != null && !request.note().isBlank()) {
-            saveNote(saved.getId(), actorId, request.note());
-        }
-        saveHistory(saved.getId(), actorId, "INCIDENT_UPDATED",
-                previousStatus + "/" + previousConclusion,
-                saved.getStatus() + "/" + saved.getConclusion(), null);
-        return toIncident(saved);
     }
 
     @Transactional
@@ -550,10 +453,6 @@ public class SiemIncidentService {
         return authority;
     }
 
-    private boolean isHigherTier(String authority) {
-        return "ROLE_ADMIN".equals(authority) || "ROLE_SOC".equals(authority);
-    }
-
     private int validPage(int page) {
         if (page < 0) throw new BadRequestException("page phai lon hon hoac bang 0.");
         return page;
@@ -623,7 +522,7 @@ public class SiemIncidentService {
                 Boolean.TRUE.equals(value.getMissingData()), value.getStatus(), value.getConclusion(),
                 value.getAssigneeUserId(), Boolean.TRUE.equals(value.getManualInvestigateOverride()),
                 value.getAlertCount(), value.getDistinctRuleCount(), value.getFirstSeen(), value.getLastSeen(),
-                value.getUpdatedAt(), value.getVersion(), value.getQueueTier(), value.getOrigin(),
+                value.getUpdatedAt(), value.getVersion(), value.getOrigin(),
                 value.getTargetUserId(), value.getDetectorModelVersion(), value.getNature());
     }
 
