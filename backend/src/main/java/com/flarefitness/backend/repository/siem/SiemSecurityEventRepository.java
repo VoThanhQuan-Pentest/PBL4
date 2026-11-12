@@ -54,7 +54,18 @@ public interface SiemSecurityEventRepository extends JpaRepository<SiemSecurityE
     @Query(value = """
             DELETE FROM siem_security_events
             WHERE event_timestamp < :cutoff
-              AND exported_at IS NOT NULL AND aggregated_at IS NOT NULL
+              AND exported_at IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM siem_auth_finding_events afe
+                  JOIN siem_auth_findings af ON af.id=afe.finding_id
+                  JOIN siem_incidents i ON i.id=af.incident_id AND i.status<>'CLOSED'
+                  WHERE afe.event_id=siem_security_events.id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM sensitive_action_confirmations sac
+                  WHERE sac.observed_attempt_id=siem_security_events.id AND sac.state='PENDING'
+                    AND sac.expires_at>UTC_TIMESTAMP(6)
+              )
             LIMIT 1000
             """, nativeQuery = true)
     int purgeProcessedBefore(@Param("cutoff") LocalDateTime cutoff);

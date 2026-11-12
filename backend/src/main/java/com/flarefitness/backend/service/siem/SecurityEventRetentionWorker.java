@@ -1,6 +1,5 @@
 package com.flarefitness.backend.service.siem;
 
-import com.flarefitness.backend.repository.siem.SiemAccountBehaviorWindowRepository;
 import com.flarefitness.backend.repository.siem.SiemSecurityEventRepository;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -18,24 +17,21 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Bounded local retention; unexported or unaggregated events are never deleted. */
+/** Bounded local retention; unexported, actively referenced or pending-action evidence is retained. */
 @Component
 public class SecurityEventRetentionWorker {
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityEventRetentionWorker.class);
     private final SiemSecurityEventRepository events;
-    private final SiemAccountBehaviorWindowRepository windows;
     private final boolean enabled;
     private final int retentionDays;
     private final Path output;
 
     public SecurityEventRetentionWorker(SiemSecurityEventRepository events,
-                                        SiemAccountBehaviorWindowRepository windows,
                                         @Value("${siem.security-events.enabled:false}") boolean enabled,
                                         @Value("${siem.security-events.retention-days:30}") int retentionDays,
                                         @Value("${siem.security-events.output-file:/var/log/flare/security-events.ndjson}")
                                         String outputFile) {
         this.events = events;
-        this.windows = windows;
         this.enabled = enabled;
         this.retentionDays = Math.max(30, retentionDays);
         this.output = Path.of(outputFile);
@@ -48,9 +44,6 @@ public class SecurityEventRetentionWorker {
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(retentionDays);
         for (int batch = 0; batch < 10 && events.purgeProcessedBefore(cutoff) == 1000; batch++) {
             // A bounded number of rows per maintenance run prevents long locks.
-        }
-        for (int batch = 0; batch < 10 && windows.purgeScoredBefore(cutoff) == 1000; batch++) {
-            // Pending windows remain intact even when older than the retention period.
         }
         purgeRotatedFiles(Instant.now().minus(retentionDays + 7L, ChronoUnit.DAYS));
     }
