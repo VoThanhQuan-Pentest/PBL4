@@ -26,7 +26,7 @@ class SiemAccountContextServiceTest {
     void rows(Row... rows){
         when(jdbc.query(anyString(),any(RowMapper.class),any(Object[].class))).thenAnswer(call->{
             RowMapper mapper=call.getArgument(1);List<Object> output=new ArrayList<>();
-            for(Row row:rows){ResultSet r=mock(ResultSet.class);when(r.getString(1)).thenReturn(row.actor());when(r.getString(2)).thenReturn(row.ip());when(r.getTimestamp(3)).thenReturn(Timestamp.valueOf(row.time()));output.add(mapper.mapRow(r,output.size()));}
+            for(Row row:rows){ResultSet r=mock(ResultSet.class);when(r.getString(1)).thenReturn(row.actor());when(r.getString(2)).thenReturn(row.ip());when(r.getTimestamp(3)).thenReturn(Timestamp.valueOf(row.time().minusHours(7)));when(r.getObject(3,LocalDateTime.class)).thenReturn(row.time());output.add(mapper.mapRow(r,output.size()));}
             return output;
         });
     }
@@ -44,7 +44,9 @@ class SiemAccountContextServiceTest {
         rows(new Row(null,"171.254.189.82",at));
         var result=service.batch(Map.of("case",scope("171.254.189.82",false))).get("case");
         assertThat(result.accounts()).isEmpty();assertThat(result.sourceStatus()).isEqualTo("NO_AUTHENTICATED_EVENT");verifyNoInteractions(users);
-        verify(jdbc).query(contains("actor_user_id IS NOT NULL"),any(RowMapper.class),any(Object[].class));
+        var parameters=org.mockito.ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).query(contains("actor_user_id IS NOT NULL"),any(RowMapper.class),parameters.capture());
+        assertThat(parameters.getValue()).containsExactly("171.254.189.82","2026-11-13 07:47:00.000000","2026-11-13 07:52:00.000000");
     }
     @Test void fixturesNeverBorrowRealIdentitiesAndUnavailableDataRemainsUnknown(){
         assertThat(service.batch(Map.of("fixture",scope("171.254.189.82",true))).get("fixture").accounts()).isEmpty();verifyNoInteractions(jdbc,users);

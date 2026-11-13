@@ -16,6 +16,7 @@ public class SiemAccountContextService {
     public record Context(List<Account> accounts,String provenance,String sourceStatus,boolean hasMore) { }
     private record Window(String ip,LocalDateTime from,LocalDateTime to) { }
     private record Actor(String id,String ip,LocalDateTime at) { }
+    private static final java.time.format.DateTimeFormatter SQL_UTC=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS",Locale.ROOT);
     private final JdbcTemplate jdbc;
     private final UserRepository users;
     public SiemAccountContextService(JdbcTemplate jdbc,UserRepository users){this.jdbc=jdbc;this.users=users;}
@@ -34,12 +35,13 @@ public class SiemAccountContextService {
         if(windows.isEmpty())return Map.copyOf(result);
         List<String> clauses=new ArrayList<>();List<Object> parameters=new ArrayList<>();
         windows.values().forEach(window->{clauses.add("(source_ip=? AND event_timestamp>=? AND event_timestamp<=?)");
-            parameters.add(window.ip());parameters.add(window.from());parameters.add(window.to());});
+            // Operational DATETIME values are UTC clocks; avoid the legacy JDBC calendar conversion.
+            parameters.add(window.ip());parameters.add(window.from().format(SQL_UTC));parameters.add(window.to().format(SQL_UTC));});
         try {
             List<Actor> actors=jdbc.query("SELECT actor_user_id,source_ip,event_timestamp FROM siem_security_events WHERE actor_user_id IS NOT NULL AND demo_label IS NULL "
                     +"AND (event_type='HTTP_REQUEST' OR (event_type='AUTH' AND action='LOGIN' AND outcome='SUCCESS')) AND ("
                     +String.join(" OR ",clauses)+") ORDER BY event_timestamp DESC,id LIMIT 5001",
-                    (row,n)->new Actor(row.getString(1),row.getString(2),row.getTimestamp(3).toLocalDateTime()),parameters.toArray());
+                    (row,n)->new Actor(row.getString(1),row.getString(2),row.getObject(3,LocalDateTime.class)),parameters.toArray());
             boolean truncated=actors.size()>5000;if(truncated)actors=actors.subList(0,5000);
             Set<String> ids=new HashSet<>();actors.forEach(actor->{if(actor.id()!=null)ids.add(actor.id());});
             Map<String,Account> identities=new HashMap<>();
