@@ -139,6 +139,11 @@ class AwsJavaFxLiveTest {
                                 .filter(javafx.scene.control.Button.class::isInstance)
                                 .map(javafx.scene.control.Button.class::cast)
                                 .filter(button -> page.equals(button.getText())).findFirst().orElseThrow().fire();
+                        if("Incident queue".equals(page)&&accountIp!=null){
+                            var search=rootRef.get().lookupAll(".text-field").stream().filter(javafx.scene.control.TextField.class::isInstance)
+                                .map(javafx.scene.control.TextField.class::cast).filter(field->"Search IP, rule or incident title".equals(field.getPromptText())).findFirst().orElseThrow();
+                            search.setText(accountIp);search.fireEvent(new javafx.event.ActionEvent());
+                        }
                     } catch (Throwable error) { failure.set(error); }
                     finally { navigated.countDown(); }
                 });
