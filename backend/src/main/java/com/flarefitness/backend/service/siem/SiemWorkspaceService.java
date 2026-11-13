@@ -3,6 +3,8 @@ package com.flarefitness.backend.service.siem;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.flarefitness.backend.entity.siem.*;
 import com.flarefitness.backend.exception.BadRequestException;
+import com.flarefitness.backend.exception.ConflictException;
+import com.flarefitness.backend.exception.ResourceNotFoundException;
 import com.flarefitness.backend.repository.siem.SiemIncidentRepository;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.dto.siem.SiemDtos;
@@ -50,6 +52,13 @@ public class SiemWorkspaceService {
                 """,Long.class,incidentId,targetUserId);
             return count!=null&&count>0;
         }
+        if (incident.origin()==IncidentOrigin.ELASTIC || incident.origin()==IncidentOrigin.PREVENTION) {
+            for(var reference:jdbc.query("SELECT elastic_index,elastic_id FROM siem_evidence_refs WHERE incident_id=?",(r,n)->new Reference(r.getString(1),r.getString(2)),incidentId)) {
+                try {if(targetUserId.equals(authenticatedTarget(incident,evidence.fetch(reference.index(),reference.id())).getId()))return true;}
+                catch(BadRequestException|AccessDeniedException|ResourceNotFoundException invalid){ }
+            }
+            return false;
+        }
         if (incident.origin()!=IncidentOrigin.MANUAL) return false;
         for (var reference:jdbc.query("SELECT elastic_index,elastic_id FROM siem_evidence_refs WHERE incident_id=?",
                 (r,n)->new Reference(r.getString(1),r.getString(2)),incidentId)) {
@@ -59,6 +68,56 @@ public class SiemWorkspaceService {
             if(targetUserId.equals(target))return true;
         }
         return false;
+    }
+    public record LinkAccountTarget(@NotNull @Min(0) Long expectedVersion,@NotNull @Valid Reference event,
+                                    @NotBlank @Size(min=10,max=2000) String reason) { }
+    @Transactional
+    public SiemDtos.Incident linkAccountTarget(String id,LinkAccountTarget input,Authentication authentication) {
+        if(authentication==null || !(authentication.getPrincipal() instanceof CurrentUserPrincipal actor)
+                || !Set.of("ROLE_SOC","ROLE_ADMIN").contains(CurrentUserPrincipal.toAuthority(actor.getUser().getRole())))
+            throw new AccessDeniedException("SOC permission required.");
+        var incident=incidents.findById(id).orElseThrow(()->new ResourceNotFoundException("Incident not found."));
+        if(!incident.getVersion().equals(input.expectedVersion()))throw new ConflictException("Incident changed; refresh before selecting the account.");
+        if(incident.getStatus()!=IncidentStatus.IN_PROGRESS || !actor.getUser().getId().equals(incident.getAssigneeUserId()))
+            throw new AccessDeniedException("Claim this incident before selecting its account.");
+        if(incident.getOrigin()!=IncidentOrigin.ELASTIC && incident.getOrigin()!=IncidentOrigin.PREVENTION)
+            throw new BadRequestException("Account selection applies to IP detection incidents.");
+        if(input.reason()==null || input.reason().trim().length()<10 || input.reason().trim().length()>2000)
+            throw new BadRequestException("Account selection reason must contain 10–2000 characters.");
+        var hit=evidence.fetch(input.event().index(),input.event().id());
+        var target=authenticatedTarget(workflow.incidentProjection(id),hit);
+        if(incident.getTargetUserId()!=null && !incident.getTargetUserId().equals(target.getId()))
+            throw new ConflictException("This incident already has a different response account.");
+        LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);
+        incident.setTargetUserId(target.getId());incident.setUpdatedAt(now);incidents.saveAndFlush(incident);
+        jdbc.update("INSERT IGNORE INTO siem_evidence_refs (incident_id,elastic_index,elastic_id,trace_id,created_at) VALUES (?,?,?,?,?)",
+            id,hit.path("_index").asText(),hit.path("_id").asText(),hit.path("_source").path("trace").path("id").asText(null),now);
+        jdbc.update("INSERT INTO siem_incident_history (id,incident_id,actor_user_id,action,detail,ngay_tao) VALUES (?,?,?,?,?,?)",
+            "siem-history-"+UUID.randomUUID(),id,actor.getUser().getId(),"ACCOUNT_TARGET_LINKED",input.reason().trim()+" · account "+target.getUsername()+" · verified event "+input.event().id(),now);
+        return workflow.incidentProjection(id);
+    }
+    private com.flarefitness.backend.entity.User authenticatedTarget(SiemDtos.Incident incident,JsonNode hit) {
+        if(!"flare-web".equals(incident.serviceId()) || incident.sourceIp()==null
+                || incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))
+            throw new AccessDeniedException("A live IP incident is required.");
+        var source=hit.path("_source");String account=source.path("user").path("id").asText();
+        if(!"flare.security".equals(source.path("event").path("dataset").asText()) || account.isBlank())
+            throw new BadRequestException("Select an authenticated security log with user.id.");
+        var event=securityEvents.findById(source.path("event").path("id").asText())
+            .orElseThrow(()->new BadRequestException("Server event is unavailable for this ELK reference."));
+        boolean authenticated="HTTP_REQUEST".equals(event.getEventType()) || "AUTH".equals(event.getEventType())&&"LOGIN".equals(event.getAction())&&"SUCCESS".equals(event.getOutcome());
+        LocalDateTime from=incident.firstSeen().minusMinutes(5),to=incident.lastSeen();if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
+        LocalDateTime elkAt;
+        try{elkAt=OffsetDateTime.parse(source.path("@timestamp").asText()).atZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();}
+        catch(RuntimeException invalid){throw new BadRequestException("Evidence timestamp is invalid.");}
+        if(!authenticated || event.getDemoLabel()!=null || !account.equals(event.getActorUserId())
+                || !incident.sourceIp().equals(event.getSourceIp()) || !incident.sourceIp().equals(source.path("source").path("ip").asText())
+                || event.getEventTimestamp().isBefore(from) || event.getEventTimestamp().isAfter(to)
+                || Duration.between(event.getEventTimestamp(),elkAt).abs().compareTo(Duration.ofMillis(1))>0)
+            throw new AccessDeniedException("The authenticated event must match this incident's IP and time window.");
+        return users.findById(account).filter(u->!Boolean.TRUE.equals(u.getDeleted())
+                && "ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(u.getRole())))
+            .orElseThrow(()->new AccessDeniedException("Only a verified customer account can be selected."));
     }
     @Transactional(readOnly=true)
     public EvidenceScope scope(String id,int size) {

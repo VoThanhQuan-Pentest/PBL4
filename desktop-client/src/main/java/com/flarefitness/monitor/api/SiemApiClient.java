@@ -89,6 +89,11 @@ public class SiemApiClient {
     public CompletableFuture<SiemModels.Note> addNote(String id,String note) {
         return post("/api/siem/incidents/"+encode(id)+"/notes",Map.of("content",note),SiemModels.Note.class);
     }
+    public CompletableFuture<SiemModels.Incident> linkAccountTarget(SiemModels.Incident incident,SiemModels.EvidenceItem event) {
+        return post("/api/siem/incidents/"+encode(incident.id())+"/account-target",Map.of("expected_version",incident.version(),
+            "event",Map.of("index",event.elkHit().path("_index").asText(),"id",event.elkHit().path("_id").asText()),
+            "reason","Analyst selected an authenticated account event for incident response"),SiemModels.Incident.class);
+    }
     public CompletableFuture<SiemModels.Incident> createIncident(String title,List<SiemModels.EvidenceItem> events) {
         var refs=events.stream().map(e->Map.of("index",e.elkHit().path("_index").asText(),"id",e.elkHit().path("_id").asText())).toList();
         return post("/api/siem/incidents",Map.of("title",title,"events",refs),SiemModels.Incident.class);

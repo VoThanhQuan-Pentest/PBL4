@@ -49,4 +49,17 @@ class AccountEvidencePickerTest {
             });
         } finally {fx(()->{stage.close();return null;});}
     }
+    @Test void originalCaseSelectionUsesLinkEndpointInsteadOfCreatingAnotherCase() throws Exception {
+        var at=LocalDateTime.of(2026,11,13,8,39);var record=event("flare.security","one","demo01");
+        var parent=WorkspaceInteractionTest.incident("original-case");List<String> linked=new ArrayList<>();
+        var api=new SiemApiClient("http://127.0.0.1:8089"){
+            @Override public CompletableFuture<SiemModels.EvidencePage> evidence(LocalDateTime from,LocalDateTime to,String dataset,String trace,String ip,String account,String cursor){return CompletableFuture.completedFuture(new SiemModels.EvidencePage(List.of(record),null,"AVAILABLE"));}
+            @Override public CompletableFuture<SiemModels.Incident> linkAccountTarget(SiemModels.Incident incident,SiemModels.EvidenceItem selected){linked.add(incident.id());assertSame(record,selected);return CompletableFuture.completedFuture(incident);}
+            @Override public CompletableFuture<SiemModels.Incident> createIncident(String title,List<SiemModels.EvidenceItem> selected){fail("Must not create another incident");return null;}
+        };
+        var stage=fx(()->{var s=new Stage();s.setScene(new Scene(new EvidenceBrowserPane(api,null,new EvidenceBrowserPane.SearchPreset(at.minusMinutes(5),at,"42.1.88.211","unused"),parent),1000,700));s.show();return s;});
+        try {fx(()->null);fx(()->{var root=stage.getScene().getRoot();root.applyCss();root.layout();var table=(TableView<?>)root.lookup(".table-view");assertEquals(SelectionMode.SINGLE,table.getSelectionModel().getSelectionMode());table.getSelectionModel().select(0);((Button)root.lookup("#link-account-target")).fire();return null;});fx(()->null);assertEquals(List.of("original-case"),linked);}
+        finally {fx(()->{stage.close();return null;});}
+    }
+
 }

@@ -83,7 +83,7 @@ public class SiemResponseActionService {
         }
         if (incident.getStatus() != IncidentStatus.IN_PROGRESS
                 || !actor.getId().equals(incident.getAssigneeUserId())
-                || !Set.of(IncidentOrigin.CORRELATION,IncidentOrigin.MANUAL).contains(incident.getOrigin())
+                || !Set.of(IncidentOrigin.CORRELATION,IncidentOrigin.MANUAL,IncidentOrigin.ELASTIC,IncidentOrigin.PREVENTION).contains(incident.getOrigin())
                 || incident.getTargetUserId() == null
                 || !workspace.evidenceConfirmsCustomerTarget(incidentId,incident.getTargetUserId())) {
             throw new AccessDeniedException("Incident khong du dieu kien thu hoi phien.");

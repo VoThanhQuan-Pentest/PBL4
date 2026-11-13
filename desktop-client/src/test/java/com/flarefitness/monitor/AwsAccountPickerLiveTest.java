@@ -30,7 +30,7 @@ class AwsAccountPickerLiveTest {
         var preset=new EvidenceBrowserPane.SearchPreset(from,to,incident.sourceIp(),"Account evidence review");
         try{Platform.startup(()->Platform.setImplicitExit(false));}catch(IllegalStateException running){ }
         AtomicReference<EvidenceBrowserPane> pane=new AtomicReference<>();
-        Stage stage=fx(()->{var browser=new EvidenceBrowserPane(api,null,preset);pane.set(browser);var s=new Stage();var scene=new Scene(browser,1180,760);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());s.setScene(scene);s.show();return s;});
+        Stage stage=fx(()->{var browser=new EvidenceBrowserPane(api,null,preset,incident);pane.set(browser);var s=new Stage();var scene=new Scene(browser,1180,760);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());s.setScene(scene);s.show();return s;});
         try {
             boolean loaded=false;
             for(int n=0;n<60&&!loaded;n++){
@@ -42,7 +42,7 @@ class AwsAccountPickerLiveTest {
             fx(()->{
                 var table=(TableView<?>)pane.get().lookup(".table-view");
                 assertTrue(table.getItems().stream().allMatch(row->EvidenceBrowserPane.authenticatedAccountEvidence((com.flarefitness.monitor.model.SiemModels.EvidenceItem)row)));
-                table.getSelectionModel().select(0);assertFalse(((Button)pane.get().lookup("#create-account-incident")).isDisabled());
+                table.getSelectionModel().select(0);assertFalse(((Button)pane.get().lookup("#link-account-target")).isDisabled());
                 var snapshot=pane.get().snapshot(null,null);var image=new BufferedImage((int)snapshot.getWidth(),(int)snapshot.getHeight(),BufferedImage.TYPE_INT_ARGB);
                 for(int y=0;y<image.getHeight();y++)for(int x=0;x<image.getWidth();x++)image.setRGB(x,y,snapshot.getPixelReader().getArgb(x,y));
                 ImageIO.write(image,"png",dir.resolve("account-evidence-picker.png").toFile());

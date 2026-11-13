@@ -1147,7 +1147,7 @@ public class DashboardController {
         HBox inputs=new HBox(12,noteInput,reasonInput);HBox.setHgrow(noteInput,Priority.ALWAYS);HBox.setHgrow(reasonInput,Priority.ALWAYS);
         VBox treatment=new VBox(10,new Label("Kết luận"),conclusion,inputs);
         VBox responseOptions=new VBox(10);
-        boolean verifiedTarget=incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin());
+        boolean verifiedTarget=incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL","ELASTIC","PREVENTION").contains(incident.origin());
         boolean accountActionsEnabled=responder && assigned && "IN_PROGRESS".equals(incident.status()) && verifiedTarget;
         Button revokeSessions=actionButton("Thu hồi phiên",()->confirmSessionRevocation(incident,draftError));
         revokeSessions.setDisable(!accountActionsEnabled);
@@ -1163,8 +1163,8 @@ public class DashboardController {
         });isolate.setDisable(!accountActionsEnabled);duration.setDisable(!accountActionsEnabled);
         responseOptions.getChildren().add(new javafx.scene.layout.FlowPane(8,8,revokeSessions,duration,isolate));
         if(!verifiedTarget){
-            responseOptions.getChildren().add(stateLabel("Ca này chưa có tài khoản đích trực tiếp. Chọn log xác thực và tạo ca tài khoản để thu hồi phiên hoặc khóa tài khoản.","muted"));
-            if(responder && incident.sourceIp()!=null && !fixture)responseOptions.getChildren().add(secondaryButton("Mở log tài khoản để xử lý",()->openAccountEvidence(incident)));
+            responseOptions.getChildren().add(stateLabel("Chọn tài khoản từ log xác thực để thu hồi phiên hoặc khóa ngay trong ca này.","muted"));
+            if(responder && assigned && "IN_PROGRESS".equals(incident.status()) && incident.sourceIp()!=null && !fixture && List.of("ELASTIC","PREVENTION").contains(incident.origin()))responseOptions.getChildren().add(secondaryButton("Chọn tài khoản cho ca này",()->openAccountEvidence(incident)));
         }
         else if(!accountActionsEnabled)responseOptions.getChildren().add(stateLabel("Nhận ca trước khi thao tác tài khoản. Backend kiểm tra bằng chứng trực tiếp và chỉ cho phép xử lý tài khoản khách hàng.","muted"));
         VBox containment=new VBox(8,stateLabel("Đang tải trạng thái cô lập…","muted"));responseOptions.getChildren().add(containment);
@@ -1282,16 +1282,28 @@ public class DashboardController {
     }
 
     private void openAccountEvidence(SiemModels.Incident incident) {
+        long request=detailGeneration;
+        api.incident(incident.id()).whenComplete((detail,failure)->Platform.runLater(()->{
+            if(signingOut || request!=detailGeneration || !Objects.equals(openIncidentId,incident.id()))return;
+            if(failure!=null){draftError.setText(message(failure));return;}
+            var fresh=detail.incident();
+            if(!"IN_PROGRESS".equals(fresh.status()) || signedInUser==null || !signedInUser.id().equals(fresh.assigneeUserId())){
+                draftError.setText("Nhận ca đang xử lý trước khi chọn tài khoản.");return;
+            }
+            showAccountEvidence(fresh);
+        }));
+    }
+    private void showAccountEvidence(SiemModels.Incident incident) {
         LocalDateTime to=incident.lastSeen(),from=incident.firstSeen().minusMinutes(5);
         if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
         var preset=new EvidenceBrowserPane.SearchPreset(from,to,incident.sourceIp(),"Xử lý tài khoản · "+incident.id());
-        var browser=new EvidenceBrowserPane(api,null,preset);
+        var browser=new EvidenceBrowserPane(api,null,preset,incident);
         Stage window=new Stage();if(incidentStage!=null)window.initOwner(incidentStage);
         window.setTitle("Chọn log tài khoản · "+incident.sourceIp());
-        VBox root=new VBox(10,stateLabel("Chọn log có đúng tài khoản cần xử lý. Ca mới dùng tham chiếu ELK để backend xác minh tài khoản; nhận ca mới trước khi thu hồi phiên hoặc khóa.","detail-meta"),browser);
+        VBox root=new VBox(10,stateLabel("Chọn một log có đúng tài khoản cần xử lý. Backend xác minh log và gắn tài khoản vào ca hiện tại.","detail-meta"),browser);
         root.setPadding(new javafx.geometry.Insets(16));VBox.setVgrow(browser,Priority.ALWAYS);
         Scene scene=new Scene(root,1180,760);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());window.setScene(scene);
-        window.setOnHidden(event->browser.dispose());browser.onIncident(id->{window.close();openIncident(id);refreshIncidents();});window.show();
+        window.setOnHidden(event->browser.dispose());browser.onIncident(id->{window.close();loadIncidentDetail(id);refreshIncidents();});window.show();
     }
 
     private void confirmSessionRevocation(SiemModels.Incident incident, Label error) {

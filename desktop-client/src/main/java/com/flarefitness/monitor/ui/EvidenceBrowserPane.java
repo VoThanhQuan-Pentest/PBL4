@@ -21,6 +21,7 @@ import javafx.stage.FileChooser;
 public final class EvidenceBrowserPane extends VBox {
     public record SearchPreset(LocalDateTime from,LocalDateTime to,String sourceIp,String caseTitle) { }
     private final SearchPreset accountPreset;
+    private final SiemModels.Incident responseIncident;
     private final SiemApiClient api;
     private final String incident;
     private final TableView<SiemModels.EvidenceItem> table=new TableView<>();
@@ -37,8 +38,9 @@ public final class EvidenceBrowserPane extends VBox {
     private Consumer<List<SiemModels.EvidenceItem>> onPage=items->{};
     private Consumer<String> onIncident=id->{};
     public EvidenceBrowserPane(SiemApiClient api,String incident) {this(api,incident,null);}
-    public EvidenceBrowserPane(SiemApiClient api,String incident,SearchPreset accountPreset) {
-        super(10);this.api=api;this.incident=incident;this.accountPreset=accountPreset;
+    public EvidenceBrowserPane(SiemApiClient api,String incident,SearchPreset accountPreset) {this(api,incident,accountPreset,null);}
+    public EvidenceBrowserPane(SiemApiClient api,String incident,SearchPreset accountPreset,SiemModels.Incident responseIncident) {
+        super(10);this.responseIncident=responseIncident;this.api=api;this.incident=incident;this.accountPreset=accountPreset;
         setMinHeight(300);
         dataset.getItems().addAll("All datasets","nginx.access","flare.security","flare.prevention");dataset.setValue("All datasets");
         LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC).withNano(0);from.setText(now.minusHours(24).toString());to.setText(now.toString());
@@ -58,9 +60,9 @@ public final class EvidenceBrowserPane extends VBox {
         Button first=new Button("↻ First page");first.setOnAction(e->reload());next.setDisable(true);next.setOnAction(e->load(cursor));
         FlowPane toolbar=new FlowPane(8,8,first,next,configure,status);
         if(incident==null) {
-            Button create=new Button(accountPreset==null?"Create incident from selection":"Tạo ca tài khoản từ log đã chọn");create.setId(accountPreset==null?"create-evidence-incident":"create-account-incident");create.setOnAction(e->createIncident());toolbar.getChildren().add(create);
+            Button create=new Button(responseIncident!=null?"Chọn tài khoản cho ca này":accountPreset==null?"Create incident from selection":"Tạo ca tài khoản từ log đã chọn");create.setId(responseIncident!=null?"link-account-target":accountPreset==null?"create-evidence-incident":"create-account-incident");create.setOnAction(e->createIncident());toolbar.getChildren().add(create);
         }
-        table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        table.getSelectionModel().setSelectionMode(responseIncident==null?SelectionMode.MULTIPLE:SelectionMode.SINGLE);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         TableColumn<SiemModels.EvidenceItem,SiemModels.EvidenceItem> column=new TableColumn<>("Elasticsearch events · select rows with Ctrl / Shift");
         column.setCellValueFactory(c->new ReadOnlyObjectWrapper<>(c.getValue()));
@@ -172,6 +174,12 @@ public final class EvidenceBrowserPane extends VBox {
             if(selected.stream().anyMatch(item->!authenticatedAccountEvidence(item))){status.setText("Chọn log xác thực có user.id.");return;}
             var targets=selected.stream().map(item->{var source=item.elkHit().path("_source");String target=source.path("target").path("user").path("id").asText();return target.isBlank()?source.path("user").path("id").asText():target;}).distinct().toList();
             if(targets.size()!=1){status.setText("Chỉ chọn log của một tài khoản cho mỗi ca xử lý.");return;}
+        }
+        if(responseIncident!=null){
+            status.setText("Đang xác minh tài khoản với backend…");
+            api.linkAccountTarget(responseIncident,selected.getFirst()).whenComplete((updated,failure)->Platform.runLater(()->{
+                if(failure!=null)status.setText(DashboardController.message(failure));else onIncident.accept(updated.id());
+            }));return;
         }
         TextInputDialog title=new TextInputDialog(accountPreset==null?"":accountPreset.caseTitle());title.setHeaderText(accountPreset==null?"Create manual investigation from ELK events":"Tạo ca xử lý tài khoản từ bằng chứng ELK đã chọn");title.setContentText("Case title:");
         title.showAndWait().filter(t->!t.isBlank()).ifPresent(t->api.createIncident(t,selected).whenComplete((incident,failure)->Platform.runLater(()->{

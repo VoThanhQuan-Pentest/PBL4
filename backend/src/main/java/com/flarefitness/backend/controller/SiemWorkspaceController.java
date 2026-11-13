@@ -45,6 +45,10 @@ public class SiemWorkspaceController {
             @RequestParam(required=false) String cursor,@RequestParam(defaultValue="50") int size) {
         return evidence.search(new SiemEvidenceService.Filter(from,to,dataset,traceId,ip,accountId,size),cursor,null,Set.of());
     }
+    @PostMapping("/incidents/{id}/account-target")
+    public SiemDtos.Incident linkAccountTarget(@PathVariable String id,@Valid @RequestBody SiemWorkspaceService.LinkAccountTarget input,Authentication authentication) {
+        return workspace.linkAccountTarget(id,input,authentication);
+    }
     @GetMapping("/incidents/{id}/evidence")
     public SiemEvidenceService.Page incidentEvidence(@PathVariable String id,@RequestParam(required=false) String cursor,@RequestParam(defaultValue="50") int size) {
         return workspace.incidentEvidence(id,cursor,size);

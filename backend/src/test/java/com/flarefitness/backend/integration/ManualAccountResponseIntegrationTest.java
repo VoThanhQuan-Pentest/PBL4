@@ -51,4 +51,46 @@ class ManualAccountResponseIntegrationTest extends ContainerizedIntegrationTest 
         assertThat(users.findById(target.getId()).orElseThrow().isSocIsolationActive()).isFalse();
         assertThat(auth.login(new LoginRequest(target.getUsername(),"Fixture#12345"),"127.0.0.1","fixture").user().id()).isEqualTo(target.getId());
     }
+    @Autowired com.flarefitness.backend.repository.siem.SiemIncidentRepository incidents;
+    @Autowired com.flarefitness.backend.repository.siem.SiemSecurityEventRepository events;
+    record LinkedFixture(User actor,User target,com.flarefitness.backend.entity.siem.SiemIncident incident,com.flarefitness.backend.entity.siem.SiemSecurityEvent event,com.fasterxml.jackson.databind.node.ObjectNode hit,UsernamePasswordAuthenticationToken auth,String index,String referenceId) { }
+    LinkedFixture ipCase() {
+        var actor=user("SOC");var target=user("CUSTOMER");var principal=new CurrentUserPrincipal(actor);var soc=new UsernamePasswordAuthenticationToken(principal,null,principal.getAuthorities());
+        var at=LocalDateTime.now(ZoneOffset.UTC).withNano(0);var i=new com.flarefitness.backend.entity.siem.SiemIncident();i.setId("ip-case-"+UUID.randomUUID());i.setGroupingKey("ip-case:"+UUID.randomUUID());i.setServiceId("flare-web");i.setTitle("HTTP flood fixture");i.setRuleId("flare-lab-high-request-rate");i.setSourceIp("203.0.113.25");i.setOrigin(com.flarefitness.backend.entity.siem.IncidentOrigin.ELASTIC);i.setStatus(com.flarefitness.backend.entity.siem.IncidentStatus.IN_PROGRESS);i.setAssigneeUserId(actor.getId());i.setScore(50);i.setSeverity(com.flarefitness.backend.entity.siem.IncidentSeverity.MEDIUM);i.setSourceSeverity("medium");i.setClassification(com.flarefitness.backend.entity.siem.IncidentClassification.INVESTIGATE);i.setClassificationReason("Verified IP detector fixture");i.setConclusion(com.flarefitness.backend.entity.siem.IncidentConclusion.UNREVIEWED);i.setCreatedAt(at);i.setFirstSeen(at);i.setLastSeen(at.plusMinutes(1));i.setUpdatedAt(at);i.setBucketStart(at);incidents.saveAndFlush(i);
+        var event=new com.flarefitness.backend.entity.siem.SiemSecurityEvent();event.setId(UUID.randomUUID().toString());event.setEventTimestamp(at.plusSeconds(1));event.setCreatedAt(at);event.setSourceIp(i.getSourceIp());event.setActorUserId(target.getId());event.setEventType("HTTP_REQUEST");event.setAction("API_REQUEST");event.setOutcome("SUCCESS");events.saveAndFlush(event);
+        String index=".ds-logs-flare.security-lab-2026.11.13-000001",ref=event.getId();var hit=new ObjectMapper().createObjectNode();hit.put("_index",index);hit.put("_id",ref);var source=hit.putObject("_source");source.put("@timestamp",event.getEventTimestamp().toInstant(ZoneOffset.UTC).toString());source.putObject("event").put("id",event.getId()).put("dataset","flare.security");source.putObject("user").put("id",target.getId()).put("name",target.getUsername());source.putObject("source").put("ip",i.getSourceIp());when(evidence.fetch(index,ref)).thenReturn(hit);
+        return new LinkedFixture(actor,target,i,event,hit,soc,index,ref);
+    }
+    SiemWorkspaceService.LinkAccountTarget linkRequest(LinkedFixture f,long version){return new SiemWorkspaceService.LinkAccountTarget(version,new SiemWorkspaceService.Reference(f.index(),f.referenceId()),"Analyst verified the authenticated customer event");}
+    @Test void anIpCaseCanBindItsVerifiedAccountAndRespondWithoutCreatingAnotherCase() {
+        var f=ipCase();long before=incidents.count();var original=workflow.getIncident(f.incident().getId()).incident();
+        assertThatThrownBy(()->responses.revokeCustomerSessions(original.id(),new SiemDtos.RevokeSessions(original.version(),UUID.randomUUID().toString(),"Attempt before account verification"),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        var linked=workspace.linkAccountTarget(original.id(),linkRequest(f,original.version()),f.auth());
+        assertThat(linked.id()).isEqualTo(original.id());assertThat(linked.origin()).isEqualTo(original.origin());assertThat(linked.targetUserId()).isEqualTo(f.target().getId());assertThat(incidents.count()).isEqualTo(before);
+        assertThat(workspace.evidenceConfirmsCustomerTarget(linked.id(),f.target().getId())).isTrue();
+        responses.revokeCustomerSessions(linked.id(),new SiemDtos.RevokeSessions(linked.version(),UUID.randomUUID().toString(),"Revoke on the original IP incident"),f.auth());
+        var current=workflow.getIncident(linked.id()).incident();var isolated=containment.isolate(linked.id(),new SiemContainmentService.Request(UUID.randomUUID().toString(),current.version(),"Isolation on the original IP incident","15_MINUTES"),f.auth());
+        assertThat(users.findById(f.target().getId()).orElseThrow().isSocIsolationActive()).isTrue();containment.release(isolated.id(),new SiemContainmentService.Release(UUID.randomUUID().toString(),isolated.version(),"Release original incident fixture"),f.auth());assertThat(incidents.count()).isEqualTo(before);
+    }
+    @Test void accountBindingRejectsStaleVersionsWrongOwnersAndMismatchedEvidence() {
+        var f=ipCase();String id=f.incident().getId();long version=f.incident().getVersion();
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,999L),f.auth())).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
+        var other=new CurrentUserPrincipal(user("SOC"));var wrongOwner=new UsernamePasswordAuthenticationToken(other,null,other.getAuthorities());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),wrongOwner)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        f.hit().withObject("/_source/source").put("ip","203.0.113.99");
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        f.hit().withObject("/_source/source").put("ip",f.incident().getSourceIp());f.event().setActorUserId(null);f.event().setTargetUserId(f.target().getId());f.event().setEventType("AUTH");f.event().setAction("LOGIN");f.event().setOutcome("FAILURE");events.saveAndFlush(f.event());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        var customerPrincipal=new CurrentUserPrincipal(f.target());var customerAuth=new UsernamePasswordAuthenticationToken(customerPrincipal,null,customerPrincipal.getAuthorities());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),customerAuth)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        f.event().setActorUserId(f.target().getId());f.event().setEventType("HTTP_REQUEST");f.event().setAction("API_REQUEST");f.event().setOutcome("SUCCESS");f.event().setEventTimestamp(f.incident().getFirstSeen().minusMinutes(6));events.saveAndFlush(f.event());f.hit().withObject("/_source").put("@timestamp",f.event().getEventTimestamp().toInstant(ZoneOffset.UTC).toString());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        f.event().setEventTimestamp(f.incident().getFirstSeen().plusSeconds(1));f.event().setDemoLabel("DEMO_ONLY");events.saveAndFlush(f.event());f.hit().withObject("/_source").put("@timestamp",f.event().getEventTimestamp().toInstant(ZoneOffset.UTC).toString());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        f.event().setDemoLabel(null);events.saveAndFlush(f.event());f.target().setRole("SOC");users.saveAndFlush(f.target());
+        assertThatThrownBy(()->workspace.linkAccountTarget(id,linkRequest(f,version),f.auth())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(workflow.getIncident(id).incident().targetUserId()).isNull();
+        assertThat(workflow.incidentHistory(id)).noneMatch(row->"ACCOUNT_TARGET_LINKED".equals(row.action()));
+    }
+
 }
