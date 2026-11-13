@@ -87,7 +87,11 @@ IP and bounded time window; the account column shows their usernames. Multiple a
 context never supplies a containment/revocation target. Incident details have no log timeline tab. The analyst confirms either True
 or False-positive; confirmation saves the investigation note and conclusion atomically.
 Account response buttons require an assigned case and a verified customer target; backend
-permission and evidence checks apply. True confirmation checks actual pending gateway/account
+permission and evidence checks apply. From an IP incident, `Mở log tài khoản để xử lý`
+opens authenticated `flare.security` events prefiltered to that case's IP/time. Select logs
+for one account, create an account case, then claim that case before revoking sessions or
+isolating the customer. The backend resolves its target from the selected ELK references.
+True confirmation checks actual pending gateway/account
 actions automatically. Configured addresses are not observed request evidence. GeoIP coordinates use four decimal places; unknown values remain `—`.
 
 Provider lookups run in a background worker, never in the request path. Cache

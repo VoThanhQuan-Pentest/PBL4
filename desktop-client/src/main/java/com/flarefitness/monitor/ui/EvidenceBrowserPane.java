@@ -19,6 +19,8 @@ import javafx.stage.FileChooser;
 
 /** Virtualized page of native Elasticsearch hits, with lazy object/array field expansion. */
 public final class EvidenceBrowserPane extends VBox {
+    public record SearchPreset(LocalDateTime from,LocalDateTime to,String sourceIp,String caseTitle) { }
+    private final SearchPreset accountPreset;
     private final SiemApiClient api;
     private final String incident;
     private final TableView<SiemModels.EvidenceItem> table=new TableView<>();
@@ -34,11 +36,13 @@ public final class EvidenceBrowserPane extends VBox {
     private String queryDataset,queryTrace,queryIp,queryAccount;
     private Consumer<List<SiemModels.EvidenceItem>> onPage=items->{};
     private Consumer<String> onIncident=id->{};
-    public EvidenceBrowserPane(SiemApiClient api,String incident) {
-        super(10);this.api=api;this.incident=incident;
+    public EvidenceBrowserPane(SiemApiClient api,String incident) {this(api,incident,null);}
+    public EvidenceBrowserPane(SiemApiClient api,String incident,SearchPreset accountPreset) {
+        super(10);this.api=api;this.incident=incident;this.accountPreset=accountPreset;
         setMinHeight(300);
         dataset.getItems().addAll("All datasets","nginx.access","flare.security","flare.prevention");dataset.setValue("All datasets");
         LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC).withNano(0);from.setText(now.minusHours(24).toString());to.setText(now.toString());
+        if(accountPreset!=null){from.setText(accountPreset.from().toString());to.setText(accountPreset.to().toString());ip.setText(accountPreset.sourceIp());dataset.setValue("flare.security");}
         from.setPromptText("From UTC (ISO)");to.setPromptText("To UTC (ISO)");trace.setPromptText("Trace ID");ip.setPromptText("Source IP");account.setPromptText("Account ID");
         from.setPrefColumnCount(17);to.setPrefColumnCount(17);trace.setPrefColumnCount(12);ip.setPrefColumnCount(12);account.setPrefColumnCount(12);
         Button search=new Button("Search");search.setOnAction(e->reload());
@@ -54,7 +58,7 @@ public final class EvidenceBrowserPane extends VBox {
         Button first=new Button("↻ First page");first.setOnAction(e->reload());next.setDisable(true);next.setOnAction(e->load(cursor));
         FlowPane toolbar=new FlowPane(8,8,first,next,configure,status);
         if(incident==null) {
-            Button create=new Button("Create incident from selection");create.setOnAction(e->createIncident());toolbar.getChildren().add(create);
+            Button create=new Button(accountPreset==null?"Create incident from selection":"Tạo ca tài khoản từ log đã chọn");create.setId(accountPreset==null?"create-evidence-incident":"create-account-incident");create.setOnAction(e->createIncident());toolbar.getChildren().add(create);
         }
         table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
@@ -86,9 +90,10 @@ public final class EvidenceBrowserPane extends VBox {
         future.whenComplete((page,failure)->Platform.runLater(()->{
             if(request!=generation)return;
             if(failure!=null){status.setText((after==null?"":"Showing previous page · ")+DashboardController.message(failure));return;}
-            table.getItems().setAll(page.content());cursor=page.nextCursor();next.setDisable(cursor==null);
+            var visible=accountPreset==null?page.content():page.content().stream().filter(EvidenceBrowserPane::authenticatedAccountEvidence).toList();
+            table.getItems().setAll(visible);cursor=page.nextCursor();next.setDisable(cursor==null);
             status.setText(switch(page.sourceStatus()){
-                case "AVAILABLE" -> page.content().size()+" events · ELK · UTC";
+                case "AVAILABLE" -> accountPreset==null?page.content().size()+" events · ELK · UTC":visible.size()+" log có tài khoản đã xác thực · chọn log rồi tạo ca; dùng Next nếu trang này chưa có log phù hợp";
                 case "NO_DETECTION_LOG" -> "No detection log for this case / workflow fixture.";
                 case "UNAVAILABLE" -> "Elasticsearch unavailable; workflow notes remain available.";
                 case "DISABLED" -> "Elasticsearch reader disabled.";
@@ -107,6 +112,8 @@ public final class EvidenceBrowserPane extends VBox {
         if(columns.get("Dataset").isSelected())summary.getChildren().add(new Label(value(source,"event.dataset")));
         if(columns.get("IP").isSelected())summary.getChildren().add(new Label(value(source,"source.ip")));
         if(columns.get("Action / message").isSelected())summary.getChildren().add(new Label(value(source,"event.action")+" · "+value(source,"message")));
+        String actor=value(source,"user.name");if(actor.equals("Chưa có trong log"))actor=value(source,"user.id");
+        if(!actor.equals("Chưa có trong log"))summary.getChildren().add(new Label("Tài khoản: "+actor));
         VBox box=new VBox(8,summary);
         if(open) {
             if(item.association()!=null)box.getChildren().add(new Label("Application association: "+item.association().matchType()+" · "+item.association().provenance()));
@@ -153,9 +160,20 @@ public final class EvidenceBrowserPane extends VBox {
         Button export=new Button("Export hit…");export.setOnAction(e->{FileChooser chooser=new FileChooser();chooser.setInitialFileName("elk-event.json");var file=chooser.showSaveDialog(text.getScene().getWindow());if(file!=null)try{Files.writeString(file.toPath(),nativeJson,StandardCharsets.UTF_8);feedback.setText("Exported");}catch(Exception ex){feedback.setText("Export failed: "+ex.getClass().getSimpleName());}});
         VBox box=new VBox(8,new FlowPane(8,8,query,find,copy,export,feedback),text);box.setMinHeight(0);VBox.setVgrow(text,Priority.ALWAYS);return box;
     }
+    public static boolean authenticatedAccountEvidence(SiemModels.EvidenceItem item) {
+        if(item==null||item.elkHit()==null)return false;
+        JsonNode source=item.elkHit().path("_source");
+        return "flare.security".equals(source.path("event").path("dataset").asText())
+            && source.path("user").path("id").isTextual() && !source.path("user").path("id").asText().isBlank();
+    }
     private void createIncident() {
         var selected=List.copyOf(table.getSelectionModel().getSelectedItems());if(selected.isEmpty()||selected.size()>20){status.setText("Select 1–20 events.");return;}
-        TextInputDialog title=new TextInputDialog();title.setHeaderText("Create manual investigation from ELK events");title.setContentText("Case title:");
+        if(accountPreset!=null){
+            if(selected.stream().anyMatch(item->!authenticatedAccountEvidence(item))){status.setText("Chọn log xác thực có user.id.");return;}
+            var targets=selected.stream().map(item->{var source=item.elkHit().path("_source");String target=source.path("target").path("user").path("id").asText();return target.isBlank()?source.path("user").path("id").asText():target;}).distinct().toList();
+            if(targets.size()!=1){status.setText("Chỉ chọn log của một tài khoản cho mỗi ca xử lý.");return;}
+        }
+        TextInputDialog title=new TextInputDialog(accountPreset==null?"":accountPreset.caseTitle());title.setHeaderText(accountPreset==null?"Create manual investigation from ELK events":"Tạo ca xử lý tài khoản từ bằng chứng ELK đã chọn");title.setContentText("Case title:");
         title.showAndWait().filter(t->!t.isBlank()).ifPresent(t->api.createIncident(t,selected).whenComplete((incident,failure)->Platform.runLater(()->{
             if(failure!=null)status.setText(DashboardController.message(failure));else onIncident.accept(incident.id());
         })));
