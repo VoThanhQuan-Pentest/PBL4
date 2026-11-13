@@ -19,7 +19,7 @@ SPEC.loader.exec_module(preflight)
 class AwsRollbackArtifactPrecheckTest(unittest.TestCase):
     def manifest(self, artifacts=None):
         return {'format': preflight.FORMAT, 'source_environment': 'AWS',
-                'source_schema_version': '27', 'target_schema_version': '36',
+                'source_schema_version': '42', 'target_schema_version': '43',
                 'artifacts': artifacts or {}}
 
     def artifact(self, path, role):
@@ -40,14 +40,13 @@ class AwsRollbackArtifactPrecheckTest(unittest.TestCase):
             artifacts[role] = self.artifact(path, role)
         return root, self.manifest(artifacts)
 
-    def test_missing_aws_code_images_config_and_calibration_checkpoint_fail_closed(self):
+    def test_missing_aws_code_images_and_configuration_checkpoint_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             root, value = self.fixture(directory)
-            value['artifacts'] = {role: value['artifacts'][role] for role in ('database', 'models_and_calibrations')}
+            value['artifacts'] = {'database': value['artifacts']['database']}
             result = preflight.precheck(preflight.parse_manifest(value), root, root)
             self.assertFalse(result['artifacts_verified'])
             self.assertTrue(result['checks']['database']['verified'])
-            self.assertTrue(result['checks']['models_and_calibrations']['verified'])
             for role in set(preflight.ROLES) - set(value['artifacts']):
                 self.assertEqual(result['checks'][role]['code'], 'MISSING_AWS_ORIGIN_BOUND_ARTIFACT')
             self.assertFalse(result['release_ready'])
@@ -58,8 +57,8 @@ class AwsRollbackArtifactPrecheckTest(unittest.TestCase):
             result = preflight.precheck(preflight.parse_manifest(value), root, root)
             self.assertTrue(result['artifacts_verified'])
             for field in ('release_ready', 'aws_origin_independently_authenticated',
-                          'image_archive_contents_inspected', 'model_calibration_completeness_inspected',
-                          'legacy_app_v34_on_schema36_verified', 'database_rollback_verified',
+                          'image_archive_contents_inspected', 'pre_v43_application_on_schema43_compatible_verified',
+                          'database_rollback_verified',
                           'database_rollback_performed', 'aws_calls', 'docker_calls',
                           'deployment', 'source_artifacts_modified'):
                 self.assertFalse(result[field], field)
@@ -85,7 +84,7 @@ class AwsRollbackArtifactPrecheckTest(unittest.TestCase):
                 preflight.parse_manifest(value)
 
     def test_exact_schema_and_supported_roles_required(self):
-        for change in ({'source_schema_version': 27}, {'target_schema_version': '32'},
+        for change in ({'source_schema_version': '27'}, {'target_schema_version': '32'},
                        {'format': 'other'}, {'artifacts': []}, {'artifacts': {'extra': {}}}):
             with self.subTest(change=change), self.assertRaises(preflight.PrecheckError):
                 preflight.parse_manifest({**self.manifest(), **change})
@@ -229,7 +228,7 @@ class AwsRollbackArtifactPrecheckTest(unittest.TestCase):
                 self.assertNotIn(str(root), printed.call_args.args[0])
             evidence = json.loads(output.read_text())
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            self.assertFalse(evidence['legacy_app_v34_on_schema36_verified'])
+            self.assertFalse(evidence['pre_v43_application_on_schema43_compatible_verified'])
             self.assertFalse(evidence['database_rollback_verified'])
 
 

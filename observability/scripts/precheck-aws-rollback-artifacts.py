@@ -2,18 +2,18 @@
 """Read-only integrity precheck of a supplied private AWS rollback checkpoint.
 
 This does not discover or authenticate AWS origin, unpack/load executable artifacts,
-call Docker/AWS, restore a database, or prove an old version-34 application can start on schema 36.
+call Docker/AWS, restore a database, or prove a pre-V43 application can start on schema 43.
 It always leaves release_ready false. Exit 0 means only every required artifact hash
 and local file protection matched the supplied manifest; exit 1 means incomplete or
 failed artifact checks; exit 2 means invalid input. Supply trusted checkpoint hashes,
 not freshly computed hashes of an untrusted replacement.
 
-Manifest format AWS_ROLLBACK_ARTIFACTS_V1: source_environment="AWS",
-source_schema_version="27", target_schema_version="36", artifacts={role: {
+Manifest format AWS_ROLLBACK_ARTIFACTS_V2: source_environment="AWS",
+source_schema_version="42", target_schema_version="43", artifacts={role: {
 path: "relative/private/file", sha256: "lowercase SHA-256", source_environment:
 "AWS", image_id: "sha256:..." (image roles only)}}. Required roles are declared below.
-The complete worker data archive must include the original models AND calibrations;
-hashing that archive alone does not inspect or prove its semantic completeness.
+The database artifact is the complete schema-42 SQL backup used for the isolated V42-to-V43 rehearsal.
+It remains the recovery source if the irreversible schema cleanup must be rolled back.
 """
 import argparse
 from dataclasses import dataclass
@@ -28,11 +28,10 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE_ROOT = ROOT / 'observability/runtime/private-backups'
-FORMAT = 'AWS_ROLLBACK_ARTIFACTS_V1'
+FORMAT = 'AWS_ROLLBACK_ARTIFACTS_V2'
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024
-ROLES = ('database', 'source', 'models_and_calibrations', 'configuration',
-         'image_app', 'image_nginx', 'image_gateway', 'image_ueba_worker')
+ROLES = ('database', 'source', 'configuration', 'image_app', 'image_nginx', 'image_gateway')
 IMAGE_ROLES = frozenset(role for role in ROLES if role.startswith('image_'))
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
@@ -106,7 +105,7 @@ def parse_manifest(value):
             or set(value) != {'format', 'source_environment', 'source_schema_version',
                               'target_schema_version', 'artifacts'}
             or value.get('format') != FORMAT or value.get('source_environment') != 'AWS'
-            or value.get('source_schema_version') != '27' or value.get('target_schema_version') != '36'):
+            or value.get('source_schema_version') != '42' or value.get('target_schema_version') != '43'):
         raise PrecheckError('INVALID_CHECKPOINT_CONTRACT')
     artifacts = value['artifacts']
     if not isinstance(artifacts, dict) or set(artifacts) - set(ROLES):
@@ -203,11 +202,11 @@ def precheck(checkpoint, directory, private_root=PRIVATE_ROOT):
             'observed_at': datetime.now(timezone.utc).isoformat(), 'artifacts_verified': verified,
             'status': ('ARTIFACTS_VERIFIED_BACKWARD_VALIDATION_REQUIRED' if verified else 'CHECKPOINT_INCOMPLETE'),
             'checks': checks, 'release_ready': False, 'aws_origin_independently_authenticated': False,
-            'image_archive_contents_inspected': False, 'model_calibration_completeness_inspected': False,
-            'legacy_app_v34_on_schema36_verified': False, 'database_rollback_verified': False,
+            'image_archive_contents_inspected': False,
+            'pre_v43_application_on_schema43_compatible_verified': False, 'database_rollback_verified': False,
             'database_rollback_performed': False, 'aws_calls': False, 'docker_calls': False,
             'deployment': False, 'source_artifacts_modified': False,
-            'required_next_validation': 'ISOLATED_ACTUAL_LEGACY_AWS_APP_STARTUP_ON_UPGRADED_BACKUP_WITHOUT_FLYWAY_BYPASS'}
+            'required_next_validation': 'ISOLATED_FULL_SCHEMA42_BACKUP_RESTORE_AND_V42_TO_V43_FLYWAY_REHEARSAL'}
 
 
 def main():

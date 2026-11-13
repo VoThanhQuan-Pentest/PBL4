@@ -16,7 +16,7 @@ if [ "$role" = web ]; then
     printf 'AWS environment contains placeholders or a development profile.\n' >&2; exit 2
   fi
   if [[ "${1:-}" = up || "${1:-}" = run || "${1:-}" = restart ]]; then
-    for path in observability/web/siem-reader.password ueba/worker.token prevention/gateway.token observability/web/ca.crt observability/web/filebeat-web.crt observability/web/filebeat-web.key; do
+    for path in observability/web/siem-reader.password prevention/gateway.token observability/web/ca.crt observability/web/filebeat-web.crt observability/web/filebeat-web.key; do
       [ -f ".secrets/$path" ] && [ -s ".secrets/$path" ] || { printf 'Missing regular secret file: %s\n' "$path" >&2; exit 1; }
     done
     for path in prevention/ipinfo.token prevention/abuseipdb.key; do

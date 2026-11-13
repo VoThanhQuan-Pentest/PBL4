@@ -35,10 +35,7 @@ public abstract class ContainerizedIntegrationTest {
     static void bindLiveLab(com.github.dockerjava.api.command.CreateContainerCmd command, int port, int memoryMb) {
         boolean controlled = "true".equals(System.getenv("FLARE_CONTROLLED_ACTION_TRIAL"));
         if (!controlled && !"true".equals(System.getenv("FLARE_LIVE_PROFILE_SMOKE"))) return;
-        boolean projectObserve = "true".equals(System.getenv("FLARE_POSTLOGIN_OBSERVE"));
-        int memory = projectObserve ? (port == 3306 ? 1024 : 64) : controlled && port == 3306 ? 512 : memoryMb;
-        if (projectObserve) command.withLabels(new java.util.HashMap<>(java.util.Map.of(
-                "flare.postlogin.implementation","legacy-20261022","flare.postlogin.unit","project-observe")));
+        int memory = controlled && port == 3306 ? 512 : memoryMb;
         command.getHostConfig().withMemory(memory * 1024L * 1024L).withNanoCPUs(1_000_000_000L)
                 .withPortBindings(new com.github.dockerjava.api.model.PortBinding(
                         com.github.dockerjava.api.model.Ports.Binding.bindIp("127.0.0.1"), new com.github.dockerjava.api.model.ExposedPort(port)));

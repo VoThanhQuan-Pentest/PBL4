@@ -25,7 +25,7 @@ class LiveEvidencePrecisionTest {
     }
     @Test void liveReputationKeepsProviderContextBoundToTheRequestedIp()throws Exception{
         SiemApiClient api=new SiemApiClient("http://127.0.0.1:8089");
-        var login=api.login(System.getenv("FLARE_SOC_L1_USERNAME"),System.getenv("FLARE_SOC_L1_PASSWORD")).get(15,TimeUnit.SECONDS);
+        var login=api.login(System.getenv("FLARE_SOC_USERNAME"),System.getenv("FLARE_SOC_PASSWORD")).get(15,TimeUnit.SECONDS);
         DashboardController[] controller=new DashboardController[1];Stage[] primary=new Stage[1];
         try{
             LiveWorkspaceAcceptanceTest.fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();primary[0]=new Stage();Scene scene=new Scene(root,1366,768);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());primary[0].setScene(scene);primary[0].show();controller[0].initializeSession(api,login.user());
@@ -44,7 +44,7 @@ class LiveEvidencePrecisionTest {
     @Test @SuppressWarnings({"rawtypes","unchecked"})
     void realElkNumbersUnicodeAndNestedFieldsStayExactInFieldsJsonAndCopy()throws Exception{
         SiemApiClient api=new SiemApiClient("http://127.0.0.1:8089");
-        var login=api.login(System.getenv("FLARE_SOC_L1_USERNAME"),System.getenv("FLARE_SOC_L1_PASSWORD")).get(15,TimeUnit.SECONDS);
+        var login=api.login(System.getenv("FLARE_SOC_USERNAME"),System.getenv("FLARE_SOC_PASSWORD")).get(15,TimeUnit.SECONDS);
         String id=System.getenv("FLARE_SIEM_PRECISION_CASE_ID");Path output=Path.of(System.getenv("FLARE_SIEM_LIVE_UI_OUTPUT"));
         DashboardController[] controller=new DashboardController[1];Stage[] primary=new Stage[1];
         try{

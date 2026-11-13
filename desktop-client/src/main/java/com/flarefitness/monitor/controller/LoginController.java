@@ -47,7 +47,7 @@ public class LoginController {
                     }
                     if (!allowed(response)) {
                         api.logout();
-                        errorLabel.setText("Cần tài khoản Administrator, Security analyst, SOC L1 hoặc SOC L2.");
+                        errorLabel.setText("Cần tài khoản Administrator hoặc SOC.");
                         return;
                     }
                     onAuthenticated.accept(api, response.user());

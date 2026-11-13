@@ -65,10 +65,10 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
                 .andExpect(status().isOk());
 
         SiemIncident incident = new SiemIncident();
-        incident.setId("ueba-response-" + suffix);
-        incident.setGroupingKey("ueba-response-group-" + suffix);
+        incident.setId("auth-response-" + suffix);
+        incident.setGroupingKey("auth-response-group-" + suffix);
         incident.setServiceId("flare-web");
-        incident.setRuleId("FLARE_UEBA_ACCOUNT_ANOMALY");
+        incident.setRuleId("AUTH_LOGIN_SENSITIVE_CHAIN");
         incident.setSourceIp("203.0.113.55");
         incident.setOrigin(IncidentOrigin.CORRELATION);
         incident.setNature(IncidentNature.SECURITY_DETECTION);
@@ -79,7 +79,7 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
         incident.setScore(80);
         incident.setSeverity(IncidentSeverity.HIGH);
         incident.setClassification(IncidentClassification.INVESTIGATE);
-        incident.setClassificationReason("Independent behavioral indicators");
+        incident.setClassificationReason("Server-authored authentication evidence");
         incident.setMissingData(false);
         incident.setStatus(IncidentStatus.IN_PROGRESS);
         incident.setConclusion(IncidentConclusion.UNREVIEWED);
@@ -102,7 +102,7 @@ class SocSessionResponseIntegrationTest extends ContainerizedIntegrationTest {
                 findingId,UUID.randomUUID().toString().replace("-","")+"0".repeat(32),"AUTH_TEST",1L,eventAt,eventAt,incident.getId(),"HIGH",1);
         jdbc.update("INSERT INTO siem_auth_finding_events (finding_id,event_id,request_id) VALUES (?,?,?)",findingId,eventId,evidence.getAuthRequestId());
         SiemDtos.RevokeSessions request = new SiemDtos.RevokeSessions(incident.getVersion(),
-                "ueba-revoke-" + suffix, "Confirmed account takeover indicators");
+                "soc-revoke-" + suffix, "Confirmed account takeover indicators");
 
         assertThatThrownBy(() -> responseActions.revokeCustomerSessions(
                 incident.getId(), request, principal(customer))).isInstanceOf(AccessDeniedException.class);

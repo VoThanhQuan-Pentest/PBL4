@@ -14,10 +14,6 @@ services:
       SIEM_ELASTICSEARCH_USERNAME: flare_siem_reader
       SIEM_ELASTICSEARCH_PASSWORD_FILE: /run/flare-secrets/siem-reader.password
       SIEM_ELASTICSEARCH_CA_FILE: /run/flare-secrets/siem-ca.crt
-      SIEM_UEBA_ENABLED: "true"
-      SIEM_UEBA_URL: http://ueba-worker:8091
-      SIEM_UEBA_SERVICE_TOKEN_FILE: /run/flare-secrets/ueba.token
-      SIEM_UEBA_EXPERIMENT_CATALOG_DIR: /run/ueba-catalog
       SIEM_PREVENTION_ENABLED: "true"
       SIEM_PREVENTION_DEMO_ENABLED: "false"
       SIEM_PREVENTION_SERVICE_TOKEN_FILE: /run/flare-secrets/prevention.token
@@ -27,66 +23,12 @@ services:
       - "1000"
       - "10001"
     volumes:
-      - type: bind
-        source: /opt/flare/observability/runtime/ueba-catalog
-        target: /run/ueba-catalog
-        read_only: true
-        bind:
-          create_host_path: false
       - /opt/flare/.secrets/observability/web/ca.crt:/run/flare-secrets/siem-ca.crt:ro
       - /opt/flare/.secrets/observability/web/siem-reader.password:/run/flare-secrets/siem-reader.password:ro
-      - /opt/flare/.secrets/ueba/worker.token:/run/flare-secrets/ueba.token:ro
       - /opt/flare/.secrets/prevention/gateway.token:/run/flare-secrets/prevention.token:ro
       - /opt/flare/.secrets/prevention/ipinfo.token:/run/flare-secrets/ipinfo.token:ro
       - /opt/flare/.secrets/prevention/abuseipdb.key:/run/flare-secrets/abuseipdb.key:ro
-    networks: [flare-internal, ueba-internal]
-
-  ueba-model-data-init:
-    build:
-      context: ./ueba-worker
-    user: "0:0"
-    entrypoint: ["sh", "-c"]
-    command: ["chown 10001:10001 /var/lib/ueba"]
-    volumes: ["ueba-model-data:/var/lib/ueba"]
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [CHOWN]
-    security_opt: ["no-new-privileges:true"]
-    network_mode: none
-    restart: "no"
-
-  ueba-worker:
-    build:
-      context: ./ueba-worker
-    user: "10001:10001"
-    group_add: ["1000"]
-    environment:
-      UEBA_MODEL_DIR: /var/lib/ueba
-      UEBA_SERVICE_TOKEN_FILE: /run/secrets/ueba.token
-      UEBA_EXPERIMENT_CATALOG_DIR: /run/ueba-catalog
-      UEBA_RISK_WORKSPACE: /run/ueba-risk
-    volumes:
-      - ueba-model-data:/var/lib/ueba
-      - /opt/flare/.secrets/ueba/worker.token:/run/secrets/ueba.token:ro
-      - /opt/flare/observability/runtime/ueba-catalog:/run/ueba-catalog:ro
-      - /opt/flare/observability/runtime/ueba-risk:/run/ueba-risk:ro
-    mem_limit: 1g
-    cpus: "1.5"
-    pids_limit: 128
-    read_only: true
-    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    depends_on:
-      ueba-model-data-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=2).read()"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-    networks: [ueba-internal]
-    restart: unless-stopped
+    networks: [flare-internal]
 
   gateway:
     restart: unless-stopped
@@ -153,10 +95,3 @@ services:
   filebeat-data-init:
     volumes:
       - /opt/flare/filebeat-data:/var/lib/filebeat
-
-volumes:
-  ueba-model-data:
-
-networks:
-  ueba-internal:
-    internal: true

@@ -157,7 +157,7 @@ MONITOR_REMOTE
 ssh "${ssh_options[@]}" "$WEB_HOST" 'cd /opt/flare && python3 observability/scripts/aws-soc.py verify --url http://127.0.0.1:8089 --credentials observability/runtime/private-credentials/aws-operators.json' >"${DEST}/soc-runtime.json"
 jq -e '.passed == true and .rbac == true' "${DEST}/soc-runtime.json" >/dev/null
 
-expected_services_web='["app","db","filebeat","gateway","nginx","redis","ueba-worker"]'
+expected_services_web='["app","db","filebeat","gateway","nginx","redis"]'
 expected_services_monitor='["elasticsearch","kibana","logstash"]'
 expected_alerts='["flare-lab-auth-bruteforce","flare-lab-high-request-rate","flare-lab-high-web-heuristic","flare-lab-scanner-user-agent","flare-lab-server-errors","flare-lab-web-scan-404"]'
 
@@ -210,7 +210,7 @@ jq -n \
   printf -- '- [x] Elasticsearch EBS mount and cluster health are ready.\n'
   printf -- '- [x] The exact health probe trace reached Elasticsearch with public GeoIP.\n'
   printf -- '- [x] Three dashboards, six rules and all six alert IDs exist.\n\n'
-  printf -- '- [x] SOC roles, active DEMO_ONLY model and applied gateway policy pass API checks.\n'
+  printf -- '- [x] Admin, canonical SOC, deterministic SIEM, and applied gateway policy pass API checks.\n'
   printf -- '- [ ] Complete the separate workflow, 30-sample latency and recovery acceptance matrix.\n\n'
   printf 'Attach AWS Console and Kibana screenshots separately; never add passwords, private keys, cookies, JWTs or raw `.env` files.\n'
 } >"${DEST}/verification.md"

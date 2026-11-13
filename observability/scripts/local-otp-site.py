@@ -9,7 +9,7 @@ import re
 import secrets
 import subprocess
 
-from postlogin_mail_config import load
+from local_mail_config import load
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "observability/runtime/local-otp-rollout-20261020-r1"
@@ -30,6 +30,8 @@ def private_json(path, document):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["prepare", "build", "start", "restart-check", "bootstrap-account", "enable", "status", "stop"])
+    parser.add_argument("--confirm-local-otp", action="store_true",
+                        help="explicitly enable the owner-controlled local OTP test account")
     args = parser.parse_args()
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     settings_path = STATE / "site-settings.private.json"
@@ -149,15 +151,13 @@ def main():
         if seeds.stdout.strip() != "e2e fixture data":
             raise RuntimeError("UNEXPECTED_REPEATABLE_HISTORY_REFUSE_IGNORE")
         if args.action == "enable":
+            if not args.confirm_local_otp:
+                raise RuntimeError("ENABLE_REQUIRES_EXPLICIT_LOCAL_OTP_CONFIRMATION")
             proof = compose("exec", "-T", "db", "sh", "-ceu",
                 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -B -e "SELECT COUNT(*) FROM tbl_nguoi_dung WHERE id=\'e2e-customer\' AND email=\'qvo1312@gmail.com\' AND email_verified_at IS NOT NULL AND is_deleted=0"',
                 capture_output=True, text=True)
             if proof.stdout.strip() != "1":
                 raise RuntimeError("CURRENT_MAILBOX_NOT_VERIFIED_VIA_APPLICATION")
-            from postlogin_action_lab_gate import checked
-            gate = checked(ROOT / "observability/runtime/postlogin-risk-context-20261020-r1", "lab-action-gate-result-v1")
-            if gate["status"] != "LAB_ACTION_GATE_PASS":
-                raise RuntimeError("LAB_GATE_REQUIRED")
             settings["APP_SENSITIVE_ACTION_CONFIRMATION_ENABLED"] = "true"
             private_json(settings_path, settings)
             env["APP_SENSITIVE_ACTION_CONFIRMATION_ENABLED"] = "true"

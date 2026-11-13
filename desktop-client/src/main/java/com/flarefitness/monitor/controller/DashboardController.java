@@ -7,15 +7,9 @@ import com.flarefitness.monitor.ui.OverviewPane;
 import com.flarefitness.monitor.ui.EvidenceBrowserPane;
 import com.flarefitness.monitor.ui.InvestigationTimelinePane;
 import com.flarefitness.monitor.ui.IncidentPresentation;
-import com.flarefitness.monitor.ui.AuthShadowAssessmentsPane;
 import javafx.stage.Stage;
 import javafx.scene.Scene;
-import javafx.scene.control.Tab;
-import javafx.scene.control.TabPane;
 import javafx.scene.input.KeyCode;
-import com.flarefitness.monitor.ui.AccountWatchPane;
-import com.flarefitness.monitor.ui.PostloginDecisionsPane;
-import com.flarefitness.monitor.ui.BehaviorSignalSummary;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -43,15 +37,15 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.TitledPane;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -68,9 +62,6 @@ public class DashboardController {
     private ScheduledExecutorService refreshExecutor;
     private boolean signingOut;
     private String currentView = "overview";
-    private SiemModels.UebaTrainingJob lastTrainingJob;
-    private int trainingPage;
-    private int shadowPage;
     private long settingsGeneration;
     private CompletableFuture<?> settingsRequest;
     private final Map<String, String> pendingRevocationIds = new HashMap<>();
@@ -80,17 +71,12 @@ public class DashboardController {
     private long overviewGeneration;
     private LocalDateTime overviewFrom;
     private LocalDateTime overviewTo;
-    private AccountWatchPane watchPane;
-    private CompletableFuture<?> watchRequest;
-    private long watchGeneration;
-    private long accountDetailGeneration;
 
     private TextField incidentSearch;
     private ComboBox<FilterOption> severityFilter;
     private ComboBox<FilterOption> statusFilter;
     private ComboBox<FilterOption> classificationFilter;
     private ComboBox<FilterOption> sortFilter;
-    private ComboBox<FilterOption> queueTierFilter;
     private ComboBox<FilterOption> originFilter;
     private CheckBox mineFilter;
     private TableView<SiemModels.Incident> incidentTable;
@@ -99,7 +85,6 @@ public class DashboardController {
     private String openIncidentId;
     private long detailGeneration;
     private InvestigationTimelinePane detailTimeline;
-    private AuthShadowAssessmentsPane authShadowPane;
     private TextArea draftNote;
     private Label draftError;
     private boolean noteSaving;
@@ -131,7 +116,7 @@ public class DashboardController {
             if(signingOut)return;dispose();
             try {FlareSecurityApp.showLogin();}catch(Exception e){throw new IllegalStateException(e);}
         }));
-        if(defaultQueueTier()==null) showOverview();else showAlerts();
+        showOverview();
         refreshHeaderHealth();
         refreshExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "flare-siem-refresh");
@@ -160,51 +145,6 @@ public class DashboardController {
 
     @FXML private void showAlerts() {
         openIncidentQueue(null, null, null, null, null);
-    }
-
-    @FXML private void showWatchlist() {
-        currentView = "watchlist";
-        pageTitle.setText("Account watchlist");
-        cancelDashboardRequests();
-        watchPane = new AccountWatchPane(this::refreshWatchlist, this::loadAccountBehavior);
-        setContent(watchPane);
-        refreshWatchlist();
-    }
-
-    @FXML private void showPostloginDecisions() { showPostloginDecisions(null); }
-
-    private void showPostloginDecisions(String incidentId) {
-        currentView = "postlogin-decisions";
-        pageTitle.setText("Post-login decisions · project lab");
-        cancelDashboardRequests();
-        var pane = new PostloginDecisionsPane(api, signedInUser, incidentId, id -> {
-            pendingIncidentId = id;
-            showAlerts();
-            openIncident(id);
-        });
-        var scroll = new ScrollPane(pane);scroll.setFitToWidth(true);
-        if(authShadowPane!=null)authShadowPane.dispose();
-        authShadowPane=new AuthShadowAssessmentsPane(api,incidentId,this::openIncident);
-        Tab baseline=new Tab("Baseline / guard hiện tại",scroll),shadow=new Tab("Candidate / shadow",authShadowPane);baseline.setClosable(false);shadow.setClosable(false);
-        setContent(new TabPane(baseline,shadow));
-    }
-
-    private void refreshWatchlist() {
-        if (!"watchlist".equals(currentView) || watchPane == null) return;
-        long generation = ++watchGeneration;
-        if (watchRequest != null) watchRequest.cancel(true);
-        AccountWatchPane target = watchPane;
-        target.loading();
-        LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC);
-        watchRequest = api.watchlist(to.minusHours(24), to, target.view(), target.page(), 50)
-                .whenComplete((page, failure) -> Platform.runLater(() -> {
-            if (!"watchlist".equals(currentView) || generation != watchGeneration || target != watchPane) return;
-            if (failure != null) target.error(message(failure));
-            else {
-                target.accept(page);
-                markRefreshed();
-            }
-        }));
     }
 
     @FXML private void showSignatures() {
@@ -252,7 +192,7 @@ public class DashboardController {
         scope.setPromptText("Optional path scope");
         TextField value = new TextField();
         value.setPromptText("Literal path for PATH_* types");
-        Label feedback = stateLabel("A pattern does not block traffic until L2/Admin tests and activates it.",
+            Label feedback = stateLabel("A pattern does not block traffic until SOC/Admin tests and activates it.",
                 "muted");
         Button create = actionButton("Propose pattern", () -> {
             feedback.setText("Creating draft…");
@@ -267,7 +207,7 @@ public class DashboardController {
         HBox.setHgrow(value, Priority.ALWAYS);
         root.getChildren().addAll(status, table, stateLabel("PROPOSE A PATTERN", "eyebrow"),
                 form, feedback);
-        if (isHigherTierUser()) {
+        if (canRespond()) {
             Button test = actionButton("Test selected", () -> {
                 SiemModels.AttackSignature item = table.getSelectionModel().getSelectedItem();
                 if (item == null) { feedback.setText("Select a pattern first."); return; }
@@ -479,8 +419,7 @@ public class DashboardController {
         api.blocksWithLedger(blockPage).whenComplete((data,failure)->Platform.runLater(()->{
             if(!"ip-blocks".equals(currentView)||signingOut||generation!=settingsGeneration)return;
             if(failure!=null){showError(failure);return;}
-            VBox pane=new VBox(10,new javafx.scene.layout.FlowPane(8,8,secondaryButton("Signatures",this::showSignatures),
-                secondaryButton("Model decisions",this::showPostloginDecisions)),
+            VBox pane=new VBox(10,new javafx.scene.layout.FlowPane(8,8,secondaryButton("Signatures",this::showSignatures)),
                 stateLabel("Recurrence "+data.recurrenceMode()+" · Gateway "+data.policy().gatewayState()+" · published "+data.policy().publishedVersion()+" / ACK "+data.policy().appliedVersion(),"detail-meta"),
                 ipBlocksPanel(data.blocks().content(),data));
             VBox.setVgrow(pane.getChildren().getLast(),Priority.ALWAYS);
@@ -514,9 +453,9 @@ public class DashboardController {
         table.getColumns().add(column("Episode / strike",160,value->workspace.ledger().stream().filter(row->value.id().equals(row.get("block_id")))
                 .map(row->row.get("strike_number")==null?"No recurrence strike":row.get("strike_number")+" · "+row.get("provenance")+(row.get("invalidated_at")==null?"":" · INVALIDATED")).findFirst().orElse("No recurrence strike")));
         table.getItems().setAll(items);
-        Label feedback = stateLabel("Temporary blocks expire. UNTIL_REVOKED requires L2/Admin release. Pending policy is not applied.", "muted");
+        Label feedback = stateLabel("Temporary blocks expire. UNTIL_REVOKED requires SOC/Admin release. Pending policy is not applied.", "muted");
         panel.getChildren().addAll(table, feedback);
-        if (isHigherTierUser()) {
+        if (canRespond()) {
             TextField ip = new TextField();
             ip.setPromptText("Public IP");
             TextField reason = new TextField();
@@ -532,7 +471,7 @@ public class DashboardController {
                                 + " minutes? Shared or mobile IPs may represent other users.",
                         ButtonType.CANCEL, ButtonType.OK);
                 confirmation.setTitle("Confirm timed IP block");
-                confirmation.setHeaderText("SOC L2 response");
+                confirmation.setHeaderText("SOC response");
                 if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
                 api.createIpBlock(ip.getText().trim(), reason.getText().trim(),
                                 duration.getValue(), null)
@@ -564,7 +503,6 @@ public class DashboardController {
     @FXML private void showLogs() {
         currentView="logs";pageTitle.setText("Incident queue · ELK Discover");cancelDashboardRequests();
         if(searchEvidence!=null)searchEvidence.dispose();
-        if(authShadowPane!=null)authShadowPane.dispose();authShadowPane=null;
         searchEvidence=new EvidenceBrowserPane(api,null);searchEvidence.onIncident(id->{showAlerts();openIncident(id);});
         VBox pane=new VBox(10,secondaryButton("← Incident queue",this::showAlerts),searchEvidence);VBox.setVgrow(searchEvidence,Priority.ALWAYS);setContent(pane);
     }
@@ -678,21 +616,7 @@ public class DashboardController {
         VBox panel = new VBox(14, stateLabel("Đang kiểm tra backend và test windows…", "muted"));
         panel.getStyleClass().add("panel");
         setContent(panel);
-        CompletableFuture<SiemModels.Page<SiemModels.UebaTrainingJob>> jobPage = isAdminUser()
-                ? api.uebaTrainingJobs(trainingPage, 20)
-                : CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(), 0, 20, 0, 0, false));
-        CompletableFuture<SiemModels.Page<SiemModels.UebaShadowRun>> shadows = isAdminUser()
-                ? api.uebaShadowRuns(shadowPage, 20)
-                : CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(), 0, 20, 0, 0, false));
-        CompletableFuture<List<SiemModels.UebaRecipe>> recipes = isAdminUser() ? api.uebaRecipes()
-                : CompletableFuture.completedFuture(List.of());
-        settingsRequest = api.status().thenCombine(api.testWindows(), SettingsBase::new)
-                .thenCombine(api.uebaStatus(), (base, ueba) ->
-                        new SettingsData(base.status(), base.windows(), ueba, null, List.of(), null))
-                .thenCombine(jobPage, (data, jobs) ->
-                        new SettingsData(data.status(), data.windows(), data.ueba(), jobs, List.of(), null))
-                .thenCombine(recipes, (data, values) -> new SettingsData(data.status(), data.windows(), data.ueba(), data.jobs(), values, null))
-                .thenCombine(shadows, (data, values) -> new SettingsData(data.status(), data.windows(), data.ueba(), data.jobs(), data.recipes(), values))
+        settingsRequest = api.status().thenCombine(api.testWindows(), SettingsData::new)
                 .whenComplete((data, failure) -> Platform.runLater(() -> {
                     if (!settingsCurrent(generation)) return;
                     if (failure != null) showError(failure); else {
@@ -707,7 +631,6 @@ public class DashboardController {
 
     @FXML private void manualRefresh() {
         refreshHeaderHealth();
-        if ("postlogin-decisions".equals(currentView)) { showPostloginDecisions();return; }
         if ("settings".equals(currentView)) showSettings();
         else if ("signatures".equals(currentView)) showSignatures();
         else if ("ip-blocks".equals(currentView)) showIpBlocks();
@@ -780,13 +703,12 @@ public class DashboardController {
         switch (currentView) {
             case "overview" -> refreshOverview();
             case "alerts" -> refreshIncidents();
-            case "watchlist" -> refreshWatchlist();
             case "logs" -> { }
             case "geo" -> showGeo();
             case "history" -> showHistory();
             // These views have user-entered form state and an explicit refresh action.
             case "signatures", "ip-intelligence", "ip-blocks" -> { }
-            // Do not discard an Admin's in-progress model/test-window form.
+            // Do not discard an Admin's in-progress test-window form.
             // Settings has explicit refresh controls and the top-bar refresh.
             case "settings" -> { }
             default -> { }
@@ -841,7 +763,6 @@ public class DashboardController {
         String classification = "classification".equals(filter.dimension()) ? filter.value() : null;
         openIncidentQueue(status, severity, classification, overviewFrom, overviewTo);
         configuringFilters = true;
-        selectFilter(queueTierFilter, "queueTier".equals(filter.dimension()) ? filter.value() : null);
         selectFilter(originFilter, "origin".equals(filter.dimension()) ? filter.value() : null);
         configuringFilters = false;
         resetPageAndRefresh();
@@ -872,7 +793,6 @@ public class DashboardController {
         selectFilter(severityFilter, severity);
         selectFilter(classificationFilter, classification);
         selectFilter(sortFilter, from == null ? "PRIORITY" : "LATEST");
-        selectFilter(queueTierFilter, defaultQueueTier());
         selectFilter(originFilter, null);
         mineFilter.setSelected(false);
         configuringFilters = false;
@@ -901,11 +821,8 @@ public class DashboardController {
                 new FilterOption("Investigate", "INVESTIGATE"),
                 new FilterOption("Potential noise", "POTENTIAL_NOISE"));
         sortFilter = filterBox(new FilterOption("Priority", "PRIORITY"), new FilterOption("Latest", "LATEST"));
-        queueTierFilter = filterBox(new FilterOption("My tier", defaultQueueTier()),
-                new FilterOption("SOC L1", "L1"), new FilterOption("SOC L2", "L2"),
-                new FilterOption("Both tiers", null));
         originFilter = filterBox(new FilterOption("All sources", null),
-                new FilterOption("ELK rules", "ELASTIC"), new FilterOption("Account behavior", "UEBA"),
+                new FilterOption("ELK rules", "ELASTIC"),
                 new FilterOption("Gateway protection", "PREVENTION"),new FilterOption("Correlation", "CORRELATION"),new FilterOption("Manual", "MANUAL"),new FilterOption("Unknown", "UNKNOWN"));
         mineFilter = new CheckBox("Assigned to me");
         severityFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
@@ -914,7 +831,6 @@ public class DashboardController {
         });
         classificationFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
         sortFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
-        queueTierFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
         originFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
         mineFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
 
@@ -922,7 +838,7 @@ public class DashboardController {
         Button clearButton = secondaryButton("Clear filters", this::clearIncidentFilters);
         HBox searchRow = new HBox(8, incidentSearch, searchButton, clearButton);
         HBox.setHgrow(incidentSearch, Priority.ALWAYS);
-        javafx.scene.layout.FlowPane filters=new javafx.scene.layout.FlowPane(8,8,new Label("Mức độ"),severityFilter,new Label("Trạng thái"),statusFilter,new Label("Tier"),queueTierFilter,mineFilter);
+        javafx.scene.layout.FlowPane filters=new javafx.scene.layout.FlowPane(8,8,new Label("Mức độ"),severityFilter,new Label("Trạng thái"),statusFilter,mineFilter);
         javafx.scene.layout.FlowPane ownershipFilters=new javafx.scene.layout.FlowPane(8,8);
         javafx.scene.layout.FlowPane advanced=new javafx.scene.layout.FlowPane(8,8,new Label("Phân loại"),classificationFilter,new Label("Sắp xếp"),sortFilter,new Label("Nguồn"),originFilter);
         advanced.setVisible(false);advanced.setManaged(false);
@@ -936,8 +852,7 @@ public class DashboardController {
             var selected=incidentTable.getSelectionModel().getSelectedItem();if(selected!=null)openIncident(selected.id());
         });
         Button discover=secondaryButton("ELK Discover",this::showLogs);
-        Button accounts=secondaryButton("Account watchlist",this::showWatchlist);
-        ownershipFilters.getChildren().addAll(open,discover,accounts);
+        ownershipFilters.getChildren().addAll(open,discover);
 
         previousPage = secondaryButton("← Previous", () -> { if (incidentPage > 0) { incidentPage--; refreshIncidents(); } });
         nextPage = secondaryButton("Next →", () -> {
@@ -962,7 +877,7 @@ public class DashboardController {
         SiemModels.IncidentQuery query = new SiemModels.IncidentQuery(
                 incidentPage, 50, incidentSearch.getText(), apiStatus, filterValue(severityFilter),
                 filterValue(classificationFilter), incidentScope, filterValue(sortFilter), incidentFrom, incidentTo,
-                filterValue(queueTierFilter), filterValue(originFilter), null, mineFilter.isSelected());
+                filterValue(originFilter), null, mineFilter.isSelected());
         incidentRequest = api.incidents(query).whenComplete((page, failure) -> Platform.runLater(() -> {
             if (generation != incidentGeneration || !"alerts".equals(currentView)) return;
             if (failure != null) {
@@ -1017,7 +932,6 @@ public class DashboardController {
         selectFilter(statusFilter, "OPEN");
         selectFilter(classificationFilter, null);
         selectFilter(sortFilter, "PRIORITY");
-        selectFilter(queueTierFilter, defaultQueueTier());
         selectFilter(originFilter, null);
         mineFilter.setSelected(false);
         incidentScope = "OPEN";
@@ -1029,11 +943,6 @@ public class DashboardController {
     }
 
     private void resetPageAndRefresh() { incidentPage = 0; refreshIncidents(); }
-
-    private String defaultQueueTier() {
-        String role=SiemModels.socRole(signedInUser);
-        return "L1".equals(role)||"L2".equals(role)?role:null;
-    }
 
     private TableView<SiemModels.Incident> incidentTable() {
         TableView<SiemModels.Incident> table = new TableView<>();
@@ -1120,14 +1029,14 @@ public class DashboardController {
         long generation=++detailGeneration;
         var future=api.incident(id).thenCompose(detail->{
             var history="CLOSED".equals(detail.incident().status())?api.incidentHistory(id):CompletableFuture.<List<SiemModels.History>>completedFuture(List.of());
-            return history.thenApply(items->new IncidentBundle(detail,List.of(),List.of(),items,List.of(),List.of(),0,List.of()));
-        })
-            .thenCompose(bundle->{
-                if(!"UEBA".equals(bundle.detail.incident().origin()))return CompletableFuture.completedFuture(bundle);
-                return api.incidentBehaviorWindows(id).thenCombine(api.incidentSecurityEvents(id),(windows,events)->
-                    new IncidentBundle(bundle.detail,bundle.alerts,bundle.logs,bundle.history,windows.content(),events.content(),events.totalElements(),List.of()));
-            }).thenCombine(api.incidentIpIntelligence(id).exceptionally(ignored->List.of()),(bundle,intel)->
-                new IncidentBundle(bundle.detail,bundle.alerts,bundle.logs,bundle.history,bundle.behaviorWindows,bundle.securityEvents,bundle.totalSecurityEvents,intel));
+            var events=api.incidentSecurityEvents(id).exceptionally(ignored->
+                    new SiemModels.Page<>(List.of(),0,50,0,0,false));
+            return history.thenCombine(events,(items,page)->new IncidentBundle(detail,List.of(),List.of(),items,
+                    page.content(),page.totalElements(),List.of()))
+                    .thenCombine(api.incidentIpIntelligence(id).exceptionally(ignored->List.of()),(bundle,intel)->
+                            new IncidentBundle(bundle.detail,bundle.alerts,bundle.logs,bundle.history,
+                                    bundle.securityEvents,bundle.totalSecurityEvents,intel));
+        });
         future.whenComplete((bundle,failure)->Platform.runLater(()->{
             if(signingOut || generation!=detailGeneration || !Objects.equals(openIncidentId,id) || incidentDetail==null)return;
             if(failure!=null){
@@ -1158,7 +1067,7 @@ public class DashboardController {
         Label signal=stateLabel("","reason-box");
         Label response=stateLabel(IncidentPresentation.assignee(incident),"detail-meta");
         boolean fixture=incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE");
-        String provenance=fixture?"WORKFLOW FIXTURE":"UEBA".equals(incident.origin())?"MODEL / PROJECT_LIMITED":safe(incident.origin());
+        String provenance=fixture?"WORKFLOW FIXTURE":safe(incident.origin());
         identity.setText(incident.severity()+" · "+incident.status()+" · "+provenance+"\nThời gian xảy ra: "+IncidentPresentation.occurredAt(incident)+" (VN) · "+incident.id());
         identity.setTooltip(new javafx.scene.control.Tooltip("UTC "+safeTime(incident.firstSeen())+" → "+safeTime(incident.lastSeen())));
         signal.setText("Rule: "+safe(incident.ruleId())+(fixture?"\nCa thực hành; không có log phát hiện live.":""));
@@ -1176,7 +1085,7 @@ public class DashboardController {
             title.setText(IncidentPresentation.scenario(incident,view.observed(),view.sourceStatus()));
             var observedAt="AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null;
             identity.setText(incident.severity()+" · "+incident.status()+" · "+provenance+"\nThời gian xảy ra: "+IncidentPresentation.occurredAt(incident,observedAt)+" (VN) · "+incident.id());
-            identity.setTooltip(new javafx.scene.control.Tooltip("Mốc ca: "+localBusinessTime(incident.firstSeen())+" (VN). Thời gian log: log trực tiếp sớm nhất còn lưu trong phạm vi bằng chứng; mốc ca ELK/model có thể là lúc phát hiện hoặc đầu cửa sổ."));
+            identity.setTooltip(new javafx.scene.control.Tooltip("Mốc ca: "+localBusinessTime(incident.firstSeen())+" (VN). Thời gian log là log trực tiếp sớm nhất còn lưu trong phạm vi bằng chứng."));
             String observedSource=observedValues(view,"source.ip");
             boolean sourceMissing="Không ghi nhận".equals(observedSource);
             String workflowSource=incident.sourceIp();String sourceText=sourceMissing?"IP nguồn (workflow): "+safe(workflowSource):"IP nguồn (ELK): "+observedSource;
@@ -1200,30 +1109,33 @@ public class DashboardController {
             network.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));accounts.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));
             evidenceState.setText(switch(view.sourceStatus()){case "NO_DETECTION_LOG"->"Không có log phát hiện — thông tin workflow được giữ riêng.";case "AVAILABLE"->"Bằng chứng ELK trực tiếp · summary toàn phạm vi ca";default->"Trạng thái bằng chứng: "+view.sourceStatus();});
         }));
-        Label context=stateLabel(BehaviorSignalSummary.describe(bundle.behaviorWindows,bundle.securityEvents)+"\n"+BehaviorSignalSummary.CAUTION
-                +"\nBased on loaded retained evidence; missing or paginated evidence may limit context.","reason-box");
-        if("UEBA".equals(incident.origin()))context.setId("ueba-signal-context");
         VBox analysis=new VBox(8);
-        if("UEBA".equals(incident.origin()))analysis.getChildren().addAll(stateLabel("MySQL workflow / model context · separate from original ELK documents","muted"),context);
+        analysis.getChildren().add(stateLabel("Sự kiện xác thực được ghi trực tiếp từ backend; dữ liệu chỉ giới hạn trong bằng chứng đã lưu.","muted"));
+        if(bundle.securityEvents.isEmpty())analysis.getChildren().add(stateLabel("Không có sự kiện xác thực liên quan được lưu cho ca này.","muted"));
+        for(var event:bundle.securityEvents)analysis.getChildren().add(stateLabel(
+                safeTime(event.eventTimestamp())+" · "+safe(event.eventType())+" / "+safe(event.action())+" · "+safe(event.outcome())
+                        +"\nIP "+safe(event.sourceIp())+" · "+safe(event.routeGroup())+" · HTTP "+safe(event.httpStatus()==null?null:event.httpStatus().toString())
+                        +" · trace "+safe(event.traceId()),"note-card"));
+        if(bundle.totalSecurityEvents>bundle.securityEvents.size())analysis.getChildren().add(stateLabel(
+                "Hiển thị "+bundle.securityEvents.size()+" / "+bundle.totalSecurityEvents+" sự kiện; mở timeline để kiểm tra bằng chứng ELK bổ sung.","muted"));
         for(var intel:bundle.ipIntelligence)analysis.getChildren().add(stateLabel(intel.ipAddress()+" · "+intel.provider()+" · "+intel.status()+" · "+safe(intel.dataProvenance()),"note-card"));
-        for(var window:bundle.behaviorWindows)analysis.getChildren().add(section("Model snapshot · "+safeTime(window.windowStart()),stateLabel(BehaviorSignalSummary.describe(window)+"\nModel "+safe(window.modelVersion())+"\nFeatures "+window.features()+"\nSignals "+safe(window.riskReasons()),"note-card"),false));
         draftNote=new TextArea();draftNote.setPromptText("Ghi chú điều tra · tối đa 2000 ký tự");draftNote.setPrefRowCount(4);
         TextArea actionReason=new TextArea();actionReason.setPromptText("Lý do xử lý / cô lập / kiểm tra — tách khỏi ghi chú");actionReason.setPrefRowCount(3);
         draftError=stateLabel("","error-text");
         Button save=actionButton("Lưu ghi chú",()->saveDraft(()->loadIncidentDetail(incident.id())));
-        ComboBox<String> conclusion=new ComboBox<>();if(isHigherTierUser())conclusion.getItems().add("TRUE_POSITIVE");conclusion.getItems().addAll("FALSE_POSITIVE","BENIGN_ACTIVITY");conclusion.setPromptText("Chọn kết luận sau điều tra");conclusion.getSelectionModel().clearSelection();
-        FlowPaneActions actions=new FlowPaneActions();boolean higher=isHigherTierUser();
+        ComboBox<String> conclusion=new ComboBox<>();if(canRespond())conclusion.getItems().add("TRUE_POSITIVE");conclusion.getItems().addAll("FALSE_POSITIVE","BENIGN_ACTIVITY");conclusion.setPromptText("Chọn kết luận sau điều tra");conclusion.getSelectionModel().clearSelection();
+        FlowPaneActions actions=new FlowPaneActions();boolean responder=canRespond();
         boolean assigned=signedInUser!=null&&signedInUser.id().equals(incident.assigneeUserId());
         if("NEW".equals(incident.status()))actions.add(actionButton("Claim",()->transition(incident,"CLAIM",null,null,draftError)));
         if(assigned&&"IN_PROGRESS".equals(incident.status())){
-            if("L1".equals(incident.queueTier()))actions.add(actionButton("Escalate to L2",()->transition(incident,"ESCALATE",actionReason.getText(),null,draftError)));
-            if(higher&&"L2".equals(incident.queueTier())){
-                actions.add(actionButton("Return to L1",()->transition(incident,"RETURN_TO_L1",actionReason.getText(),null,draftError)));
-                if("UEBA".equals(incident.origin())&&incident.targetUserId()!=null)actions.add(actionButton("Revoke customer sessions",()->confirmSessionRevocation(incident,draftError)));
-            }
-            if(higher||(!incident.missingData()&&List.of("LOW","MEDIUM").contains(incident.severity())))
+            actions.add(actionButton("Bỏ nhận ca",()->transition(incident,"UNCLAIM",actionReason.getText(),null,draftError)));
+            if(responder&&incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin()))
+                actions.add(actionButton("Thu hồi phiên khách hàng",()->confirmSessionRevocation(incident,draftError)));
+            if(responder||(!incident.missingData()&&List.of("LOW","MEDIUM").contains(incident.severity())))
                 actions.add(actionButton("Close",()->{if(conclusion.getValue()==null){draftError.setText("Chọn kết luận trước khi đóng ca.");return;}transition(incident,"CLOSE",actionReason.getText(),conclusion.getValue(),draftError);}));
         }
+        if(isAdminUser()&&!assigned&&"IN_PROGRESS".equals(incident.status()))
+            actions.add(actionButton("Bỏ nhận ca",()->transition(incident,"UNCLAIM",actionReason.getText(),null,draftError)));
         if("CLOSED".equals(incident.status()))actions.add(actionButton("Reopen",()->transition(incident,"REOPEN",actionReason.getText(),null,draftError)));
         ComboBox<String> responseCheck=filterBox("PASSED","NOT_REQUIRED"),recoveryCheck=filterBox("PASSED","NOT_REQUIRED");
         Button verify=actionButton("Ghi nhận kiểm tra response / recovery",()->{
@@ -1231,16 +1143,16 @@ public class DashboardController {
             String key="verify:"+incident.id()+":"+incident.version()+":"+reason+":"+responseCheck.getValue()+":"+recoveryCheck.getValue();
             api.verifyResponse(incident,reason,responseCheck.getValue(),recoveryCheck.getValue(),pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString()))
                 .whenComplete((value,error)->Platform.runLater(()->{if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;if(error!=null)draftError.setText(message(error));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}}));
-        });verify.setDisable(!higher);
+        });verify.setDisable(!responder);
         VBox noteInput=new VBox(8,new Label("Ghi chú điều tra"),draftNote),reasonInput=new VBox(8,new Label("Lý do thao tác"),actionReason);
         noteInput.setMinWidth(0);reasonInput.setMinWidth(0);noteInput.setPrefWidth(500);reasonInput.setPrefWidth(500);
         HBox inputs=new HBox(12,noteInput,reasonInput);HBox.setHgrow(noteInput,Priority.ALWAYS);HBox.setHgrow(reasonInput,Priority.ALWAYS);
         VBox treatment=new VBox(10,new Label("Kết luận"),conclusion,inputs);
         VBox responseOptions=new VBox(10);
-        if(higher)responseOptions.getChildren().addAll(stateLabel("Kiểm tra phản ứng và phục hồi","section-title"),
+        if(responder)responseOptions.getChildren().addAll(stateLabel("Kiểm tra phản ứng và phục hồi","section-title"),
                 stateLabel("ACK gateway được server xác nhận; kết quả kiểm tra do analyst ghi nhận.","muted"),
                 new javafx.scene.layout.FlowPane(8,8,responseCheck,recoveryCheck,verify));
-        if(higher && incident.targetUserId()!=null){
+        if(responder && incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin())){
             ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");
             Button isolate=actionButton("Cô lập tài khoản",()->{
                 String reason=actionReason.getText().trim();if(reason.length()<10){draftError.setText("Nhập lý do ít nhất 10 ký tự.");return;}
@@ -1259,11 +1171,11 @@ public class DashboardController {
             containment.getChildren().clear();
             if(failure!=null){containment.getChildren().add(stateLabel(message(failure),"error-text"));return;}
             List<SiemModels.ContainmentAction> active=items.stream().filter(a->"APPLIED".equals(a.status()) && (a.expiresAt()==null || a.expiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC)))).toList();
-            response.setText(IncidentPresentation.assignee(incident)+" · Hàng đợi "+incident.queueTier()+"\nCô lập tài khoản đang hiệu lực ("+active.size()+"): "+(active.isEmpty()?"Không có":active.stream().map(a->a.targetUserId()+" · "+(a.expiresAt()==null?"Đến khi gỡ":safeTime(a.expiresAt())+" UTC")).collect(java.util.stream.Collectors.joining("; "))));
+            response.setText(IncidentPresentation.assignee(incident)+"\nCô lập tài khoản đang hiệu lực ("+active.size()+"): "+(active.isEmpty()?"Không có":active.stream().map(a->a.targetUserId()+" · "+(a.expiresAt()==null?"Đến khi gỡ":safeTime(a.expiresAt())+" UTC")).collect(java.util.stream.Collectors.joining("; "))));
             for(var action:items){
                 if(!"CLOSED".equals(incident.status())&&!active.contains(action)&&!List.of("PENDING","FAILED").contains(action.status()))continue;
                 Label value=stateLabel(action.status()+" · "+action.targetUserId()+" · "+(action.expiresAt()==null?"Đến khi gỡ":safeTime(action.expiresAt()))+"\n"+action.reason(),"note-card");containment.getChildren().add(value);
-                if(higher&&"APPLIED".equals(action.status()))containment.getChildren().add(actionButton("Gỡ cô lập",()->{
+                if(responder&&"APPLIED".equals(action.status()))containment.getChildren().add(actionButton("Gỡ cô lập",()->{
                     TextInputDialog reason=new TextInputDialog();reason.setHeaderText("Lý do gỡ cô lập (ít nhất 10 ký tự)");
                     reason.showAndWait().filter(r->r.trim().length()>=10).ifPresent(r->{String key=action.id()+":"+action.version()+":"+r;String request=pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString());
                         api.release(action,r,request).whenComplete((result,error)->Platform.runLater(()->{if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;if(error!=null)draftError.setText(message(error));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}}));});
@@ -1276,7 +1188,7 @@ public class DashboardController {
         VBox handling=new VBox(10,stateLabel("Xử lý", "section-title"),response,treatment,save,actions,draftError,responseOptions,savedNotes);
         handling.setId("incident-treatment");handling.getStyleClass().add("response-panel");
         VBox information=new VBox(16,summary);
-        if("UEBA".equals(incident.origin())||!bundle.ipIntelligence.isEmpty())information.getChildren().add(section("Phân tích liên quan",analysis,false));
+        if(!bundle.securityEvents.isEmpty()||!bundle.ipIntelligence.isEmpty())information.getChildren().add(section("Phân tích liên quan",analysis,false));
         information.getChildren().add(handling);
         if("CLOSED".equals(incident.status())){
             VBox history=new VBox(8,stateLabel("Quá trình xử lý đã hoàn tất","section-title"));history.setId("incident-handling-history");
@@ -1309,16 +1221,6 @@ public class DashboardController {
         FlowPaneActions(){super(8,8);}void add(Node node){getChildren().add(node);}
     }
 
-    private String incidentNatureLabel(String nature) {
-        return switch (safe(nature)) {
-            case "SECURITY_DETECTION" -> "Security detection";
-            case "ELASTIC_DETECTION" -> "Elastic detection";
-            case "ACCOUNT_BEHAVIOR_ANOMALY" -> "Account behavior anomaly";
-            case "OPERATIONAL_ANOMALY" -> "Operational anomaly";
-            case "MIXED_ANOMALY" -> "Mixed security / operations";
-            default -> "Unclassified";
-        };
-    }
 
     static String geoSummary(List<SiemModels.ElasticDocument> documents) {
         for (SiemModels.ElasticDocument document : documents) {
@@ -1346,19 +1248,10 @@ public class DashboardController {
         return current;
     }
 
-    private void update(SiemModels.Incident incident, String status, String conclusion,
-                        String note, boolean override, Label error) {
-        error.setText("");
-        api.updateIncident(incident, status, conclusion, note, override)
-                .whenComplete((updated, failure) -> Platform.runLater(() -> {
-                    if (failure != null) error.setText(message(failure));
-                    else { refreshIncidents(); loadIncidentDetail(updated.id()); }
-                }));
-    }
 
-    private boolean isHigherTierUser() {
+    private boolean canRespond() {
         String role=SiemModels.socRole(signedInUser);
-        return "ADMIN".equals(role)||"L2".equals(role);
+        return "ADMIN".equals(role)||"SOC".equals(role);
     }
 
     private void transition(SiemModels.Incident incident, String action, String reason,
@@ -1392,7 +1285,7 @@ public class DashboardController {
         Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
                 "Invalidate all current sessions for customer " + incident.targetUserId()
                         + "? The customer can sign in again afterward.", ButtonType.CANCEL, ButtonType.OK);
-        confirmation.setTitle("Confirm SOC L2 response");
+        confirmation.setTitle("Confirm SOC response");
         confirmation.setHeaderText("Manual customer-session revocation");
         if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
         String retryKey = incident.id() + ":" + incident.version() + ":" + reason;
@@ -1446,39 +1339,6 @@ public class DashboardController {
         return table;
     }
 
-    private void loadAccountBehavior(String accountId, VBox detail) {
-        long generation = ++accountDetailGeneration;
-        detail.getChildren().setAll(stateLabel("Loading behavior timeline…", "muted"));
-        LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC);
-        api.accountBehavior(accountId, to.minusDays(7), to)
-                .whenComplete((page, failure) -> Platform.runLater(() -> {
-                    if (!"watchlist".equals(currentView) || generation != accountDetailGeneration
-                            || watchPane == null || !accountId.equals(watchPane.selectedAccountId())) return;
-                    if (failure != null) {
-                        detail.getChildren().setAll(stateLabel(message(failure), "error-text"));
-                        return;
-                    }
-                    detail.getChildren().setAll(
-                            stateLabel("ACCOUNT " + accountId, "detail-title"),
-                            stateLabel("Most recent 100 windows · timestamps in UTC", "muted"));
-                    if (page.content().isEmpty()) {
-                        detail.getChildren().add(stateLabel("No behavior windows in this range.", "muted"));
-                    }
-                    page.content().forEach(window -> detail.getChildren().add(stateLabel(
-                            safeTime(window.windowStart()) + " · Risk "
-                                    + (window.riskScore() == null ? "pending" : window.riskScore())
-                                    + " · " + safe(window.scoreStatus())
-                                    + "\nModel " + safe(window.modelVersion())
-                                    + " · percentile " + (window.anomalyPercentile() == null
-                                            ? "—" : String.format("%.2f", window.anomalyPercentile()))
-                                    + " · baseline " + (window.baselineEstablished() ? "ready" : "insufficient")
-                                    + " · data " + safe(window.demoLabel())
-                                    + "\nIP " + safe(window.sourceIp()) + " · UA " + safe(window.userAgentFamily())
-                                    + "\n" + BehaviorSignalSummary.describe(window)
-                                    + "\nFeatures " + window.features()
-                                    + "\nSignals " + safe(window.riskReasons()), "note-card")));
-                }));
-    }
 
     private Node historyTable(List<SiemModels.History> items) {
         TableView<SiemModels.History> table = new TableView<>();
@@ -1499,16 +1359,6 @@ public class DashboardController {
                 data.status.elasticsearchAvailable() ? "status-ok" : "status-error");
         Label checkpoint = stateLabel("Last sync: " + safeTime(data.status.lastSuccessAt())
                 + "\nLast error: " + safe(data.status.lastError()), "detail-meta");
-        Label modelState = stateLabel("UEBA worker: " + (data.ueba.workerAvailable() ? "ONLINE" : "OFFLINE")
-                + " · Model: " + (data.ueba.modelAvailable()
-                        ? safe(data.ueba.activeModelVersion()) : "NOT READY")
-                + (data.ueba.activeModelProvenance() == null ? ""
-                        : " · data " + data.ueba.activeModelProvenance())
-                + "\nFeature schema: v" + data.ueba.featureSchemaVersion()
-                + " · queues: aggregate " + data.ueba.pendingAggregationEvents()
-                + ", export " + data.ueba.pendingExportEvents()
-                + ", score " + data.ueba.pendingScoringWindows()
-                + (data.ueba.reason() == null ? "" : " · " + data.ueba.reason()), "detail-meta");
         TextField windowName = new TextField();
         windowName.setPromptText("Window name (e.g. Authorized scanner demo)");
         TextField sourceIp = new TextField();
@@ -1548,17 +1398,7 @@ public class DashboardController {
                 if (failure != null) windowError.setText(message(failure)); else showSettings();
             }));
         });
-        root.getChildren().addAll(state, checkpoint, stateLabel("ACCOUNT BEHAVIOR MODEL", "eyebrow"), modelState);
-        if (isAdminUser()) {
-            if (lastTrainingJob == null && !data.jobs().content().isEmpty()) lastTrainingJob = data.jobs().content().getFirst();
-            if (lastTrainingJob != null) {
-                String selectedId = lastTrainingJob.id();
-                data.jobs().content().stream().filter(job -> job.id().equals(selectedId)).findFirst()
-                        .ifPresent(job -> lastTrainingJob = job);
-            }
-            root.getChildren().add(uebaAdminActions(data.jobs(), data.recipes()));
-            root.getChildren().add(shadowAdminActions(data.shadows()));
-        }
+        root.getChildren().addAll(state, checkpoint);
         root.getChildren().add(stateLabel("DECLARED TEST WINDOWS", "eyebrow"));
         if (isAdminUser()) root.getChildren().addAll(windowForm, endSelected, windowError);
         root.getChildren().add(table);
@@ -1566,193 +1406,14 @@ public class DashboardController {
         return root;
     }
 
-    private Node uebaAdminActions(SiemModels.Page<SiemModels.UebaTrainingJob> jobs, List<SiemModels.UebaRecipe> recipes) {
-        long generation = settingsGeneration;
-        Label progress = stateLabel(lastTrainingJob == null ? "No training job has been recorded yet."
-                : "Model " + lastTrainingJob.modelVersion() + " · " + lastTrainingJob.status()
-                        + " · " + safe(lastTrainingJob.dataProvenance())
-                        + " · train " + lastTrainingJob.trainingWindows()
-                        + " / calibration " + lastTrainingJob.calibrationWindows()
-                        + " · evaluation " + safe(lastTrainingJob.evaluationStatus())
-                        + " · gate " + safe(lastTrainingJob.qualityGate()), "detail-meta");
-        ComboBox<SiemModels.UebaRecipe> recipe = new ComboBox<>();
-        recipe.setId("ueba-recipe-selector");
-        recipe.setPrefWidth(420);
-        recipe.getItems().setAll(recipes);
-        recipe.setCellFactory(ignored -> recipeCell());
-        recipe.setButtonCell(recipeCell());
-        if (!recipes.isEmpty()) recipe.getSelectionModel().selectFirst();
-        Button trainRecipe = actionButton("Train frozen recipe", () -> {
-            if (recipe.getValue() == null) return;
-            progress.setText("Training registered recipe; evaluation and activation remain separate…");
-            api.startUebaRecipe(recipe.getValue()).whenComplete((job, failure) -> Platform.runLater(() -> {
-                if (!settingsCurrent(generation)) return;
-                if (failure != null) progress.setText(message(failure)); else { lastTrainingJob = job; showSettings(); }
-            }));
-        });
-        trainRecipe.setDisable(recipes.isEmpty());
-        Button train = secondaryButton("Legacy training (past 14 days)", () -> {
-            LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(15);
-            progress.setText("Starting training…");
-            api.startUebaTraining(to.minusDays(14), to)
-                    .whenComplete((job, failure) -> Platform.runLater(() -> {
-                        if (!settingsCurrent(generation)) return;
-                        if (failure != null) progress.setText(message(failure));
-                        else { lastTrainingJob = job; showSettings(); }
-                    }));
-        });
-        Button refresh = secondaryButton("Refresh training job", () -> {
-            if (lastTrainingJob == null) return;
-            api.uebaTrainingJob(lastTrainingJob.id())
-                    .whenComplete((job, failure) -> Platform.runLater(() -> {
-                        if (!settingsCurrent(generation)) return;
-                        if (failure != null) progress.setText(message(failure));
-                        else { lastTrainingJob = job; showSettings(); }
-                    }));
-        });
-        refresh.setDisable(lastTrainingJob == null);
-        Button evaluate = actionButton("Evaluate frozen holdout", () -> {
-            if (lastTrainingJob == null || !lastTrainingJob.canEvaluate()) return;
-            String dataset = lastTrainingJob.datasetId() != null ? lastTrainingJob.datasetId()
-                    : recipe.getValue() == null ? null : recipe.getValue().datasetId();
-            if (dataset == null) { progress.setText("No operator-registered holdout dataset is available."); return; }
-            Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Evaluate this candidate once against the frozen DEMO_ONLY holdout? This does not activate it.",
-                    ButtonType.CANCEL, ButtonType.OK);
-            confirmation.setHeaderText("Independent model-only evaluation");
-            if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-            api.evaluateUebaModel(lastTrainingJob.modelVersion(), dataset).whenComplete((job, failure) -> Platform.runLater(() -> {
-                if (!settingsCurrent(generation)) return;
-                if (failure != null) progress.setText(message(failure)); else { lastTrainingJob = job; showSettings(); }
-            }));
-        });
-        evaluate.setDisable(lastTrainingJob == null || !lastTrainingJob.canEvaluate() || recipes.isEmpty());
-        Button activate = actionButton("Activate candidate", () -> {
-            if (lastTrainingJob == null || !lastTrainingJob.canActivate()) return;
-            Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Activate model " + lastTrainingJob.modelVersion() + " for new behavior windows?",
-                    ButtonType.CANCEL, ButtonType.OK);
-            confirmation.setHeaderText("Confirm UEBA model activation");
-            if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-            api.activateUebaModel(lastTrainingJob.modelVersion())
-                    .whenComplete((job, failure) -> Platform.runLater(() -> {
-                        if (!settingsCurrent(generation)) return;
-                        if (failure != null) progress.setText(message(failure));
-                        else { lastTrainingJob = job; showSettings(); }
-                    }));
-        });
-        activate.setId("ueba-activate-candidate");
-        activate.setDisable(lastTrainingJob == null || !lastTrainingJob.canActivate());
-        TableView<SiemModels.UebaTrainingJob> candidates = new TableView<>();
-        candidates.setPrefHeight(180);
-        candidates.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        candidates.getColumns().add(column("Model version", 245, SiemModels.UebaTrainingJob::modelVersion));
-        candidates.getColumns().add(column("Status", 105, SiemModels.UebaTrainingJob::status));
-        candidates.getColumns().add(column("Training data", 125, SiemModels.UebaTrainingJob::dataProvenance));
-        candidates.getColumns().add(column("Evaluation", 105, SiemModels.UebaTrainingJob::evaluationStatus));
-        candidates.getColumns().add(column("Quality gate", 105, SiemModels.UebaTrainingJob::qualityGate));
-        candidates.getColumns().add(column("Train / calibration", 150,
-                job -> job.trainingWindows() + " / " + job.calibrationWindows()));
-        candidates.getColumns().add(column("Created", 160,
-                job -> safeTime(job.createdAt())));
-        candidates.getItems().setAll(jobs.content());
-        candidates.getSelectionModel().selectedItemProperty().addListener((ignored, old, selected) -> {
-            if (selected != null) { lastTrainingJob = selected; showSettings(); }
-        });
-        return new VBox(8, progress, new HBox(8, recipe, trainRecipe), new HBox(8, train, refresh, evaluate, activate),
-                stateLabel(modelMetrics(lastTrainingJob), "note-card"),
-                stateLabel("DEMO_ONLY results describe this lab, not production accuracy. A percentile is not a probability of compromise.", "muted"),
-                stateLabel("MODEL CANDIDATES · Select a retired model to restore it", "eyebrow"),
-                pageControls(jobs, () -> { trainingPage--; showSettings(); }, () -> { trainingPage++; showSettings(); }), candidates);
-    }
 
-    private Node shadowAdminActions(SiemModels.Page<SiemModels.UebaShadowRun> page) {
-        long generation = settingsGeneration;
-        Label message = stateLabel("Candidate-only observation: real 24 hours, at least 600 new closed windows; no response actions.", "muted");
-        Button start = actionButton("Start candidate shadow", () -> {
-            SiemModels.UebaTrainingJob selected = lastTrainingJob;
-            if (selected == null || !selected.canStartShadow()) return;
-            Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Observe " + selected.modelVersion() + " for at least 24 real hours? The primary model stays unchanged.", ButtonType.CANCEL, ButtonType.OK);
-            confirmation.setHeaderText("Start isolated candidate observation");
-            if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK || !settingsCurrent(generation)) return;
-            api.startUebaShadow(selected.modelVersion()).whenComplete((run, failure) -> Platform.runLater(() -> {
-                if (!settingsCurrent(generation)) return;
-                if (failure != null) message.setText(message(failure)); else { shadowPage = 0; showSettings(); }
-            }));
-        });
-        start.setId("ueba-start-shadow"); start.setDisable(lastTrainingJob == null || !lastTrainingJob.canStartShadow());
-        Button refresh = secondaryButton("Refresh shadow runs", this::showSettings);
-        TableView<SiemModels.UebaShadowRun> table = new TableView<>(); table.setId("ueba-shadow-runs"); table.setPrefHeight(180);
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.getColumns().add(column("Candidate", 245, SiemModels.UebaShadowRun::modelVersion));
-        table.getColumns().add(column("Status", 110, SiemModels.UebaShadowRun::status));
-        table.getColumns().add(column("Elapsed", 95, run -> String.format(java.util.Locale.ROOT, "%.2f / 24 h", run.elapsedSeconds() / 3600)));
-        table.getColumns().add(column("Scored", 95, run -> run.closedWindows() + " / 600"));
-        table.getColumns().add(column("Backend ACK", 110, SiemModels.UebaShadowRun::acknowledgedWindows));
-        table.getColumns().add(column("Last error", 165, run -> safe(run.lastErrorType())));
-        table.getItems().setAll(page.content());
-        table.getSelectionModel().selectedItemProperty().addListener((ignored, old, run) -> {
-            if (run == null) return;
-            message.setText("Run " + run.id() + " · " + safe(run.dataProvenance()) + "\nClock "
-                    + (run.state() == null ? "—" : run.state().getOrDefault("clock_provenance", "not started"))
-                    + " · maximum heartbeat gap " + (run.state() == null ? "—" : run.state().getOrDefault("maximum_heartbeat_gap_seconds", "—"))
-                    + " seconds\nCOMPLETED proves lab operation, not production accuracy. Primary is unchanged by shadow.");
-        });
-        return new VBox(8, stateLabel("CANDIDATE SHADOW · NO ACTIONS", "eyebrow"), new HBox(8, start, refresh), message,
-                pageControls(page, () -> { shadowPage--; showSettings(); }, () -> { shadowPage++; showSettings(); }), table);
-    }
 
-    private Node pageControls(SiemModels.Page<?> page, Runnable previousAction, Runnable nextAction) {
-        Button previous = secondaryButton("Previous", previousAction); previous.setDisable(page.page() == 0);
-        Button next = secondaryButton("Next", nextAction); next.setDisable(!page.hasNext());
-        return new HBox(8, previous, stateLabel("Page " + (page.page() + 1) + " / " + Math.max(1, page.totalPages())
-                + " · " + page.totalElements() + " records", "muted"), next);
-    }
 
     private boolean settingsCurrent(long generation) {
         return !signingOut && "settings".equals(currentView) && settingsGeneration == generation;
     }
 
-    private static ListCell<SiemModels.UebaRecipe> recipeCell() {
-        return new ListCell<>() {
-            { getStyleClass().add("baseline-view-cell"); }
-            @Override protected void updateItem(SiemModels.UebaRecipe value, boolean empty) {
-                super.updateItem(value, empty);
-                setText(empty || value == null ? null : value.recipeId() + " · " + value.completedSearchFits() + " search fits");
-            }
-        };
-    }
 
-    static String modelMetrics(SiemModels.UebaTrainingJob job) {
-        if (job == null) return "No independent model evaluation yet.";
-        if ("LEGACY_RESTORE".equals(job.qualityGate())) return "Legacy restore only — not evaluated under the new quality gate.";
-        if (job.evaluationSummary() == null || job.evaluationSummary().isEmpty()) return "No independent model evaluation yet.";
-        try {
-            var scopes = com.flarefitness.monitor.model.UebaQualityMetrics.from(job.evaluationSummary());
-            if (scopes.isEmpty()) return "No completed independent evaluation metrics yet.";
-            StringBuilder text = new StringBuilder();
-            for (var scope : scopes) {
-                if (!text.isEmpty()) text.append("\n\n");
-                var counts = scope.counts();
-                text.append(scope.name().replace('_', ' ')).append(" · ").append(scope.qualityGate())
-                        .append("\nRecall ").append(metricPercent(counts.recall())).append(" · false-positive rate ").append(metricPercent(counts.fpr()))
-                        .append(" · precision ").append(metricPercent(counts.precision())).append(" · accuracy ").append(metricPercent(counts.accuracy()))
-                        .append("\nTP ").append(counts.tp()).append(" / FP ").append(counts.fp()).append(" / TN ").append(counts.tn()).append(" / FN ").append(counts.fn())
-                        .append("\nNormal ").append(counts.normal()).append(" · abnormal ").append(counts.positive())
-                        .append("\nConservative confidence: precision ").append(metricBounds(scope.precision()))
-                        .append(" · recall ").append(metricBounds(scope.recall())).append(" · FPR ").append(metricBounds(scope.falsePositiveRate()));
-            }
-            return text.toString();
-        } catch (RuntimeException invalid) { return "Invalid evaluation counters or confidence bounds; not a verified quality result."; }
-    }
-    private static String metricBounds(com.flarefitness.monitor.model.UebaQualityMetrics.Bounds bounds) {
-        return bounds.available() ? "[" + metricPercent(bounds.lower()) + ", " + metricPercent(bounds.upper()) + "]" : "unavailable";
-    }
-    private static String metricPercent(Object value) {
-        return value instanceof Number number && Double.isFinite(number.doubleValue())
-                ? String.format(java.util.Locale.ROOT, "%.5f%%", number.doubleValue() * 100) : "undefined";
-    }
 
     private boolean isAdminUser() {
         return "ADMIN".equals(SiemModels.socRole(signedInUser));
@@ -1822,9 +1483,6 @@ public class DashboardController {
         if (settingsRequest != null && !settingsRequest.isDone()) settingsRequest.cancel(true);
         cancelOverviewRequest();
         cancelIncidentRequest();
-        watchGeneration++;
-        accountDetailGeneration++;
-        if (watchRequest != null) watchRequest.cancel(true);
     }
 
     private void cancelOverviewRequest() {
@@ -1861,11 +1519,7 @@ public class DashboardController {
     private record OverviewData(SummaryAndPriority summaryAndPriority,
                                 SiemModels.Status status,
                                 SiemModels.PreventionStatus prevention) { }
-    private record SettingsBase(SiemModels.Status status, List<SiemModels.TestWindow> windows) { }
-    private record SettingsData(SiemModels.Status status, List<SiemModels.TestWindow> windows,
-                                SiemModels.UebaStatus ueba,
-                                SiemModels.Page<SiemModels.UebaTrainingJob> jobs, List<SiemModels.UebaRecipe> recipes,
-                                SiemModels.Page<SiemModels.UebaShadowRun> shadows) { }
+    private record SettingsData(SiemModels.Status status, List<SiemModels.TestWindow> windows) { }
     private record SignatureView(List<SiemModels.AttackSignature> signatures,
                                  SiemModels.PreventionStatus status) { }
     private record IncidentBundle(
@@ -1873,7 +1527,6 @@ public class DashboardController {
             List<SiemModels.AlertRef> alerts,
             List<SiemModels.ElasticDocument> logs,
             List<SiemModels.History> history,
-            List<SiemModels.BehaviorWindow> behaviorWindows,
             List<SiemModels.SecurityEventEvidence> securityEvents,
             long totalSecurityEvents,
             List<SiemModels.IpIntelligence> ipIntelligence

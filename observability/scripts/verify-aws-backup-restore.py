@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -15,6 +16,8 @@ import time
 from mysql_snapshot_inventory import FORMAT, MysqlReadOnly, capture, compare, compare_schema, validate_inventory
 
 IMAGE = 'mysql:8.4@sha256:c831a0f11348d402b43d77453e17d770be2eef356615a2823fe0f5a0d6c8b9af'
+MAX_COMPRESSED_BYTES = 256 * 1024 * 1024
+MAX_SQL_BYTES = 1024 * 1024 * 1024
 
 def run(args, data=None, check=True):
     return subprocess.run(args, input=data, capture_output=True, check=check)
@@ -60,6 +63,12 @@ def main():
         args.write_restored_inventory = prepare_private_output(args.write_restored_inventory)
         if args.write_restored_inventory == args.output:
             p.error('Restore evidence and inventory must use distinct files')
+    if args.backup.is_symlink() or not args.backup.is_file():
+        p.error('A private regular-file SQL snapshot is required')
+    backup_stat = args.backup.stat()
+    if (backup_stat.st_uid != os.getuid() or backup_stat.st_nlink != 1
+            or backup_stat.st_mode & 0o077 or backup_stat.st_size > MAX_COMPRESSED_BYTES):
+        p.error('SQL snapshot permissions or bounded size are invalid')
     backup_bytes = args.backup.read_bytes()
     backup_sha = hashlib.sha256(backup_bytes).hexdigest()
     if args.expected_backup_sha256 and backup_sha != args.expected_backup_sha256:
@@ -77,8 +86,13 @@ def main():
             p.error('Bounded regular source schema inventory required')
         source_schema = validate_inventory(json.loads(args.source_schema_inventory.read_bytes()))
         validate_current_format(source_schema)
-    payload = gzip.decompress(backup_bytes)
-    if b'CREATE TABLE' not in payload or b'flyway_schema_history' not in payload:
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(backup_bytes), mode='rb') as compressed:
+            payload = compressed.read(MAX_SQL_BYTES + 1)
+    except (OSError, EOFError):
+        p.error('Private SQL snapshot is not a valid gzip archive')
+    if (len(payload) > MAX_SQL_BYTES or b'CREATE TABLE' not in payload
+            or b'flyway_schema_history' not in payload):
         p.error('Expected a complete SQL schema/data snapshot')
     name = 'flare-aws-restore-' + secrets.token_hex(6)
     container = None
@@ -99,13 +113,15 @@ def main():
             command = ['docker','exec','-i',container,'sh','-ceu',
                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -Ns -uroot "$MYSQL_DATABASE"']
             run(command,payload)
+            core_tables = ('tbl_nguoi_dung', 'tbl_san_pham', 'siem_security_events',
+                           'siem_incidents', 'siem_auth_findings', 'siem_attack_signatures')
             counts = {}
-            for table in ('tbl_nguoi_dung','tbl_san_pham','siem_security_events',
-                          'siem_account_behavior_windows','siem_ueba_model_jobs','siem_attack_signatures'):
+            for table in core_tables:
                 counts[table] = int(run(command, ('SELECT COUNT(*) FROM ' + table + ';').encode()).stdout)
-            active = int(run(command,b"SELECT COUNT(*) FROM siem_ueba_model_jobs WHERE status='ACTIVE' AND data_provenance='DEMO_ONLY';").stdout)
             schema = run(command,b"SELECT version FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank DESC LIMIT 1;").stdout.decode().strip()
-            passed = active == 1 and schema == '27' and counts['tbl_nguoi_dung'] >= 8 and counts['tbl_san_pham'] >= 3 and counts['siem_security_events'] >= 2668
+            table_count = int(run(command, ("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('"
+                + "','".join(core_tables) + "');").encode()).stdout)
+            passed = schema == '42' and table_count == len(core_tables)
             exact = None
             schema_matches = None
             if expected is not None or args.write_restored_inventory is not None or source_schema is not None:
@@ -127,7 +143,7 @@ def main():
             result = dict(passed=passed, method='Full SQL import in an isolated local MySQL with no network or published ports',
                 source_environment='AWS', target_environment='DISPOSABLE_LOCAL', observed_at=datetime.now(timezone.utc).isoformat(),
                 source_sha256=backup_sha, schema_version=schema,
-                active_demo_models=active, counts=counts,
+                required_tables=table_count, counts=counts,
                 verification_scope=scope,
                 exact_table_count=len(exact['tables']) if exact is not None else None,
                 expected_inventory_sha256=expected['content_sha256'] if expected is not None else None,

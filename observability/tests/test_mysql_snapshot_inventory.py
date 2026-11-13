@@ -20,9 +20,8 @@ IMAGE = "mysql:8.4@sha256:c831a0f11348d402b43d77453e17d770be2eef356615a2823fe0f5
 
 
 def fixture():
-    value = {"format": inventory.FORMAT, "schema_fingerprint_format": inventory.SCHEMA_FORMAT, "schema_version": "32",
+    value = {"format": inventory.FORMAT, "schema_fingerprint_format": inventory.SCHEMA_FORMAT, "schema_version": "43",
              "stored_object_counts": {"views": 0, "routines": 0, "triggers": 0, "events": 0},
-             "primary_models": [["owned-model-fixture", 3, "DEMO_ONLY"]],
              "tables": {"owned_rows": {"columns": ["id", "amount"], "row_count": 3,
                                          "schema_sha256": "a" * 64, "rows_sha256": "b" * 64,
                                          "raw_ddl_sha256": "d" * 64, "auto_increment_next": 4}},
@@ -31,10 +30,11 @@ def fixture():
 
 
 class MysqlInventoryContractTest(unittest.TestCase):
-    def test_observation_time_is_not_data_identity_and_primary_binding_is(self):
+    def test_observation_time_is_not_data_identity_and_rows_are(self):
         original = fixture(); later = deepcopy(original); later["observed_at_utc"] = "2026-10-03T00:00:00Z"
         self.assertTrue(inventory.compare(original, later))
-        later["primary_models"][0][0] = "different-owned-model"; later["content_sha256"] = inventory.content_digest(later)
+        later["tables"]["owned_rows"]["rows_sha256"] = "c" * 64
+        later["content_sha256"] = inventory.content_digest(later)
         self.assertFalse(inventory.compare(original, later))
 
     def test_missing_tables_changed_schema_or_same_count_different_rows_are_not_a_pass(self):
@@ -48,19 +48,13 @@ class MysqlInventoryContractTest(unittest.TestCase):
             with self.subTest(mutation=mutation): self.assertFalse(inventory.compare(before, after))
 
     def test_unknown_stored_objects_forged_digest_and_bool_counts_fail_closed(self):
-        for mutation in ("objects", "checksum", "bool", "primary", "schema"):
+        for mutation in ("objects", "checksum", "bool", "schema"):
             value = fixture()
             if mutation == "objects": value["stored_object_counts"]["triggers"] = 1
             elif mutation == "checksum": value["content_sha256"] = "0" * 64
             elif mutation == "bool": value["tables"]["owned_rows"]["row_count"] = True
-            elif mutation == "primary": value["primary_models"][0][1] = 99
             else: value["schema_version"] = None
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): inventory.validate_inventory(value)
-
-    def test_null_legacy_schema_is_not_invented_as_a_recorded_model_schema(self):
-        value = fixture(); value["schema_version"] = "27"; value["primary_models"][0][1] = None
-        value["content_sha256"] = inventory.content_digest(value)
-        self.assertIsNone(inventory.validate_inventory(value)["primary_models"][0][1])
 
     def test_sorted_sha256_rows_preserve_duplicate_multiplicity_and_empty_tables(self):
         one, two = "a" * 64, "b" * 64
@@ -87,6 +81,7 @@ class MysqlInventoryContractTest(unittest.TestCase):
     def test_legacy_evidence_is_readable_but_never_cross_compared_or_rewritten(self):
         current = fixture(); legacy = deepcopy(current)
         legacy["format"] = inventory.LEGACY_FORMAT
+        legacy["primary_models"] = []
         del legacy["schema_fingerprint_format"]
         del legacy["tables"]["owned_rows"]["raw_ddl_sha256"]
         del legacy["tables"]["owned_rows"]["auto_increment_next"]
@@ -156,9 +151,7 @@ class MysqlInventoryRealTest(unittest.TestCase):
                     self.fail("owned isolated MySQL did not become ready: " + state + "; exit=" + str(ready.returncode)
                               + "; " + ",".join(code.decode() for code in codes))
                 sql("CREATE TABLE flyway_schema_history(installed_rank INT PRIMARY KEY,version VARCHAR(16),success BOOLEAN);"
-                    "INSERT INTO flyway_schema_history VALUES(1,'32',1);"
-                    "CREATE TABLE siem_ueba_model_jobs(model_version VARCHAR(96) PRIMARY KEY,feature_schema_version INT,data_provenance VARCHAR(16),status VARCHAR(16));"
-                    "INSERT INTO siem_ueba_model_jobs VALUES('owned-model-fixture',3,'DEMO_ONLY','ACTIVE');"
+                    "INSERT INTO flyway_schema_history VALUES(1,'43',1);"
                     "CREATE TABLE owned_rows(id INT AUTO_INCREMENT PRIMARY KEY,amount DECIMAL(12,4),payload VARBINARY(64),note VARCHAR(255),nullable_value VARCHAR(16) NULL);"
                     "INSERT INTO owned_rows(amount,payload,note,nullable_value) VALUES(1.1000,X'00FF','Tiếng Việt',NULL),(1.2000,X'0000','empty',''),(2.3000,X'FF00','last',NULL);")
                 with inventory.MysqlReadOnly(container) as readonly:

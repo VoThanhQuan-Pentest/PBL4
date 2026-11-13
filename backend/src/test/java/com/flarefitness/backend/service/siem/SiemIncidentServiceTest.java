@@ -11,7 +11,6 @@ import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.SiemIncident;
 import com.flarefitness.backend.exception.BadRequestException;
 import com.flarefitness.backend.exception.ConflictException;
@@ -49,12 +48,12 @@ class SiemIncidentServiceTest {
 
     @Test
     void requestedStaffProjectionIsBatchedAndUsesActualRoleWhileLegacyPayloadStaysUnchanged() throws Exception {
-        var value = incident(); value.setAssigneeUserId("analyst-1"); value.setQueueTier(IncidentQueueTier.L2);
+        var value = incident(); value.setAssigneeUserId("analyst-1");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(value));
         var original = service.incidentProjection("inc-1");
         org.mockito.Mockito.verifyNoInteractions(users);
         var staff = org.mockito.Mockito.mock(UserRepository.AnalystIdentity.class);
-        when(staff.getId()).thenReturn("analyst-1"); when(staff.getName()).thenReturn("James"); when(staff.getRole()).thenReturn("Security analyst");
+        when(staff.getId()).thenReturn("analyst-1"); when(staff.getName()).thenReturn("James"); when(staff.getRole()).thenReturn("SOC");
         when(users.findAnalystIdentities(java.util.List.of("analyst-1"))).thenReturn(java.util.List.of(staff));
         var page = new com.flarefitness.backend.dto.common.PageResponse<>(java.util.List.of(original, original), 0, 50, 2, 1, false);
         var enriched = service.includeAssignedAnalysts(page);
@@ -150,7 +149,6 @@ class SiemIncidentServiceTest {
     @Test
     void socCanClaimAndCloseCaseFromFormerHigherQueue() {
         SiemIncident incident = incident();
-        incident.setQueueTier(IncidentQueueTier.L2);
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
         when(incidents.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -171,7 +169,6 @@ class SiemIncidentServiceTest {
     @Test
     void l2CanConcludeClaimedHighIncident() {
         SiemIncident incident = incident();
-        incident.setQueueTier(IncidentQueueTier.L2);
         incident.setStatus(IncidentStatus.IN_PROGRESS);
         incident.setAssigneeUserId("analyst-1");
         incident.setResponseVerifiedAt(LocalDateTime.now());incident.setRecoveryVerifiedAt(LocalDateTime.now());incident.setResponseVerificationVersion(1L);
@@ -188,7 +185,7 @@ class SiemIncidentServiceTest {
 
     @Test
     void confirmedClosureRequiresCurrentResponseAndRecoveryVerification() {
-        SiemIncident incident=incident();incident.setQueueTier(IncidentQueueTier.L2);incident.setStatus(IncidentStatus.IN_PROGRESS);incident.setAssigneeUserId("analyst-1");
+        SiemIncident incident=incident();incident.setStatus(IncidentStatus.IN_PROGRESS);incident.setAssigneeUserId("analyst-1");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
         var request=new SiemDtos.TransitionIncident(1L,SiemDtos.TransitionAction.CLOSE,"Confirmed after response checks",IncidentConclusion.TRUE_POSITIVE);
         assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
@@ -231,7 +228,7 @@ class SiemIncidentServiceTest {
     }
 
     private UsernamePasswordAuthenticationToken auth() {
-        return auth("Security analyst");
+        return auth("SOC");
     }
 
     private UsernamePasswordAuthenticationToken auth(String role) {

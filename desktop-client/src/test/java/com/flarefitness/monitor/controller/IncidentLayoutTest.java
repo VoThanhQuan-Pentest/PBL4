@@ -22,7 +22,7 @@ class IncidentLayoutTest {
     @BeforeAll static void toolkit() { WorkspaceInteractionTest.toolkit(); }
     static SiemModels.Incident item(String status, boolean assigned) {
         return IncidentPresentationTest.incident("AUTH_BRUTE_TARGET", "Điều tra tài khoản · AUTH_BRUTE_TARGET", "",
-                assigned ? "staff-opaque-id" : null, assigned ? new SiemModels.AssignedAnalyst("James", "SOC_L1") : null, status);
+                assigned ? "staff-opaque-id" : null, assigned ? new SiemModels.AssignedAnalyst("James", "SOC") : null, status);
     }
     static final class Api extends WorkspaceInteractionTest.Api {
         String incidentStatus = "IN_PROGRESS";
@@ -60,7 +60,7 @@ class IncidentLayoutTest {
             FXMLLoader loader = new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));
             Parent root = loader.load(); DashboardController controller = loader.getController(); Stage stage = new Stage();
             Scene scene = new Scene(root, 1366, 768); scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());
-            stage.setScene(scene); stage.show(); controller.initializeSession(api, new SiemModels.User("l1", "l1", "SOC L1", "Analyst", null, null));
+            stage.setScene(scene); stage.show(); controller.initializeSession(api, new SiemModels.User("soc", "soc", "SOC", "Analyst", null, null));
             return new Workspace(controller, stage);
         });
     }
@@ -68,12 +68,17 @@ class IncidentLayoutTest {
         try (var workspace = workspace(new Api())) {
             fx(() -> null);
             fx(() -> {
+                var alerts = DashboardController.class.getDeclaredMethod("showAlerts");
+                alerts.setAccessible(true); alerts.invoke(workspace.controller());
+                return null;
+            });
+            fx(() -> {
                 var table = (TableView<?>) field(workspace.controller(), "incidentTable");
                 Map<String, TableColumn<?, ?>> columns = new LinkedHashMap<>(); table.getColumns().forEach(c -> columns.put(c.getText(), c));
                 assertEquals("Sign in brute force", columns.get("Tình huống").getCellData(0));
                 assertEquals("192.0.2.25", columns.get("Nguồn").getCellData(0));
                 assertEquals("Chưa có người nhận", columns.get("Người nhận").getCellData(0));
-                assertEquals("James-SOC_L1", columns.get("Người nhận").getCellData(1));
+                assertEquals("James-SOC", columns.get("Người nhận").getCellData(1));
                 assertEquals("24/10 08:02:03", columns.get("Thời gian xảy ra").getCellData(0));
                 assertFalse(columns.containsKey("Lần cuối")); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
             });

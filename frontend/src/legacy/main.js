@@ -15698,19 +15698,19 @@ document.addEventListener('DOMContentLoaded', () => {
             return 'Nh\u00e2n vi\u00ean';
         }
 
-        if (normalizedRole === 'soc l2' || normalizedRole === 'role soc l2') {
-            return 'SOC L2';
-        }
-        if (normalizedRole === 'soc l1' || normalizedRole === 'role soc l1') {
-            return 'SOC L1';
-        }
         if (
-            normalizedRole === 'analyst'
+            normalizedRole === 'soc'
+            || normalizedRole === 'role soc'
+            || normalizedRole === 'soc l1'
+            || normalizedRole === 'role soc l1'
+            || normalizedRole === 'soc l2'
+            || normalizedRole === 'role soc l2'
+            || normalizedRole === 'analyst'
             || normalizedRole.includes('security analyst')
             || normalizedRole.includes('chuyen vien an ninh')
             || normalizedRole.includes('chuyen vien bao mat')
         ) {
-            return 'SOC L1';
+            return 'SOC';
         }
 
         if (

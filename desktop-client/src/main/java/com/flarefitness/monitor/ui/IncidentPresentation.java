@@ -35,9 +35,7 @@ public final class IncidentPresentation {
             case "flare-lab-server-errors" -> "Lỗi máy chủ lặp lại";
             case "flare-lab-high-web-heuristic" -> webSignal(observed);
             case "FLARE_PREVENTION_SIGNATURE" -> signature(incident.title());
-            default -> "UEBA".equals(incident.origin())
-                    ? ("OPERATIONAL_ANOMALY".equals(incident.nature()) ? "Bất thường vận hành" : "Bất thường hành vi tài khoản")
-                    : cleanTitle(incident.title());
+            default -> cleanTitle(incident.title());
         };
         if (List.of("SQL injection", "XSS", "Path traversal").contains(name)) {
             var paths = observed.get("url.path");

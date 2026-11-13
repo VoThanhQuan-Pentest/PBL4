@@ -118,13 +118,13 @@ def validate_private_credentials(path):
     if stat.st_uid != os.getuid() or stat.st_mode & 0o077:
         raise ValueError('Credentials must be owned by this user and inaccessible to group/others')
     state = json.loads(path.read_text())
-    for role in ('l1', 'l2'):
+    for role in ('soc',):
         if not all(state.get('accounts', {}).get(role, {}).get(key) for key in ('username', 'password')):
             raise ValueError(f'Missing private {role.upper()} operator credentials')
     return state
 
 
-def run_workflow(l1, l2, target, source_ip, signature_created):
+def run_workflow(soc, target, source_ip, signature_created):
     path = '/__flare_515_signature_probe_' + str(time.time_ns())
     opener = urllib.request.build_opener(soc.NoRedirect())
     probes = []
@@ -144,33 +144,26 @@ def run_workflow(l1, l2, target, source_ip, signature_created):
                            observed_at=datetime.now(timezone.utc).isoformat()))
         return status
 
-    signature = l1.request('POST', '/api/siem/signatures',
+    signature = soc.request('POST', '/api/siem/signatures',
         dict(kind='PATH_EXACT', http_method='GET', match_value=path, severity='HIGH'))
     signature_id = signature['id']
     signature_created(signature_id)
 
     def latest():
-        return latest_signature(l2, signature_id)
+        return latest_signature(soc, signature_id)
 
     def wait_state(status):
-        return wait_signature_state(l2, signature_id, status)
+        return wait_signature_state(soc, signature_id, status)
 
     require(signature['status'] == 'DRAFT' and probe(path, 'DRAFT') == 200,
             'Draft must not block the canary')
-    tested = l2.request('POST',
+    tested = soc.request('POST',
         f"/api/siem/signatures/{signature_id}/test-default?version={signature['version']}", {})
     require(tested['passed'] and latest()['status'] == 'TESTED'
             and probe(path, 'TESTED_NOT_APPROVED') == 200,
             'Testing must not activate the signature')
     item = latest()
-    try:
-        l1.request('POST', f"/api/siem/signatures/{signature_id}/activate?version={item['version']}", {})
-    except urllib.error.HTTPError as error:
-        require(error.code == 403, 'L1 activation must return 403')
-        error.close()
-    else:
-        raise RuntimeError('L1 approval unexpectedly succeeded')
-    l2.request('POST', f"/api/siem/signatures/{signature_id}/activate?version={item['version']}", {})
+    soc.request('POST', f"/api/siem/signatures/{signature_id}/activate?version={item['version']}", {})
     wait_state('ACTIVE')
     first_hit = time.monotonic()
     for index in range(3):
@@ -183,7 +176,7 @@ def run_workflow(l1, l2, target, source_ip, signature_created):
 
     block = None
     for _ in range(30):
-        block = next((row for row in all_ip_blocks(l2)
+        block = next((row for row in all_ip_blocks(soc)
                       if row['ip_address'] == source_ip
                       and row['source_type'] == 'SIGNATURE'
                       and row['reason'] == AUTO_SIGNATURE_BLOCK_REASON
@@ -195,7 +188,7 @@ def run_workflow(l1, l2, target, source_ip, signature_created):
     duration = (datetime.fromisoformat(block['expires_at'])
                 - datetime.fromisoformat(block['started_at'])).total_seconds()
     require(duration == 900, 'Signature ban duration must be 15 minutes')
-    l2.request('POST', f"/api/siem/ip-blocks/{block['id']}/revoke?version={block['version']}", {})
+    soc.request('POST', f"/api/siem/ip-blocks/{block['id']}/revoke?version={block['version']}", {})
     for _ in range(30):
         if probe('/api/health', 'RECOVERY_AFTER_REVOKE') == 200:
             break
@@ -203,11 +196,11 @@ def run_workflow(l1, l2, target, source_ip, signature_created):
     else:
         raise RuntimeError('Recovery did not restore normal traffic')
     item = latest()
-    l2.request('POST', f"/api/siem/signatures/{signature_id}/disable?version={item['version']}", {})
+    soc.request('POST', f"/api/siem/signatures/{signature_id}/disable?version={item['version']}", {})
     wait_state('DISABLED')
     require(probe(path, 'DISABLED') == 200, 'Disabled canary must pass')
     return dict(passed=True, environment='AWS', signature_id=signature_id, source_ip=source_ip,
-                ban_seconds=duration, l1_approval_denied=True, recovery_succeeded=True,
+                ban_seconds=duration, soc_approval_succeeded=True, recovery_succeeded=True,
                 canary_final_status='DISABLED', probes=probes)
 
 
@@ -248,7 +241,7 @@ def main():
     soc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(soc)
 
-    clients = {role: soc.Client('http://127.0.0.1:18089') for role in ('l1', 'l2')}
+    clients = {'soc': soc.Client('http://127.0.0.1:18089')}
     authenticated = []
     source_ip = None
     baseline_block_ids = None
@@ -256,23 +249,23 @@ def main():
     result = None
     failure = None
     try:
-        for role in ('l1', 'l2'):
+        for role in ('soc',):
             clients[role].login(state['accounts'][role])
             authenticated.append(clients[role])
-        l1, l2 = clients['l1'], clients['l2']
+        soc_operator = clients['soc']
         with urllib.request.urlopen('https://checkip.amazonaws.com', timeout=5) as response:
             source_ip = str(ipaddress.IPv4Address(response.read(64).decode().strip()))
         require(ipaddress.IPv4Address(source_ip).is_global, 'Public operator IP required')
-        baseline_blocks = all_ip_blocks(l2)
+        baseline_blocks = all_ip_blocks(soc_operator)
         require(not any(row.get('ip_address') == source_ip and current_block(row)
                         for row in baseline_blocks),
                 'Operator IP already has an active block; refusing to run the lifecycle test')
         baseline_block_ids = {row.get('id') for row in baseline_blocks}
-        result = run_workflow(l1, l2, target, source_ip, signature_id.append)
+        result = run_workflow(soc_operator, target, source_ip, signature_id.append)
     except BaseException as error:
         failure = error
     finally:
-        cleanup_errors = cleanup_artifacts(clients.get('l2'), authenticated, source_ip,
+        cleanup_errors = cleanup_artifacts(clients.get('soc'), authenticated, source_ip,
                                            baseline_block_ids,
                                            signature_id[0] if signature_id else None)
 
@@ -285,7 +278,7 @@ def main():
     write_private_json(output, result)
     print(json.dumps({'passed': True, 'environment': 'AWS',
                       'probe_count': len(result['probes']),
-                      'l1_approval_denied': result['l1_approval_denied'],
+                      'soc_approval_succeeded': result['soc_approval_succeeded'],
                       'recovery_succeeded': result['recovery_succeeded'],
                       'canary_final_status': result['canary_final_status']}))
 

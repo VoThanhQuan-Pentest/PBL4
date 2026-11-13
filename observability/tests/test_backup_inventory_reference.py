@@ -30,7 +30,8 @@ class BackupInventoryReferenceTest(unittest.TestCase):
         with self.assertRaises(ValueError): restore.validate_current_format(original)
         self.assertEqual(original, {'format': 'MYSQL_ALL_TABLES_SHA256_V1'})
         restore.validate_current_format(None)
-        restore.validate_current_format({'format': 'MYSQL_ALL_TABLES_SHA256_V2'})
+        with self.assertRaises(ValueError): restore.validate_current_format({'format': 'MYSQL_ALL_TABLES_SHA256_V2'})
+        restore.validate_current_format({'format': 'MYSQL_ALL_TABLES_SHA256_V3'})
 
     def test_private_inventory_output_parent_is_created_and_symlinks_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:

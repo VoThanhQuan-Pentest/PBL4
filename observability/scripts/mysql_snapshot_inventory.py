@@ -18,7 +18,8 @@ import tempfile
 import time
 import uuid
 
-FORMAT = "MYSQL_ALL_TABLES_SHA256_V2"
+FORMAT = "MYSQL_ALL_TABLES_SHA256_V3"
+PREVIOUS_FORMAT = "MYSQL_ALL_TABLES_SHA256_V2"
 LEGACY_FORMAT = "MYSQL_ALL_TABLES_SHA256_V1"
 SCHEMA_FORMAT = "MYSQL_INFORMATION_SCHEMA_SEMANTICS_V1"
 MAX_ROWS = 250000
@@ -99,8 +100,11 @@ def rows_digest(hashes, expected_count):
 
 
 def content_digest(value):
-    body = {key: value[key] for key in ("format", "schema_version", "tables", "primary_models", "stored_object_counts")}
-    if value["format"] == FORMAT:
+    keys = ("format", "schema_version", "tables", "stored_object_counts")
+    if value["format"] in (PREVIOUS_FORMAT, LEGACY_FORMAT):
+        keys = ("format", "schema_version", "tables", "primary_models", "stored_object_counts")
+    body = {key: value[key] for key in keys}
+    if value["format"] in (FORMAT, PREVIOUS_FORMAT):
         # SHOW CREATE may render equivalent inherited/explicit charsets differently
         # across restore/server versions. It remains a private diagnostic, not a
         # substitute for the actual column/index/constraint semantics below.
@@ -212,25 +216,23 @@ def capture(query, *, schema_export_dir=None):
                         "schema_sha256": hashlib.sha256(canonical(semantics).encode()).hexdigest(),
                         "raw_ddl_sha256": hashlib.sha256(definition).hexdigest(), "auto_increment_next": next_id[0]}
     schema = query("SELECT version FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank DESC LIMIT 1").decode()
-    # DB versions before V29 do not record the feature schema. Keep it NULL;
-    # do not invent a model-schema claim from the database migration number.
-    model_schema = "feature_schema_version" if "feature_schema_version" in tables["siem_ueba_model_jobs"]["columns"] else "NULL"
-    primary = query("SELECT JSON_ARRAY(model_version," + model_schema + ",data_provenance) FROM siem_ueba_model_jobs WHERE status='ACTIVE' ORDER BY model_version").decode().splitlines()
     value = {"format": FORMAT, "schema_fingerprint_format": SCHEMA_FORMAT, "schema_version": schema,
-             "tables": tables, "primary_models": [json.loads(line) for line in primary],
-             "stored_object_counts": objects, "observed_at_utc": datetime.now(timezone.utc).isoformat()}
+             "tables": tables, "stored_object_counts": objects,
+             "observed_at_utc": datetime.now(timezone.utc).isoformat()}
     value["content_sha256"] = content_digest(value); return value
 
 
 def validate_inventory(value):
-    if (not isinstance(value, dict) or value.get("format") not in (FORMAT, LEGACY_FORMAT) or not isinstance(value.get("schema_version"), str)
+    if (not isinstance(value, dict) or value.get("format") not in (FORMAT, PREVIOUS_FORMAT, LEGACY_FORMAT) or not isinstance(value.get("schema_version"), str)
             or not re.fullmatch(r"[0-9]{1,4}", value["schema_version"])
             or not isinstance(value.get("tables"), dict) or not 1 <= len(value["tables"]) <= 256
-            or value.get("stored_object_counts") != {"views": 0, "routines": 0, "triggers": 0, "events": 0}
-            or not isinstance(value.get("primary_models"), list) or len(value["primary_models"]) > 2):
+            or value.get("stored_object_counts") != {"views": 0, "routines": 0, "triggers": 0, "events": 0}):
         raise ValueError("bounded all-table inventory required")
-    if value["format"] == FORMAT and value.get("schema_fingerprint_format") != SCHEMA_FORMAT:
+    if value["format"] in (FORMAT, PREVIOUS_FORMAT) and value.get("schema_fingerprint_format") != SCHEMA_FORMAT:
         raise ValueError("versioned semantic schema fingerprint required")
+    if value["format"] in (PREVIOUS_FORMAT, LEGACY_FORMAT) and (
+            not isinstance(value.get("primary_models"), list) or len(value["primary_models"]) > 2):
+        raise ValueError("legacy primary-model inventory field required")
     for name, table in value["tables"].items():
         identifier(name)
         if (not isinstance(table, dict) or type(table.get("row_count")) is not int or not 0 <= table["row_count"] <= MAX_ROWS
@@ -240,19 +242,20 @@ def validate_inventory(value):
                 or any(not isinstance(table.get(key), str) or not HASH.fullmatch(table[key]) for key in ("schema_sha256", "rows_sha256"))):
             raise ValueError("invalid table/schema fingerprint")
         for column in table["columns"]: identifier(column)
-        if value["format"] == FORMAT and (not isinstance(table.get("raw_ddl_sha256"), str) or
+        if value["format"] in (FORMAT, PREVIOUS_FORMAT) and (not isinstance(table.get("raw_ddl_sha256"), str) or
                                          not HASH.fullmatch(table["raw_ddl_sha256"])):
             raise ValueError("versioned raw DDL diagnostic fingerprint required")
-        if value["format"] == FORMAT and ("auto_increment_next" not in table or table["auto_increment_next"] is not None and
+        if value["format"] in (FORMAT, PREVIOUS_FORMAT) and ("auto_increment_next" not in table or table["auto_increment_next"] is not None and
                                          (type(table["auto_increment_next"]) is not int or
                                           not 1 <= table["auto_increment_next"] <= 2 ** 64 - 1)):
             raise ValueError("versioned auto-increment operational state required")
-    for model in value["primary_models"]:
-        if (not isinstance(model, list) or len(model) != 3 or not isinstance(model[0], str)
-                or not re.fullmatch(r"[a-zA-Z0-9_-]{8,96}", model[0])
-                or model[1] is not None and (type(model[1]) is not int or model[1] not in (1, 2, 3))
-                or model[2] not in ("DEMO_ONLY", "REAL_ONLY", "MIXED", "UNKNOWN")):
-            raise ValueError("invalid primary model binding")
+    if value["format"] in (PREVIOUS_FORMAT, LEGACY_FORMAT):
+        for model in value["primary_models"]:
+            if (not isinstance(model, list) or len(model) != 3 or not isinstance(model[0], str)
+                    or not re.fullmatch(r"[a-zA-Z0-9_-]{8,96}", model[0])
+                    or model[1] is not None and (type(model[1]) is not int or model[1] not in (1, 2, 3))
+                    or model[2] not in ("DEMO_ONLY", "REAL_ONLY", "MIXED", "UNKNOWN")):
+                raise ValueError("invalid primary model binding")
     if value.get("content_sha256") != content_digest(value): raise ValueError("inventory content checksum changed")
     return value
 

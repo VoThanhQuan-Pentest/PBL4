@@ -11,44 +11,21 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 
 public interface SiemSecurityEventRepository extends JpaRepository<SiemSecurityEvent, String> {
-    @Query("""
-            select e from SiemSecurityEvent e where e.actorUserId=:account and e.sessionPseudonym=:session
-            and e.eventType='AUTH' and e.action='LOGIN' and e.outcome='SUCCESS'
-            and e.eventTimestamp>=:from and e.eventTimestamp<:to order by e.eventTimestamp desc
-            """)
-    List<SiemSecurityEvent> findSessionLogin(@Param("account") String account, @Param("session") String session,
-            @Param("from") LocalDateTime from, @Param("to") LocalDateTime to, Pageable pageable);
-    long countByAggregatedAtIsNull();
     long countByExportedAtIsNull();
     List<SiemSecurityEvent> findByExportedAtIsNullOrderByCreatedAtAsc(Pageable pageable);
 
-    List<SiemSecurityEvent> findByAggregatedAtIsNullAndEventTimestampBeforeOrderByEventTimestampAsc(
-            LocalDateTime before, Pageable pageable);
-
     @Query("""
             select e from SiemSecurityEvent e
             where e.eventTimestamp >= :from and e.eventTimestamp < :to
-              and e.eventType <> 'AUTH_INVESTIGATION'
-              and (e.actorUserId = :accountId
-                or (e.actorUserId is null and e.targetUserId = :accountId))
-            order by e.eventTimestamp asc, e.id asc
-            """)
-    Page<SiemSecurityEvent> findAccountWindow(@Param("accountId") String accountId,
-                                               @Param("from") LocalDateTime from,
-                                               @Param("to") LocalDateTime to,
-                                               Pageable pageable);
-
-    @Query("""
-            select e from SiemSecurityEvent e
-            where e.eventTimestamp >= :from and e.eventTimestamp < :to
-              and (e.actorUserId = :accountId
-                or (e.actorUserId is null and e.targetUserId = :accountId))
+              and ((:accountId is not null and (e.actorUserId = :accountId or e.targetUserId = :accountId))
+                or (:sourceIp is not null and e.sourceIp = :sourceIp))
             order by e.eventTimestamp desc, e.id desc
             """)
-    Page<SiemSecurityEvent> findAccountEvidence(@Param("accountId") String accountId,
-                                                 @Param("from") LocalDateTime from,
-                                                 @Param("to") LocalDateTime to,
-                                                 Pageable pageable);
+    Page<SiemSecurityEvent> findIncidentEvidence(@Param("accountId") String accountId,
+                                                @Param("sourceIp") String sourceIp,
+                                                @Param("from") LocalDateTime from,
+                                                @Param("to") LocalDateTime to,
+                                                Pageable pageable);
 
     @Modifying
     @Query(value = """

@@ -8,13 +8,18 @@ set -Eeuo pipefail
 # origin, and FILEBEAT_LOGSTASH_HOST=10.20.10.20:5044. The generated Web mTLS
 # directory must exist locally but is ignored by Git.
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+COMMON_GIT_DIR=$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-common-dir)
+COMMON_REPO_ROOT=$(dirname -- "$COMMON_GIT_DIR")
 : "${WEB_HOST:?Set WEB_HOST, for example ubuntu@203.0.113.10}"
 [[ "$WEB_HOST" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || exit 2
 : "${AWS_WEB_BUNDLE_DIR:?Run fetch-aws-web-bundle.sh and set its AWS-only bundle directory}"
 SSH_OPTIONS=${SSH_OPTIONS:-"-o BatchMode=yes -o StrictHostKeyChecking=accept-new"}
 read -r -a ssh_options <<<"$SSH_OPTIONS"
 AWS_WEB_BUNDLE_DIR=$(realpath -e -- "$AWS_WEB_BUNDLE_DIR")
-case "$AWS_WEB_BUNDLE_DIR" in "$ROOT_DIR/.secrets/aws-lab/"*) ;; *) printf 'Use a separate AWS bundle under .secrets/aws-lab.\n' >&2; exit 2;; esac
+case "$AWS_WEB_BUNDLE_DIR" in
+  "$ROOT_DIR/.secrets/aws-lab/"*|"$COMMON_REPO_ROOT/.secrets/aws-lab/"*) ;;
+  *) printf 'Use a separate AWS bundle under this repository\x27s .secrets/aws-lab directory.\n' >&2; exit 2 ;;
+esac
 CERTS_DIR="$AWS_WEB_BUNDLE_DIR/web"
 READER_FILE="$AWS_WEB_BUNDLE_DIR/monitor/siem-reader.password"
 : "${AWS_PROVIDER_KEYS_DIR:?Set AWS_PROVIDER_KEYS_DIR to the provider-key directory inside this AWS-only bundle}"
@@ -130,12 +135,9 @@ ssh "${ssh_options[@]}" "$WEB_HOST" bash -se -- "$staging" <<'WEB_INSTALL'
   sudo env PREVENTION_GROUP_ID=1000 /opt/flare/observability/scripts/bootstrap-prevention.sh
   sudo install -m 0640 -o 1000 -g 1000 "$certs_target/ipinfo.token" /opt/flare/.secrets/prevention/ipinfo.token
   sudo install -m 0640 -o 1000 -g 1000 "$certs_target/abuseipdb.key" /opt/flare/.secrets/prevention/abuseipdb.key
-  /opt/flare/observability/scripts/bootstrap-ueba.sh
-  chmod 0640 /opt/flare/.secrets/ueba/worker.token
-  chgrp 1000 /opt/flare/.secrets/ueba/worker.token
   rmdir "$staging"
 WEB_INSTALL
-ssh "${ssh_options[@]}" "$WEB_HOST" '
+ssh "${ssh_options[@]}" "$WEB_HOST" bash -se <<'WEB_DEPLOY'
   set -eu
   cd /opt/flare
   certs_parent=/opt/flare/.secrets/observability
@@ -144,6 +146,7 @@ ssh "${ssh_options[@]}" "$WEB_HOST" '
   certs_failed=${certs_parent}/web.failed
   logrotate_candidate=/etc/logrotate.d/.flare-nginx.next.$$
   rotation_complete=0
+  application_migration_started=0
   compose() {
     /opt/flare/observability/scripts/aws-compose.sh web "$@"
   }
@@ -151,10 +154,23 @@ ssh "${ssh_options[@]}" "$WEB_HOST" '
     status=$?
     trap - EXIT
     sudo rm -f "$logrotate_candidate"
+    if [ "$application_migration_started" -eq 1 ]; then
+      # A failed Flyway/startup gate must leave the Web app offline even when
+      # no previous certificate directory exists to trigger certificate logic.
+      compose stop app >/dev/null 2>&1 || true
+    fi
     if [ "$rotation_complete" -ne 1 ] && sudo test -e "$certs_previous"; then
       echo "Deployment failed; restoring the previous Filebeat certificate bundle." >&2
       if sudo mv "$certs_target" "$certs_failed" && sudo mv "$certs_previous" "$certs_target"; then
-        if compose --profile observability up -d --force-recreate --no-deps app filebeat >/dev/null 2>&1; then
+        if [ "$application_migration_started" -eq 1 ]; then
+          # Once Flyway starts, never bring an older or partially migrated app
+          # back automatically. Filebeat may safely use the restored bundle.
+          if compose --profile observability up -d --force-recreate --no-deps filebeat >/dev/null 2>&1; then
+            sudo rm -rf "$certs_failed"
+          else
+            echo "Certificates were restored, but Filebeat recreation failed; inspect $certs_failed. App remains stopped." >&2
+          fi
+        elif compose --profile observability up -d --force-recreate --no-deps app filebeat >/dev/null 2>&1; then
           sudo rm -rf "$certs_failed"
         else
           echo "Previous certificates were restored, but Filebeat recreation failed; inspect $certs_failed." >&2
@@ -176,17 +192,83 @@ ssh "${ssh_options[@]}" "$WEB_HOST" '
     echo "  cd /opt/flare && COMPOSE_PROJECT_NAME=flare REDIS_VOLUME_MIGRATION_CONFIRM=yes observability/scripts/migrate-redis-volume.sh prepare" >&2
     exit 1
   fi
+
+  # Capture and restore-check the complete schema-42 database before taking
+  # the app offline. The restored copy is disposable and network-isolated.
+  backup_result=$(observability/scripts/backup-aws-db.sh)
+  backup_name=$(printf '%s' "$backup_result" | jq -er '.file')
+  backup_sha=$(printf '%s' "$backup_result" | jq -er '.sha256')
+  [[ "$backup_name" =~ ^mysql-aws-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\.sql\.gz$ ]]
+  [[ "$backup_sha" =~ ^[0-9a-f]{64}$ ]]
+  restore_output="observability/runtime/private-backups/aws/restore-${backup_name%.sql.gz}.json"
+  python3 observability/scripts/verify-aws-backup-restore.py \
+    --backup "observability/runtime/private-backups/aws/$backup_name" \
+    --expected-backup-sha256 "$backup_sha" --output "$restore_output"
+
+  # Stop only the exact Web app and old AI writers identified by Compose
+  # labels. V43 archives model files after all writers are quiescent.
+  app_ids=$(docker ps -q --filter label=com.docker.compose.project=flare --filter label=com.docker.compose.service=app)
+  [ "$(printf '%s\n' "$app_ids" | sed '/^$/d' | wc -l)" -eq 1 ] || {
+    echo "Expected exactly one running flare app before archive; refusing migration." >&2; exit 1;
+  }
+  docker stop --time 30 "$app_ids" >/dev/null
+  for retired_service in ueba-worker postlogin-worker; do
+    old_worker_ids=$(docker ps -q --filter label=com.docker.compose.project=flare --filter label=com.docker.compose.service="$retired_service")
+    for old_worker_id in $old_worker_ids; do docker stop --time 30 "$old_worker_id" >/dev/null; done
+  done
+  archive_result=$(python3 observability/scripts/archive-ai-data.py)
+  printf '%s' "$archive_result" | jq -e '.status=="AI_ARCHIVE_READY" and .private==true and (.archive_sha256|test("^[0-9a-f]{64}$"))' >/dev/null
+
+  # Remove only the retired UEBA service containers and its exact Compose
+  # model volume after the checksum-bound archive is recorded in MySQL.
+  for retired_service in ueba-worker postlogin-worker ueba-model-data-init; do
+    retired_ids=$(docker ps -aq --filter label=com.docker.compose.project=flare --filter label=com.docker.compose.service="$retired_service")
+    for retired_id in $retired_ids; do
+      labels=$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}' "$retired_id")
+      [ "$labels" = "flare|$retired_service" ] || { echo "Refusing an unowned worker container." >&2; exit 1; }
+      docker rm -f "$retired_id" >/dev/null
+    done
+  done
+  model_volume=flare_ueba-model-data
+  if docker volume inspect "$model_volume" >/dev/null 2>&1; then
+    volume_labels=$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.volume" }}' "$model_volume")
+    [ "$volume_labels" = "flare|ueba-model-data" ] || { echo "Refusing an unowned model volume." >&2; exit 1; }
+    volume_holders=$(docker ps -aq --filter volume="$model_volume")
+    [ -z "$volume_holders" ] || { echo "AI model volume still has container references; refusing removal." >&2; exit 1; }
+    docker volume rm "$model_volume" >/dev/null
+  fi
+  if sudo test -L /opt/flare/.secrets/ueba/worker.token; then
+    echo "UEBA token path is a symlink; inspect before removing it." >&2; exit 1
+  fi
+  sudo rm -f /opt/flare/.secrets/ueba/worker.token
+  sudo rmdir /opt/flare/.secrets/ueba 2>/dev/null || true
+  for old_ai_data in /opt/flare/observability/runtime/*; do
+    [ -e "$old_ai_data" ] || continue
+    data_name=$(basename "$old_ai_data")
+    case "$data_name" in ueba-*|postlogin-*|auth-pilot-*)
+      sudo test ! -L "$old_ai_data" || { echo "AI data path is a symlink; inspect before removing it." >&2; exit 1; }
+      sudo rm -rf -- "$old_ai_data"
+      ;;
+    esac
+  done
+
   compose build app
   compose build nginx
   compose build gateway
-  compose build ueba-worker
-  compose up --wait --wait-timeout 180 -d ueba-worker
+  application_migration_started=1
   compose --profile observability up --wait --wait-timeout 300 -d
 
   # Compose does not recreate a container when only the contents behind its
   # file bind mounts change. Force recreation so Filebeat opens the new cert
   # inodes, then prove that the new bundle can reach the Logstash output.
   compose --profile observability up --wait --wait-timeout 180 -d --force-recreate --no-deps app filebeat
+  if docker network inspect flare_ueba-internal >/dev/null 2>&1; then
+    network_labels=$(docker network inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.network" }}' flare_ueba-internal)
+    [ "$network_labels" = "flare|ueba-internal" ] || { echo "Refusing an unowned UEBA network." >&2; exit 1; }
+    network_containers=$(docker network inspect --format '{{ len .Containers }}' flare_ueba-internal)
+    [ "$network_containers" = "0" ] || { echo "UEBA network still has attached containers." >&2; exit 1; }
+    docker network rm flare_ueba-internal >/dev/null
+  fi
   compose exec -T filebeat filebeat test output --strict.perms=false --path.data /tmp/filebeat-output-test
   /opt/flare/observability/scripts/check-aws-readiness.sh
   if test -f observability/runtime/redis-migration/state.json; then
@@ -197,6 +279,6 @@ ssh "${ssh_options[@]}" "$WEB_HOST" '
   sudo rm -rf "$certs_previous"
   rotation_complete=1
   trap - EXIT
-'
+WEB_DEPLOY
 
 printf 'Web deployed. Verify: curl -i http://<web-eip>/api/health and docker compose logs filebeat.\n'

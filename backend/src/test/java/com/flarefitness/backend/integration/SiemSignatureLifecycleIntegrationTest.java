@@ -32,31 +32,31 @@ class SiemSignatureLifecycleIntegrationTest extends ContainerizedIntegrationTest
 
     @Test
     void signatureBecomesActiveOnlyAfterPassingTestAndGatewayAcknowledgement() throws Exception {
-        Authentication l2 = analyst("SOC L2");
+        Authentication soc = analyst("SOC");
         when(gateway.test(any(), anyList(), any())).thenAnswer(invocation -> {
             String hash = invocation.getArgument(2);
             return new PreventionDtos.TestResult(true, 2, 2, hash);
         });
         PreventionDtos.Signature draft = prevention.create(new PreventionDtos.CreateSignature(
                 PreventionDtos.SignatureKind.PATH_EXACT, "GET", null,
-                "/.well-known/flare-signature-check", "HIGH", null), l2);
+                "/.well-known/flare-signature-check", "HIGH", null), soc);
         assertThat(draft.status()).isEqualTo(PreventionDtos.SignatureStatus.DRAFT);
 
         var tested = prevention.test(draft.id(), draft.version(), new PreventionDtos.TestSignature(List.of(
                 new PreventionDtos.TestFixture("GET", "/.well-known/flare-signature-check", null, true),
-                new PreventionDtos.TestFixture("GET", "/products/123", null, false))), l2);
+                new PreventionDtos.TestFixture("GET", "/products/123", null, false))), soc);
         assertThat(tested.passed()).isTrue();
         PreventionDtos.Signature candidate = prevention.revise(draft.id(), draft.version(),
                 new PreventionDtos.CreateSignature(PreventionDtos.SignatureKind.PATH_EXACT,
-                        "GET", null, "/.well-known/flare-signature-check", "HIGH", null), l2);
+                        "GET", null, "/.well-known/flare-signature-check", "HIGH", null), soc);
         assertThat(candidate.status()).isEqualTo(PreventionDtos.SignatureStatus.DRAFT);
         // Editing after a successful test invalidates the test, even when the submitted values look identical.
         var secondTest = prevention.test(candidate.id(), candidate.version(), new PreventionDtos.TestSignature(List.of(
                 new PreventionDtos.TestFixture("GET", "/.well-known/flare-signature-check", null, true),
-                new PreventionDtos.TestFixture("GET", "/products/123", null, false))), l2);
+                new PreventionDtos.TestFixture("GET", "/products/123", null, false))), soc);
         assertThat(secondTest.passed()).isTrue();
         PreventionDtos.Signature testedAgain = jdbcSignature(candidate.id());
-        PreventionDtos.Signature publishing = prevention.activate(testedAgain.id(), testedAgain.version(), l2);
+        PreventionDtos.Signature publishing = prevention.activate(testedAgain.id(), testedAgain.version(), soc);
         assertThat(publishing.status()).isEqualTo(PreventionDtos.SignatureStatus.PUBLISHING);
         var policy = prevention.activePolicy();
         assertThat(policy.get("version")).isInstanceOf(Number.class);
@@ -67,7 +67,7 @@ class SiemSignatureLifecycleIntegrationTest extends ContainerizedIntegrationTest
         PreventionDtos.Signature active = jdbcSignature(testedAgain.id());
         assertThat(active.status()).isEqualTo(PreventionDtos.SignatureStatus.ACTIVE);
 
-        PreventionDtos.Signature deactivating = prevention.disable(active.id(), active.version(), l2);
+        PreventionDtos.Signature deactivating = prevention.disable(active.id(), active.version(), soc);
         assertThat(deactivating.status()).isEqualTo(PreventionDtos.SignatureStatus.DEACTIVATING);
         var removalPolicy = prevention.activePolicy();
         assertThat(removalPolicy.get("policy_json").toString()).doesNotContain(active.id());
@@ -78,7 +78,7 @@ class SiemSignatureLifecycleIntegrationTest extends ContainerizedIntegrationTest
 
     private PreventionDtos.Signature jdbcSignature(String id) {
         // Reuse the authenticated read API contract through JDBC's persisted row by deserializing the DTO.
-        var response = prevention.signatures(0, 100, analyst("SOC L2"));
+        var response = prevention.signatures(0, 100, analyst("SOC"));
         return response.content().stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow();
     }
 

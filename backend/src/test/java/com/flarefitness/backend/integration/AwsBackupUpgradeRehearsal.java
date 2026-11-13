@@ -5,13 +5,15 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -20,328 +22,399 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
 
-/** Opt-in standalone test helper; never starts the application or accepts a database URL. */
+/** Opt-in local rehearsal of the schema-42 to schema-43 migration on an imported backup. */
 public final class AwsBackupUpgradeRehearsal {
-    private static final Map<String, Set<String>> ADDED_COLUMNS = Map.of(
-            "siem_account_behavior_windows", Set.of("personal_feature_schema_version",
-                    "personal_feature_vector_json", "scored_feature_schema_version",
-                    "contextual_feature_schema_version", "contextual_feature_vector_json",
-                    "session_endpoint_feature_schema_version", "session_endpoint_feature_vector_json"),
-            "siem_security_events", Set.of("telemetry_contract_version", "endpoint_category", "session_pseudonym", "session_issued_at"),
-            "siem_incidents", Set.of("detector_model_version", "incident_nature"),
-            "siem_ueba_model_jobs", Set.of("feature_schema_version", "recipe_id", "dataset_id",
-                    "dataset_manifest_sha256", "model_sha256", "evaluation_worker_job_id",
-                    "evaluation_dataset_id", "evaluation_dataset_sha256", "evaluation_status",
-                    "quality_gate", "evaluation_summary_json", "activation_worker_job_id",
-                    "activation_status", "activation_requested_by_user_id"));
-    private static final Set<String> ADDED_TABLES = Set.of(
-            "siem_ueba_shadow_runs", "siem_ueba_shadow_deliveries");
-    private static final Map<String, Set<String>> ADDED_COLUMNS_FROM_31 = Map.of(
-            "siem_account_behavior_windows", Set.of("contextual_feature_schema_version",
-                    "contextual_feature_vector_json", "session_endpoint_feature_schema_version",
-                    "session_endpoint_feature_vector_json"),
-            "siem_security_events", Set.of("telemetry_contract_version", "endpoint_category",
-                    "session_pseudonym", "session_issued_at"),
-            "siem_incidents", Set.of("detector_model_version", "incident_nature"));
     private static final String URL = "jdbc:mysql://127.0.0.1:3306/flare_rehearsal"
             + "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC";
+    private static final Set<String> REMOVED_TABLES = Set.of(
+            "siem_account_behavior_windows", "siem_ueba_model_jobs", "siem_ueba_shadow_runs",
+            "siem_ueba_shadow_deliveries", "siem_postlogin_policy", "siem_postlogin_decisions",
+            "siem_postlogin_holds", "siem_postlogin_reviews", "siem_shadow_assessments");
+    private static final Set<String> CHANGED_TABLES = Set.of(
+            "flyway_schema_history", "tbl_nguoi_dung", "siem_incidents", "siem_incident_history",
+            "siem_containment_actions", "siem_response_actions", "siem_ip_blocks",
+            "siem_recurrence_episodes", "siem_attack_signatures", "siem_response_requests",
+            "siem_evidence_refs", "siem_alert_refs", "siem_auth_findings",
+            "siem_auth_correlation_policy", "siem_security_events");
+    private static final Map<String, Set<String>> REMOVED_COLUMNS = Map.of(
+            "siem_incidents", Set.of("queue_tier", "detector_model_version"),
+            "siem_security_events", Set.of("aggregated_at", "telemetry_contract_version", "endpoint_category"));
+    private static final String[] AI_TABLES = REMOVED_TABLES.stream().sorted().toArray(String[]::new);
+    private static final ObjectMapper JSON = new ObjectMapper();
 
-    private record TableSnapshot(Map<String, String> columns, long rows, String digest) {}
-
-    private AwsBackupUpgradeRehearsal() {}
+    private AwsBackupUpgradeRehearsal() { }
 
     public static void main(String[] args) throws Exception {
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("passed", false);
-        evidence.put("scope", "LOCAL_ONLY_IMMUTABLE_BACKUP_TO_36");
+        evidence.put("scope", "LOCAL_ONLY_IMMUTABLE_BACKUP_SCHEMA_42_TO_43");
         evidence.put("observed_at", Instant.now().toString());
-        String stage = "DISPOSABLE_CONNECTION";
+        String stage = "INPUT_VALIDATION";
         Path output = Path.of("/evidence/helper.json");
         try {
             require(args.length == 0, "No arguments or external database URLs permitted");
             require("DISPOSABLE_LOCAL_ONLY".equals(System.getenv("REHEARSAL_MODE")), "Opt-in required");
-            String sourceVersion = System.getenv("REHEARSAL_SOURCE_SCHEMA");
-            require("27".equals(sourceVersion) || "31".equals(sourceVersion),
-                    "Explicit supported source schema 27 or 31 required");
-            boolean schema27 = "27".equals(sourceVersion);
-            boolean includeE2eSeed = "true".equals(System.getenv("REHEARSAL_INCLUDE_E2E_SEED"));
-            int sourceVersionNumber = Integer.parseInt(sourceVersion);
-            int expectedMigrations = 36 - sourceVersionNumber;
-            Map<String, Set<String>> addedColumns = schema27 ? ADDED_COLUMNS : ADDED_COLUMNS_FROM_31;
-            Set<String> addedTables = schema27 ? ADDED_TABLES : Set.of();
-            evidence.put("scope", "LOCAL_ONLY_IMMUTABLE_BACKUP_SCHEMA_" + sourceVersion + "_TO_36");
-            evidence.put("e2e_repeatable_location_included", includeE2eSeed);
+            require("42".equals(System.getenv("REHEARSAL_SOURCE_SCHEMA")), "Schema-42 checkpoint required");
             String password = System.getenv("MYSQL_ROOT_PASSWORD");
-            require(password != null && password.length() >= 32, "Private credential required");
-            List<String> locations = new ArrayList<>(List.of("filesystem:/rehearsal/migrations"));
-            if (includeE2eSeed) locations.add("filesystem:/rehearsal/e2e-seed");
+            require(password != null && password.length() >= 32, "Private disposable credential required");
+            String backupSha = System.getenv("REHEARSAL_BACKUP_SHA256");
+            require(backupSha != null && backupSha.matches("[0-9a-f]{64}"), "Bound backup checksum required");
+
             Flyway flyway = Flyway.configure().dataSource(URL, "root", password)
-                    .locations(locations.toArray(String[]::new)).cleanDisabled(true)
+                    .locations("filesystem:/rehearsal/migrations").cleanDisabled(true)
                     .baselineOnMigrate(false).validateOnMigrate(true).load();
-            // Before upgrade, validate the imported applied history at its exact version.
-            // Above-target migrations are not checksum exceptions; the unrestricted migrate
-            // validates those migrations itself and the target-36 validate checks them again.
-            Flyway sourceValidator = Flyway.configure().configuration(flyway.getConfiguration()).target(sourceVersion).load();
+            Flyway sourceValidator = Flyway.configure().configuration(flyway.getConfiguration()).target("42").load();
             try (Connection connection = DriverManager.getConnection(URL, "root", password)) {
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("SET time_zone = '+00:00'");
                 }
-                stage = "SOURCE_VALIDATION";
-                require(sourceVersion.equals(flyway.info().current().getVersion().getVersion()),
-                        "Source version differs from the explicit rehearsal source");
-                var validation = sourceValidator.validateWithResult();
-                evidence.put("source_flyway_validation_successful", validation.validationSuccessful);
-                evidence.put("source_flyway_validation_errors", validation.invalidMigrations.stream().map(invalid ->
-                        Map.of("version", invalid.version, "error_code", invalid.errorDetails.errorCode.toString())).toList());
-                evidence.put("applied_migration_checksum_mismatches", java.util.Arrays.stream(flyway.info().all())
-                        .filter(info -> info.isApplied() && !info.isChecksumMatching())
-                        .map(info -> Map.of("version", info.getVersion().getVersion(),
-                                "applied_checksum", info.getAppliedChecksum(),
-                                "resolved_checksum", info.getResolvedChecksum())).toList());
-                sourceValidator.validate(); // No repair, baseline, checksum override, or ignore-pattern override.
-                require(flyway.info().pending().length == expectedMigrations,
-                        "Pending migration count differs from the source-to-target range");
+                stage = "SOURCE_SCHEMA_42_VALIDATION";
+                require("42".equals(flyway.info().current().getVersion().getVersion()),
+                        "Imported checkpoint is not schema 42");
+                sourceValidator.validate();
+                require(flyway.info().pending().length == 1, "Exactly V43 must be pending");
                 Set<String> sourceTables = tables(connection);
-                require(sourceTables.size() == (schema27 ? 43 : 45), "Unexpected source base-table count");
-                Set<String> legacyIds = strings(connection, "SELECT id FROM siem_ueba_model_jobs "
-                        + "WHERE activated_at IS NOT NULL AND status IN ('ACTIVE', 'RETIRED')");
-                Set<String> primaryIds = strings(connection,
-                        "SELECT id FROM siem_ueba_model_jobs WHERE status = 'ACTIVE'");
-                require(primaryIds.size() == 1 && legacyIds.containsAll(primaryIds), "One qualified active primary required");
-                Map<String, String> modelColumns = columns(connection, "siem_ueba_model_jobs");
-                boolean autoTimestamp = modelColumns.get("updated_at").toLowerCase().contains("on update current_timestamp");
-                Set<String> normalizedIds = schema27 && autoTimestamp ? legacyIds : Set.of();
-                Map<String, TableSnapshot> before = snapshot(connection, sourceTables, normalizedIds);
-                long historyRows = before.get("flyway_schema_history").rows();
-                long expectedRepeatableRows = includeE2eSeed ? 1 : 0;
-                long repeatableRows = count(connection, "SELECT COUNT(*) FROM flyway_schema_history "
-                        + "WHERE version IS NULL AND success = 1");
-                require(repeatableRows == expectedRepeatableRows,
-                        "Applied repeatable migration count differs from the explicit source environment");
-                require(historyRows == sourceVersionNumber + expectedRepeatableRows,
-                        "Applied Flyway history row count differs from source version");
-                String primaryBefore = rowDigest(connection, "siem_ueba_model_jobs", modelColumns.keySet(),
-                        normalizedIds, " WHERE status = 'ACTIVE'");
-                evidence.put("source_version", sourceVersion);
-                evidence.put("source_table_count", sourceTables.size());
-                evidence.put("source_repeatable_migration_count", repeatableRows);
-                evidence.put("active_primary_id_sha256", textDigest(String.join("\n", primaryIds)));
-                evidence.put("legacy_restore_model_count", legacyIds.size());
-                evidence.put("normalized_updated_at_column",
-                        schema27 && autoTimestamp ? "siem_ueba_model_jobs.updated_at" : null);
-                evidence.put("normalization_scope", schema27 && autoTimestamp
-                        ? "ONLY_PREEXISTING_ACTIVATED_ACTIVE_OR_RETIRED_ROWS_WITH_ON_UPDATE_TIMESTAMP"
-                        : "NONE_ALL_ORIGINAL_COLUMN_VALUES_MUST_MATCH_EXACTLY");
-                stage = "CURRENT_FLYWAY_MIGRATE";
+                require(sourceTables.containsAll(REMOVED_TABLES), "Schema-42 AI tables are incomplete");
+                long historyRows = count(connection, "SELECT COUNT(*) FROM flyway_schema_history");
+
+                stage = "DISPOSABLE_FIXTURE_AND_ARCHIVE_GATE";
+                String suffix = UUID.randomUUID().toString().replace("-", "");
+                String actorId = "rehearsal-soc-" + suffix.substring(0, 24);
+                String actorName = "rehearsal_soc_" + suffix.substring(0, 20);
+                String sourceIncidentId = "rehearsal-ai-" + suffix.substring(0, 24);
+                String containmentId = "rehearsal-contain-" + suffix.substring(0, 20);
+                String evidenceId = "rehearsal-evidence-" + suffix.substring(0, 18);
+                String alertId = "rehearsal-alert-" + suffix.substring(0, 20);
+                String findingId = "rehearsal-finding-" + suffix.substring(0, 20);
+                String behaviorId = "rehearsal-window-" + suffix.substring(0, 20);
+                LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+                insertSocUser(connection, actorId, actorName);
+                insertAiIncident(connection, sourceIncidentId, now);
+                insertAiControlFixture(connection, sourceIncidentId, containmentId, evidenceId, alertId,
+                        findingId, actorId, now);
+                insertBehaviorWindow(connection, behaviorId, actorId, now);
+                insertRawEvent(connection, "rehearsal-event-" + suffix.substring(0, 20), now);
+                Map<String, Long> archivedCounts = archiveCounts(connection);
+                createArchiveReceipt(connection, backupSha, suffix, archivedCounts, now);
+                long aiIncidentCountBefore = count(connection,
+                        "SELECT COUNT(*) FROM siem_incidents WHERE origin='UEBA' OR detector_model_version IS NOT NULL "
+                                + "OR incident_nature='ACCOUNT_BEHAVIOR_ANOMALY' OR id='" + sourceIncidentId + "'");
+                require(aiIncidentCountBefore >= 1, "The rehearsal AI fixture must be visible to V43");
+                long rawEventsBefore = count(connection, "SELECT COUNT(*) FROM siem_security_events");
+
+                Map<String, TableSnapshot> before = snapshot(connection, sourceTables);
                 Instant migrationStarted = Instant.now();
+                stage = "CURRENT_FLYWAY_MIGRATE_V43";
                 int migrated = flyway.migrate().migrationsExecuted;
-                require(migrated == expectedMigrations, "All pending migrations must execute exactly once");
-                require("36".equals(flyway.info().current().getVersion().getVersion()), "Target version is not 36");
+                require(migrated == 1, "V43 must execute exactly once");
+                require("43".equals(flyway.info().current().getVersion().getVersion()), "Target is not schema 43");
                 flyway.validate();
-                stage = "PRESERVATION_VERIFICATION";
+
+                stage = "DATA_AND_SCHEMA_VERIFICATION";
                 Set<String> targetTables = tables(connection);
-                Set<String> expectedTables = new TreeSet<>(sourceTables);
-                expectedTables.addAll(addedTables);
-                require(targetTables.equals(expectedTables), "Unexpected added or removed base table");
-                Map<String, Object> tableEvidence = new TreeMap<>();
-                for (String table : sourceTables) {
-                    TableSnapshot source = before.get(table);
-                    Map<String, String> targetColumns = columns(connection, table);
-                    Set<String> expectedColumns = new TreeSet<>(source.columns().keySet());
-                    expectedColumns.addAll(addedColumns.getOrDefault(table, Set.of()));
-                    require(targetColumns.keySet().equals(expectedColumns), "Unexpected columns: " + table);
-                    for (String column : source.columns().keySet()) {
-                        require(source.columns().get(column).equals(targetColumns.get(column)),
-                                "Original column definition changed: " + table + "." + column);
-                    }
-                    String predicate = table.equals("flyway_schema_history")
-                            ? " WHERE installed_rank <= " + historyRows : "";
-                    long afterRows = count(connection, "SELECT COUNT(*) FROM " + quote(table) + predicate);
-                    String afterDigest = rowDigest(connection, table, source.columns().keySet(), normalizedIds, predicate);
-                    require(source.rows() == afterRows && source.digest().equals(afterDigest),
-                            "Original data changed: " + table);
-                    tableEvidence.put(table, Map.of("original_rows", source.rows(),
-                            "original_columns", source.columns().size(), "before_sha256", source.digest(),
-                            "after_sha256", afterDigest, "preserved", true));
+                for (String removed : REMOVED_TABLES) require(!targetTables.contains(removed), "AI table remains: " + removed);
+                for (String source : sourceTables) {
+                    if (!REMOVED_TABLES.contains(source)) require(targetTables.contains(source), "Unrelated table missing: " + source);
                 }
-                for (String table : addedTables) {
-                    require(count(connection, "SELECT COUNT(*) FROM " + quote(table)) == 0,
-                            "New bookkeeping tables must be empty");
-                }
-                require(count(connection, "SELECT COUNT(*) FROM flyway_schema_history") == historyRows + migrated,
-                        "Flyway history must contain exactly one entry per executed migration");
-                String featureBackfillPredicate = schema27
-                        ? "personal_feature_schema_version IS NOT NULL OR personal_feature_vector_json IS NOT NULL "
-                                + "OR scored_feature_schema_version IS NOT NULL OR contextual_feature_schema_version IS NOT NULL "
-                                + "OR contextual_feature_vector_json IS NOT NULL OR session_endpoint_feature_schema_version IS NOT NULL "
-                                + "OR session_endpoint_feature_vector_json IS NOT NULL"
-                        : "contextual_feature_schema_version IS NOT NULL OR contextual_feature_vector_json IS NOT NULL "
-                                + "OR session_endpoint_feature_schema_version IS NOT NULL "
-                                + "OR session_endpoint_feature_vector_json IS NOT NULL";
-                require(count(connection, "SELECT COUNT(*) FROM siem_account_behavior_windows WHERE "
-                        + featureBackfillPredicate) == 0, "Historical feature backfill is forbidden");
-                require(count(connection, "SELECT COUNT(*) FROM siem_security_events WHERE telemetry_contract_version IS NOT NULL "
-                        + "OR endpoint_category IS NOT NULL OR session_pseudonym IS NOT NULL OR session_issued_at IS NOT NULL") == 0,
-                        "Historical session/endpoint metadata must not be fabricated");
-                require(count(connection, "SELECT COUNT(*) FROM siem_incidents WHERE detector_model_version IS NOT NULL "
-                        + "OR incident_nature <> 'UNKNOWN'") == 0,
-                        "New incident model metadata must not be fabricated during migration");
-                if (schema27) {
-                    require(count(connection, "SELECT COUNT(*) FROM siem_ueba_model_jobs WHERE "
-                            + "feature_schema_version <> 1 OR recipe_id <> 'legacy-v1' OR dataset_id IS NOT NULL "
-                            + "OR dataset_manifest_sha256 IS NOT NULL OR model_sha256 IS NOT NULL "
-                            + "OR evaluation_worker_job_id IS NOT NULL OR evaluation_dataset_id IS NOT NULL "
-                            + "OR evaluation_dataset_sha256 IS NOT NULL OR evaluation_status <> 'NOT_RUN' "
-                            + "OR evaluation_summary_json IS NOT NULL OR activation_worker_job_id IS NOT NULL "
-                            + "OR activation_status <> 'NOT_RUN' OR activation_requested_by_user_id IS NOT NULL") == 0,
-                            "New model metadata must retain legacy defaults, not fabricate evaluation or activation");
-                    require(strings(connection, "SELECT id FROM siem_ueba_model_jobs WHERE quality_gate = 'LEGACY_RESTORE'")
-                            .equals(legacyIds), "LEGACY_RESTORE must identify exactly the preexisting qualified models");
-                    require(count(connection, "SELECT COUNT(*) FROM siem_ueba_model_jobs WHERE "
-                            + "quality_gate NOT IN ('NOT_RUN', 'LEGACY_RESTORE')") == 0,
-                            "No fabricated quality PASS permitted");
-                }
-                require(strings(connection, "SELECT id FROM siem_ueba_model_jobs WHERE status = 'ACTIVE'")
-                        .equals(primaryIds), "Original primary identity and ACTIVE status must remain");
-                String primaryAfter = rowDigest(connection, "siem_ueba_model_jobs", modelColumns.keySet(),
-                        normalizedIds, " WHERE status = 'ACTIVE'");
-                require(primaryBefore.equals(primaryAfter), "Original primary payload changed");
-                long timestampChanges = schema27 && autoTimestamp
-                        ? verifyTimestampChanges(connection, legacyIds, migrationStarted) : 0;
-                Map<String, TableSnapshot> after = snapshot(connection, targetTables, Set.of());
-                stage = "IDEMPOTENT_SECOND_MIGRATE";
-                require(flyway.migrate().migrationsExecuted == 0, "Second migration must be a no-op");
+                require(targetTables.contains("siem_ai_archive_receipts"), "Archive receipt audit table missing");
+                verifyColumns(connection);
+                verifyUnchangedTables(connection, sourceTables, before);
+
+                require(count(connection, "SELECT COUNT(*) FROM siem_incidents WHERE origin='UEBA' "
+                        + "OR detector_model_version IS NOT NULL OR incident_nature='ACCOUNT_BEHAVIOR_ANOMALY'") == 0,
+                        "AI incidents remain after V43");
+                String bridgeId = scalar(connection, "SELECT incident_id FROM siem_containment_actions WHERE id='" + containmentId + "'");
+                require(bridgeId != null && bridgeId.startsWith("sc-"), "Containment was not reparented to its manual bridge");
+                verifyBridge(connection, bridgeId, sourceIncidentId, containmentId, evidenceId, alertId,
+                        findingId, actorId);
+                require(count(connection, "SELECT COUNT(*) FROM tbl_nguoi_dung WHERE id='" + actorId
+                        + "' AND role='SOC' AND auth_version=1") == 1, "SOC alias did not canonicalize and bump auth version");
+                require(count(connection, "SELECT COUNT(*) FROM siem_security_events") == rawEventsBefore,
+                        "Raw server security events were deleted");
+                require(scalar(connection, "SELECT session_pseudonym FROM siem_security_events WHERE id='rehearsal-event-"
+                        + suffix.substring(0, 20) + "'").equals("session-hash-kept"), "Session evidence was not retained");
+                require(count(connection, "SELECT COUNT(*) FROM siem_auth_correlation_policy WHERE id=1 "
+                        + "AND definition_version='AUTH_INVESTIGATION_V2'") == 1, "Deterministic auth rule version not advanced");
+                require(count(connection, "SELECT COUNT(*) FROM siem_ai_archive_receipts WHERE consumed_at IS NOT NULL") == 1,
+                        "Archive receipt was not consumed");
+                long historyAfter = count(connection, "SELECT COUNT(*) FROM flyway_schema_history");
+                require(historyAfter == historyRows + 1, "Flyway history should add exactly V43");
+                long secondRun = flyway.migrate().migrationsExecuted;
+                require(secondRun == 0, "Second Flyway migrate must be a no-op");
                 flyway.validate();
-                require(after.equals(snapshot(connection, targetTables, Set.of())),
-                        "Second migration changed data or column definitions");
-                evidence.put("target_version", "36");
-                evidence.put("target_table_count", targetTables.size());
-                evidence.put("migrations_executed", migrated);
-                evidence.put("second_migrate_executed", 0);
-                evidence.put("primary_status", "ACTIVE");
-                evidence.put("primary_feature_schema_versions",
-                        strings(connection, "SELECT DISTINCT feature_schema_version FROM siem_ueba_model_jobs WHERE status = 'ACTIVE'"));
-                evidence.put("primary_quality_gates",
-                        strings(connection, "SELECT DISTINCT quality_gate FROM siem_ueba_model_jobs WHERE status = 'ACTIVE'"));
-                evidence.put("primary_original_payload_sha256", primaryAfter);
-                evidence.put("migration_time_updated_at_rows", timestampChanges);
-                evidence.put("documented_new_columns", addedColumns);
-                evidence.put("documented_new_empty_tables", addedTables);
-                evidence.put("tables", tableEvidence);
+                require(count(connection, "SELECT COUNT(*) FROM siem_security_events") == rawEventsBefore,
+                        "Idempotent check changed raw evidence");
+
                 evidence.put("passed", true);
-                stage = "COMPLETE";
+                evidence.put("source_schema", "42");
+                evidence.put("target_schema", "43");
+                evidence.put("migrations_executed", migrated);
+                evidence.put("second_migrate_executed", secondRun);
+                evidence.put("source_table_count", sourceTables.size());
+                evidence.put("target_table_count", targetTables.size());
+                evidence.put("ai_tables_removed", REMOVED_TABLES.size());
+                evidence.put("source_ai_incidents_archived", aiIncidentCountBefore);
+                evidence.put("manual_control_bridge_count", count(connection,
+                        "SELECT COUNT(*) FROM siem_incidents WHERE rule_id='SOC_CONTROL_REVIEW' AND origin='MANUAL'"));
+                evidence.put("raw_security_events_preserved", rawEventsBefore);
+                evidence.put("soc_role_auth_version_bumped", true);
+                evidence.put("archive_sha_bound_to_receipt", backupSha);
+                evidence.put("migration_started_at", migrationStarted.toString());
             }
         } catch (Exception failure) {
             evidence.put("failure_class", failure.getClass().getSimpleName());
             if (failure instanceof CheckFailure) evidence.put("failed_check", failure.getMessage());
-            // Exception messages/SQL/private row values and credentials never enter evidence or stdout.
         }
         evidence.put("stage", stage);
-        Files.writeString(output, new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(evidence),
-                StandardOpenOption.CREATE_NEW);
+        Files.writeString(output, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
         if (!Boolean.TRUE.equals(evidence.get("passed"))) {
-            System.err.println("Local backup upgrade rehearsal failed at " + stage + "; private details omitted");
+            System.err.println("Disposable schema-42 migration rehearsal failed at " + stage + "; private details omitted");
             System.exit(1);
         }
     }
 
-    private static Map<String, TableSnapshot> snapshot(Connection connection, Set<String> tables,
-            Set<String> normalizedModelIds) throws Exception {
+    static void insertSocUser(Connection c, String id, String username) throws Exception {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO tbl_nguoi_dung "
+                + "(id,username,password,role,ho_ten,auth_version) VALUES (?,?,?,?,?,0)")) {
+            p.setString(1, id); p.setString(2, username); p.setString(3, "disposable-hash");
+            p.setString(4, "SOC L1"); p.setString(5, "Disposable SOC rehearsal"); p.executeUpdate();
+        }
+    }
+
+    static void insertAiIncident(Connection c, String id, LocalDateTime now) throws Exception {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_incidents "
+                + "(id,grouping_key,service_id,rule_id,source_ip,bucket_start,title,source_severity,score,severity,"
+                + "classification,classification_reason,missing_data,status,conclusion,assignee_user_id,"
+                + "manual_investigate_override,alert_count,distinct_rule_count,first_seen,last_seen,ngay_tao,updated_at,"
+                + "version,queue_tier,origin,target_user_id,detector_model_version,incident_nature) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+            int i = 1;
+            p.setString(i++, id); p.setString(i++, "rehearsal-ai-group:" + id); p.setString(i++, "flare");
+            p.setString(i++, "UEBA_ACCOUNT_BEHAVIOR"); p.setString(i++, "203.0.113.10"); p.setObject(i++, now);
+            p.setString(i++, "Disposable legacy model incident"); p.setString(i++, "HIGH"); p.setInt(i++, 95);
+            p.setString(i++, "HIGH"); p.setString(i++, "INVESTIGATE"); p.setString(i++, "Disposable rehearsal row");
+            p.setBoolean(i++, false); p.setString(i++, "IN_PROGRESS"); p.setString(i++, "UNREVIEWED");
+            p.setNull(i++, java.sql.Types.VARCHAR); p.setBoolean(i++, false); p.setInt(i++, 0); p.setInt(i++, 0);
+            p.setObject(i++, now); p.setObject(i++, now); p.setObject(i++, now); p.setObject(i++, now);
+            p.setLong(i++, 0); p.setString(i++, "L1"); p.setString(i++, "UEBA");
+            p.setString(i++, "rehearsal-customer"); p.setString(i++, "legacy-model-v1");
+            p.setString(i, "ACCOUNT_BEHAVIOR_ANOMALY"); p.executeUpdate();
+        }
+    }
+
+    static void insertAiControlFixture(Connection c, String incident, String action,
+            String evidence, String alert, String finding, String actor, LocalDateTime now) throws Exception {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_containment_actions "
+                + "(id,request_id,incident_id,target_user_id,actor_user_id,reason,duration_type,expires_at,status,created_at) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?)")) {
+            p.setString(1, action); p.setString(2, "rehearsal-request-" + action); p.setString(3, incident);
+            p.setString(4, "rehearsal-customer"); p.setString(5, actor); p.setString(6, "Disposable approved isolation");
+            p.setString(7, "TEMPORARY"); p.setObject(8, now.plusHours(1)); p.setString(9, "APPLIED");
+            p.setObject(10, now); p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_evidence_refs "
+                + "(incident_id,elastic_index,elastic_id,trace_id,created_at) VALUES (?,?,?,?,?)")) {
+            p.setString(1, incident); p.setString(2, "logs-flare.rehearsal"); p.setString(3, evidence);
+            p.setString(4, "trace-rehearsal"); p.setObject(5, now); p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_alert_refs "
+                + "(id,elastic_alert_id,elastic_index,incident_id,rule_id,service_id,source_ip,source_severity,event_timestamp,ngay_tao) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?)")) {
+            p.setString(1, alert); p.setString(2, "alert-" + alert); p.setString(3, "alerts-rehearsal");
+            p.setString(4, incident); p.setString(5, "AUTH_BRUTE_TARGET"); p.setString(6, "flare");
+            p.setString(7, "203.0.113.10"); p.setString(8, "HIGH"); p.setObject(9, now); p.setObject(10, now); p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_auth_findings "
+                + "(id,grouping_hash,rule_id,policy_version,first_seen,last_seen,incident_id,severity,evidence_count) "
+                + "VALUES (?,?,?,?,?,?,?,?,?)")) {
+            p.setString(1, finding); p.setString(2, "a".repeat(64)); p.setString(3, "AUTH_LOGIN_SENSITIVE_CHAIN");
+            p.setLong(4, 1); p.setObject(5, now); p.setObject(6, now); p.setString(7, incident);
+            p.setString(8, "HIGH"); p.setInt(9, 1); p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_incident_history "
+                + "(id,incident_id,actor_user_id,action,previous_value,new_value,detail,ngay_tao) "
+                + "VALUES (?,?,?,?,?,?,?,?)")) {
+            p.setString(1, "rehearsal-history-" + actor); p.setString(2, incident); p.setString(3, actor);
+            p.setString(4, "ACCOUNT_ISOLATED"); p.setString(5, "NOT_ISOLATED"); p.setString(6, "ISOLATED");
+            p.setString(7, "Disposable approved isolation"); p.setObject(8, now); p.executeUpdate();
+        }
+    }
+
+    static void insertRawEvent(Connection c, String id, LocalDateTime now) throws Exception {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_security_events "
+                + "(id,event_timestamp,event_type,action,outcome,session_pseudonym,session_issued_at,ngay_tao) "
+                + "VALUES (?,?,?,?,?,?,?,?)")) {
+            p.setString(1, id); p.setObject(2, now); p.setString(3, "AUTH"); p.setString(4, "LOGIN");
+            p.setString(5, "SUCCESS"); p.setString(6, "session-hash-kept"); p.setObject(7, now.minusMinutes(1));
+            p.setObject(8, now); p.executeUpdate();
+        }
+    }
+
+    static void insertBehaviorWindow(Connection c, String id, String accountId, LocalDateTime now) throws Exception {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_account_behavior_windows "
+                + "(id,account_id,window_start,window_end,feature_schema_version,event_count,request_count,"
+                + "http_4xx_count,http_5xx_count,failed_login_count,successful_login_count,sensitive_action_count,"
+                + "distinct_route_group_count,distinct_source_ip_count,new_ip_flag,new_user_agent_flag,"
+                + "unusual_hour_flag,baseline_established,ngay_tao,updated_at,version) "
+                + "VALUES (?,?,?,?,1,1,1,0,0,0,1,0,1,1,FALSE,FALSE,FALSE,FALSE,?,?,0)")) {
+            p.setString(1, id); p.setString(2, accountId); p.setObject(3, now.minusMinutes(15));
+            p.setObject(4, now); p.setObject(5, now); p.setObject(6, now); p.executeUpdate();
+        }
+    }
+
+    static Map<String, Long> archiveCounts(Connection c) throws Exception {
+        Map<String, Long> result = new TreeMap<>();
+        result.put("ai_incident_count", count(c, "SELECT COUNT(*) FROM siem_incidents WHERE origin='UEBA' "
+                + "OR detector_model_version IS NOT NULL OR incident_nature='ACCOUNT_BEHAVIOR_ANOMALY' "
+                + "OR id IN (SELECT incident_id FROM siem_postlogin_decisions WHERE incident_id IS NOT NULL)"));
+        for (String table : AI_TABLES) result.put(table, count(c, "SELECT COUNT(*) FROM `" + table + "`"));
+        return result;
+    }
+
+    static void createArchiveReceipt(Connection c, String sha, String suffix,
+            Map<String, Long> counts, LocalDateTime now) throws Exception {
+        String sql = "CREATE TABLE IF NOT EXISTS siem_ai_archive_receipts ("
+                + "id CHAR(36) NOT NULL PRIMARY KEY,archive_sha256 CHAR(64) NOT NULL,"
+                + "archive_file_name VARCHAR(180) NOT NULL,source_schema_version INT NOT NULL,"
+                + "table_counts_json JSON NOT NULL,archived_at DATETIME(6) NOT NULL,consumed_at DATETIME(6) NULL,"
+                + "INDEX idx_ai_archive_receipt_gate (source_schema_version,consumed_at,archived_at),"
+                + "CONSTRAINT ck_ai_archive_source_schema CHECK (source_schema_version=42),"
+                + "CONSTRAINT ck_ai_archive_sha_length CHECK (CHAR_LENGTH(archive_sha256)=64)) ENGINE=InnoDB";
+        try (Statement s = c.createStatement()) { s.execute(sql); }
+        String id = UUID.randomUUID().toString();
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO siem_ai_archive_receipts "
+                + "(id,archive_sha256,archive_file_name,source_schema_version,table_counts_json,archived_at) "
+                + "VALUES (?,?,?,42,CAST(? AS JSON),?)")) {
+            p.setString(1, id); p.setString(2, sha); p.setString(3, "local-rehearsal-" + suffix + ".sql.gz");
+            p.setString(4, JSON.writeValueAsString(counts)); p.setObject(5, now); p.executeUpdate();
+        }
+    }
+
+    private static void verifyBridge(Connection c, String bridge, String oldIncident, String action,
+            String evidence, String alert, String finding, String actor) throws Exception {
+        require(count(c, "SELECT COUNT(*) FROM siem_incidents WHERE id='" + bridge
+                + "' AND origin='MANUAL' AND rule_id='SOC_CONTROL_REVIEW'") == 1,
+                "A clean MANUAL control bridge must exist");
+        require(count(c, "SELECT COUNT(*) FROM siem_containment_actions WHERE id='" + action
+                + "' AND incident_id='" + bridge + "' AND status='APPLIED'") == 1,
+                "Approved containment must stay applied and move to the bridge");
+        require(count(c, "SELECT COUNT(*) FROM siem_evidence_refs WHERE incident_id='" + bridge
+                + "' AND elastic_id='" + evidence + "'") == 1, "Evidence ref was not preserved");
+        require(count(c, "SELECT COUNT(*) FROM siem_alert_refs WHERE incident_id='" + bridge
+                + "' AND id='" + alert + "'") == 1, "Alert ref was not preserved");
+        require(count(c, "SELECT COUNT(*) FROM siem_auth_findings WHERE incident_id='" + bridge
+                + "' AND id='" + finding + "'") == 1, "Auth finding was not preserved");
+        require(count(c, "SELECT COUNT(*) FROM siem_incident_history WHERE incident_id='" + bridge
+                + "' AND action IN ('ACCOUNT_ISOLATED','SOC_CONTROL_REPARENTED')") == 2,
+                "Operator control and reparent audit history were not retained");
+        require(count(c, "SELECT COUNT(*) FROM siem_incidents WHERE id='" + oldIncident + "'") == 0,
+                "Old AI incident remains");
+    }
+
+    private record TableSnapshot(Map<String, String> columns, long rows, String digest) { }
+
+    private static Map<String, TableSnapshot> snapshot(Connection c, Set<String> sourceTables) throws Exception {
         Map<String, TableSnapshot> result = new TreeMap<>();
-        for (String table : tables) {
-            Map<String, String> columns = columns(connection, table);
-            result.put(table, new TableSnapshot(columns,
-                    count(connection, "SELECT COUNT(*) FROM " + quote(table)),
-                    rowDigest(connection, table, columns.keySet(), normalizedModelIds, "")));
+        for (String table : sourceTables) {
+            Map<String, String> cols = columns(c, table);
+            result.put(table, new TableSnapshot(cols, count(c, "SELECT COUNT(*) FROM " + quote(table)),
+                    rowDigest(c, table, cols.keySet())));
         }
         return result;
     }
 
-    private static Map<String, String> columns(Connection connection, String table) throws Exception {
+    private static void verifyUnchangedTables(Connection c, Set<String> sourceTables,
+            Map<String, TableSnapshot> before) throws Exception {
+        for (String table : sourceTables) {
+            if (REMOVED_TABLES.contains(table) || CHANGED_TABLES.contains(table)) continue;
+            TableSnapshot expected = before.get(table);
+            Map<String, String> actualColumns = columns(c, table);
+            require(actualColumns.equals(expected.columns()), "Unrelated table schema changed: " + table);
+            require(count(c, "SELECT COUNT(*) FROM " + quote(table)) == expected.rows(),
+                    "Unrelated table row count changed: " + table);
+            require(rowDigest(c, table, actualColumns.keySet()).equals(expected.digest()),
+                    "Unrelated table data changed: " + table);
+        }
+    }
+
+    private static void verifyColumns(Connection c) throws Exception {
+        for (var entry : REMOVED_COLUMNS.entrySet()) {
+            Set<String> names = columns(c, entry.getKey()).keySet();
+            for (String removed : entry.getValue()) require(!names.contains(removed),
+                    "Removed legacy column remains: " + entry.getKey() + "." + removed);
+        }
+        Map<String, String> events = columns(c, "siem_security_events");
+        require(events.containsKey("session_pseudonym") && events.containsKey("session_issued_at"),
+                "Required session context evidence was removed");
+    }
+
+    private static Map<String, String> columns(Connection c, String table) throws Exception {
         Map<String, String> result = new TreeMap<>();
-        try (var statement = connection.prepareStatement("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, "
-                + "COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME, EXTRA FROM information_schema.columns "
-                + "WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ORDINAL_POSITION")) {
-            statement.setString(1, table);
-            try (ResultSet rows = statement.executeQuery()) {
-                while (rows.next()) {
+        try (PreparedStatement p = c.prepareStatement("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,"
+                + "CHARACTER_SET_NAME,COLLATION_NAME,EXTRA FROM information_schema.columns "
+                + "WHERE table_schema=DATABASE() AND table_name=? ORDER BY ORDINAL_POSITION")) {
+            p.setString(1, table);
+            try (ResultSet r = p.executeQuery()) {
+                while (r.next()) {
                     List<String> definition = new ArrayList<>();
-                    for (int index = 2; index <= 7; index++) definition.add(rows.getString(index));
-                    result.put(rows.getString(1), new ObjectMapper().writeValueAsString(definition));
+                    for (int i = 2; i <= 7; i++) definition.add(r.getString(i));
+                    result.put(r.getString(1), JSON.writeValueAsString(definition));
                 }
             }
         }
         return result;
     }
 
-    private static String rowDigest(Connection connection, String table, Set<String> columns,
-            Set<String> normalizedModelIds, String predicate) throws Exception {
-        List<String> names = new ArrayList<>(columns);
-        List<String> rowHashes = new ArrayList<>();
+    private static Set<String> tables(Connection c) throws Exception {
+        return strings(c, "SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema=DATABASE() AND TABLE_TYPE='BASE TABLE'");
+    }
+
+    private static Set<String> strings(Connection c, String sql) throws Exception {
+        Set<String> result = new TreeSet<>();
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            while (r.next()) result.add(r.getString(1));
+        }
+        return result;
+    }
+
+    private static long count(Connection c, String sql) throws Exception {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            require(r.next(), "Count result required"); return r.getLong(1);
+        }
+    }
+
+    private static String scalar(Connection c, String sql) throws Exception {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            return r.next() ? r.getString(1) : null;
+        }
+    }
+
+    private static String rowDigest(Connection c, String table, Set<String> columns) throws Exception {
+        List<String> names = new ArrayList<>(columns), hashes = new ArrayList<>();
         String select = String.join(",", names.stream().map(AwsBackupUpgradeRehearsal::quote).toList());
-        try (Statement statement = connection.createStatement();
-                ResultSet rows = statement.executeQuery("SELECT " + select + " FROM " + quote(table) + predicate)) {
-            while (rows.next()) {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SELECT " + select + " FROM " + quote(table))) {
+            while (r.next()) {
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                boolean normalized = table.equals("siem_ueba_model_jobs")
-                        && normalizedModelIds.contains(rows.getString("id"));
                 for (String name : names) {
-                    if (normalized && name.equals("updated_at")) continue;
-                    byte[] value = rows.getBytes(name);
+                    byte[] value = r.getBytes(name);
                     digest.update(ByteBuffer.allocate(4).putInt(value == null ? -1 : value.length).array());
                     if (value != null) digest.update(value);
                 }
-                rowHashes.add(HexFormat.of().formatHex(digest.digest()));
+                hashes.add(HexFormat.of().formatHex(digest.digest()));
             }
         }
-        rowHashes.sort(String::compareTo);
-        return textDigest(String.join("\n", rowHashes));
+        hashes.sort(String::compareTo);
+        return hash(String.join("\n", hashes));
     }
 
-    private static long verifyTimestampChanges(Connection connection, Set<String> legacyIds,
-            Instant migrationStarted) throws Exception {
-        long rows = 0;
-        try (Statement statement = connection.createStatement(); ResultSet result = statement.executeQuery(
-                "SELECT id, updated_at FROM siem_ueba_model_jobs WHERE quality_gate = 'LEGACY_RESTORE'")) {
-            while (result.next()) {
-                require(legacyIds.contains(result.getString(1)), "Unexpected normalized timestamp row");
-                Instant updated = result.getTimestamp(2).toInstant();
-                require(!updated.isBefore(migrationStarted.minusSeconds(1)) && !updated.isAfter(Instant.now().plusSeconds(1)),
-                        "ON UPDATE timestamp is not within the actual migration interval");
-                rows++;
-            }
-        }
-        return rows;
+    private static String quote(String value) {
+        require(value.matches("[A-Za-z0-9_]+"), "Unsafe SQL identifier"); return "`" + value + "`";
     }
 
-    private static Set<String> tables(Connection connection) throws Exception {
-        return strings(connection, "SELECT TABLE_NAME FROM information_schema.tables "
-                + "WHERE table_schema = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
-    }
-
-    private static Set<String> strings(Connection connection, String sql) throws Exception {
-        Set<String> result = new TreeSet<>();
-        try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
-            while (rows.next()) result.add(rows.getString(1));
-        }
-        return result;
-    }
-
-    private static long count(Connection connection, String sql) throws Exception {
-        try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
-            require(rows.next(), "Count result required");
-            return rows.getLong(1);
-        }
-    }
-
-    private static String quote(String identifier) {
-        require(identifier.matches("[a-zA-Z0-9_]+"), "Unsafe SQL identifier");
-        return "`" + identifier + "`";
-    }
-
-    private static String textDigest(String value) throws Exception {
+    private static String hash(String value) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
     }
 

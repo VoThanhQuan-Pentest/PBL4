@@ -1,96 +1,71 @@
-# Local SIEM upgrade — V41
+# Local SIEM upgrade — schema 42 to 43
 
-The local release adds native ELK evidence, the five-entry JavaFX workspace,
-versioned customer isolation and a recurrence ledger. The existing model remains
-PROJECT_LIMITED with its original manifest, OTP, allowlist and 600-second bound.
-This is lab integration work; strict production qualification is not asserted.
+This release removes AI/UEBA processing from the SOC runtime and consolidates
+analyst access into one `SOC` role. The SOC queue and response actions use
+deterministic ELK and server-auth evidence. `Admin`, OTP, session revocation,
+account isolation, gateway controls and raw authentication events remain.
 
-Private backup and clone receipts live under
-`observability/runtime/private-backups/siem-upgrade-20261023-r1/`.
-Never attach SQL backups, credentials, model state or private operator logs to a report.
-The public verification summaries and live contracts are under
-`audit-results/siem-upgrade-20261023/`. The original preparation summary remains
-historical; final rollout status is recorded separately. Release amendments form
-a hash-linked chain and preserve the original image/backup/clone receipts.
+V43 archives AI records before dropping their tables and model state. It also
+moves approved response controls attached to AI incidents into audited generic
+MANUAL cases. Existing accounts keep their IDs and password hashes; the
+migration sets their canonical role and advances `auth_version`, so every user
+must sign in again.
 
-For a new cutover, prepare an immutable receipt with `siem-cutover-local.py` and the
-exact application, Nginx and gateway candidate tags. Preparation requires an
-exact-image V41 clone receipt and unchanged protected fingerprints. `--apply`
-is the deployment step and requires the operator's approval. It stops the old
-ELK writers before reusing their volumes; it never removes a data volume or
-restores over the live database. The main database and serving worker are retained.
+## Upgrade an existing local lab
+
+Use the local lab's pinned Compose project and database. Do not run `down -v`,
+restore over the live database, prune Docker resources, or start an older app
+binary after V43.
 
 ```bash
-python3 observability/scripts/siem-cutover-local.py \
-  --output observability/runtime/private-backups/siem-upgrade-20261023-r1 \
-  --apply
+# Creates a private, full SQL backup; stops the app and any old AI writer;
+# exports AI rows/model files and removes only the archived AI runtime assets.
+observability/scripts/local-lab.sh archive-v43
+
+# Rebuilds the current app and applies V43 through Flyway.
+observability/scripts/local-lab.sh up
+
+# Checks schema 43 and SOC runtime after the migration.
+observability/scripts/local-lab.sh verify
 ```
 
-After cutover, keep recurrence in OBSERVE and run the existing continuous HTTP
-model gate through the new release wrapper:
+`archive-v43` leaves MySQL and the observability services running so the
+exporter can read a consistent database after the app and old workers stop. It
+stores the full SQL backup and checksum-bound AI archive under the private,
+ignored `observability/runtime/private-backups/` directory. The model volume
+and matching AI runtime files are removed only after the private archive and
+receipt have been written. If the archive step fails, the lab stays stopped at
+the app and the database remains on schema 42; fix the reported gate before
+retrying. Do not share the backup, archive or credential files.
 
-```bash
-python3 observability/scripts/siem-operational-gate.py \
-  --output observability/runtime/private-backups/siem-upgrade-20261023-r1 \
-  --epoch 1
-```
+The archive receipt is short-lived and bound to its source schema, table counts,
+incident IDs and payload checksums. V43 refuses to proceed if the data changed
+after export, a receipt is missing or stale, a containment action is pending or
+failed, a gateway signature transition is in flight, an active signature lacks
+approval/test proof, or an active IP block lacks gateway acknowledgement.
+Resolve those operational states and create a fresh archive before retrying.
 
-The gate requires at least 3,600 continuous seconds and 30 HTTP evaluations,
-uses disposable accounts and mocked SMTP, and records zero new fits. Also verify
-live Filebeat traces within 60 seconds, City/ASN enrichment, policy ACK within
-10 seconds, source-document equality and gateway restart/revoke behavior before
-increasing recurrence mode from OBSERVE to TEMPORARY, then ENFORCE. An unavailable
-or nondurable gateway cannot qualify an UNTIL_REVOKED response.
+For a database with no AI rows and only the default disabled legacy policy,
+V43 permits migration without an archive. The normal `archive-v43` procedure
+still takes the full SQL backup first.
 
-False-positive revocation invalidates the related strike without deleting history;
-risk acceptance retains it. The new revoke API requires request ID, reason,
-outcome and expected version. Legacy revocation cannot release UNTIL_REVOKED
-blocks without the new reasoned workflow. Closing a confirmed incident requires
-current response/recovery verification; closure does not release an IP block.
+## Verification and recovery
 
-On failure, retain the new binary/schema and return recurrence to OBSERVE.
-Inspect the private cutover checkpoint before resuming; never blindly replay a
-partial cutover, downgrade the gateway, repair Flyway history, lower disk
-watermarks, seed the live DB or restore an old snapshot over it.
+After `up`, confirm Flyway reached V43, one `SOC` account can access the queue,
+Admin remains separate, authentication evidence is present, OTP/session
+protections work, response actions receive gateway acknowledgement, and the
+ELK/Filebeat path is healthy. `verify` is the local acceptance gate.
 
-## Local lab acceptance completed — 24 October 2026
+Before V43 starts, an aborted migration leaves schema/data unchanged. Once V43
+starts, MySQL DDL is not an atomic rollback. If migration or readiness fails,
+keep the app stopped, preserve failure evidence, and restore the full schema-42
+backup together with the matching old application release in a maintenance
+window. Advance session versions as needed before reopening traffic. Never run
+the old app against schema 43.
 
-The primary `flare-otp-local` stack runs schema V41 and recurrence ENFORCE, with
-APPLIED gateway ACK. The exact deployed backend passed 3,605 continuous seconds,
-33 HTTP evaluations and parity for all 399 compiled classes, with zero new fits.
-The maximum measured execute latency was 172 ms. This is lab functional and
-integration acceptance; the fixed model remains PROJECT_LIMITED and is not
-qualified for all real users. OTP, the 600-second hold bound and original model
-manifest/calibration/threshold remain in place.
+## Desktop client
 
-See `audit-results/siem-upgrade-20261023/completion-summary.json` and
-`exact-deployed-class-gate.json` for final outcomes. Earlier preparation and
-source-only gate reports remain historical. The final desktop package passed
-163 tests (five optional tests skipped), three additional live UI tests and a
-native startup smoke check. Queue refresh preserves selection; Block IP has
-paging and explicit expired state; incident summaries derive actor, target,
-session and signal fields from the loaded ELK page.
-
-All account credentials, OTP/mail configuration and reserved SOC-DEMO workflows
-remain unchanged. Only the existing SOC-PRACTICE customer's session version was
-intentionally increased once during isolation acceptance; it is released, and
-old tokens remain revoked. No live database restore, reseed, training or AWS
-resource creation was performed. Duplicate application/log writers are stopped,
-with their volumes and history retained.
-
-## Running the desktop client
-
-The verified Linux image is recorded in
-`audit-results/siem-upgrade-20261023/desktop-completion-delivery.json`; launch its
-`bin/FlareSecurityMonitor`. The default API is `http://127.0.0.1:8089` through the
-gateway recovery channel. Website traffic uses `http://127.0.0.1:8088`; Kibana
-remains loopback on port 5601. Do not restart the retired `flare-local-elk` writers.
-
-Actual live JavaFX screenshots are private because they include investigation
-context. Public receipts report only test outcomes. Existing teacher/demo cases
-remain reserved; acceptance creates and closes distinct `SOC-PRACTICE` cases.
-
-Exact-number API acceptance compares the document already stored in Elasticsearch.
-The controlled native fixture bypasses Filebeat's IEEE-double number parsing; this
-does not claim that arbitrary producer JSON numbers retain precision through
-Filebeat/Logstash. Normal producer telemetry remains the defined ECS contract.
+The JavaFX client now uses a single SOC incident queue and no longer exposes
+model training, account watchlists or post-login decisions. The default API is
+`http://127.0.0.1:8089` through the recovery listener; the Web and Kibana
+endpoints remain `http://127.0.0.1:8088` and `http://127.0.0.1:5601`.

@@ -31,10 +31,6 @@ public class SiemIncident extends BaseEntity {
     private String sourceIp;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "queue_tier", nullable = false, length = 8)
-    private IncidentQueueTier queueTier = IncidentQueueTier.L1;
-
-    @Enumerated(EnumType.STRING)
     @Column(name = "origin", nullable = false, length = 16)
     private IncidentOrigin origin = IncidentOrigin.ELASTIC;
 
@@ -45,8 +41,6 @@ public class SiemIncident extends BaseEntity {
     @Column(name = "target_user_id", length = 64)
     private String targetUserId;
 
-    @Column(name = "detector_model_version", length = 64)
-    private String detectorModelVersion;
 
     @Column(name = "bucket_start", nullable = false)
     @UtcDateTime
@@ -134,16 +128,12 @@ public class SiemIncident extends BaseEntity {
     public void setRuleId(String ruleId) { this.ruleId = ruleId; }
     public String getSourceIp() { return sourceIp; }
     public void setSourceIp(String sourceIp) { this.sourceIp = sourceIp; }
-    public IncidentQueueTier getQueueTier() { return queueTier; }
-    public void setQueueTier(IncidentQueueTier queueTier) { this.queueTier = queueTier; }
     public IncidentOrigin getOrigin() { return origin; }
     public void setOrigin(IncidentOrigin origin) { this.origin = origin; }
     public IncidentNature getNature() { return nature; }
     public void setNature(IncidentNature nature) { this.nature = nature == null ? IncidentNature.UNKNOWN : nature; }
     public String getTargetUserId() { return targetUserId; }
     public void setTargetUserId(String targetUserId) { this.targetUserId = targetUserId; }
-    public String getDetectorModelVersion() { return detectorModelVersion; }
-    public void setDetectorModelVersion(String detectorModelVersion) { this.detectorModelVersion = detectorModelVersion; }
     public LocalDateTime getBucketStart() { return bucketStart; }
     public void setBucketStart(LocalDateTime bucketStart) { this.bucketStart = bucketStart; }
     public String getTitle() { return title; }

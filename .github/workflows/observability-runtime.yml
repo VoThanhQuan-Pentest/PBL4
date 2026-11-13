@@ -78,17 +78,6 @@ jobs:
         run: observability/scripts/verify-logrotate-continuity.sh
       - name: Verify complete restart recovery
         run: observability/scripts/verify-stack-recovery.sh
-      - name: Check out the immutable rollback baseline
-        if: inputs.run_soak == true
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: d7bee8aaddab809e05b010deca69433f9c85d835
-          path: rollback-baseline
-          sparse-checkout: backend
-          persist-credentials: false
-      - name: Rehearse backend binary rollback on the synthetic database
-        if: inputs.run_soak == true
-        run: observability/scripts/verify-ci-backend-rollback.sh "$GITHUB_WORKSPACE/rollback-baseline"
       - name: Observe one hour without unexpected restarts or HTTP failures
         if: inputs.run_soak == true
         run: python3 observability/scripts/verify-ci-runtime-soak.py --output observability/runtime/ci-stability-result.json
@@ -122,7 +111,6 @@ jobs:
             observability/runtime/ci-compose-ps.txt
             observability/runtime/ci-compose-logs.txt
             observability/runtime/ci-stability-result.json
-            observability/runtime/ci-rollback-result.json
           if-no-files-found: warn
           retention-days: 14
       - name: Tear down only the isolated runtime project

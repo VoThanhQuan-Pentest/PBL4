@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Explicit transaction authorization, independent of ML availability or score. */
+/** Explicit transaction authorization with server-verified session and OTP evidence. */
 @Service
 public class SensitiveActionConfirmationService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)

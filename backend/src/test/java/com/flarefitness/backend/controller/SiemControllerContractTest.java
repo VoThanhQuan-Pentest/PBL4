@@ -8,7 +8,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class SiemControllerContractTest {
-    private final SiemController controller = new SiemController(null, null, null, null, null, null);
+    private final SiemController controller = new SiemController(null, null, null, null, null);
 
     @ParameterizedTest
     @ValueSource(strings = {"queueTier", "queue_tier"})

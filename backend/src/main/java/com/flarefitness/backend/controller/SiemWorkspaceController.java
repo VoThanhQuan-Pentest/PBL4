@@ -14,26 +14,23 @@ import org.springframework.web.bind.annotation.*;
 public class SiemWorkspaceController {
     private final SiemEvidenceService evidence;
     private final SiemElasticGateway elastic;
-    @org.springframework.beans.factory.annotation.Autowired
-    private SiemAuthCorrelationService authCorrelation;
-    @org.springframework.beans.factory.annotation.Autowired
-    private SiemAuthShadowService authShadow;
+    private final SiemAuthCorrelationService authCorrelation;
     private final SiemWorkspaceService workspace;
     private final SiemContainmentService containment;
     private final SiemStatusService status;
-    private final SiemUebaModelService model;
     private final SiemIncidentService workflow;
     private final SiemPreventionService prevention;
-    private final PostloginSocService postlogin;
     private final SiemInvestigationService investigation;
     public SiemWorkspaceController(SiemEvidenceService evidence,SiemWorkspaceService workspace,SiemContainmentService containment,
-            SiemStatusService status,SiemUebaModelService model,SiemIncidentService workflow,SiemPreventionService prevention,PostloginSocService postlogin,SiemElasticGateway elastic,SiemInvestigationService investigation) {
-        this.evidence=evidence;this.workspace=workspace;this.containment=containment;this.status=status;this.model=model;this.workflow=workflow;this.prevention=prevention;this.postlogin=postlogin;this.elastic=elastic;this.investigation=investigation;
+            SiemStatusService status,SiemIncidentService workflow,SiemPreventionService prevention,SiemElasticGateway elastic,
+            SiemInvestigationService investigation,SiemAuthCorrelationService authCorrelation) {
+        this.evidence=evidence;this.workspace=workspace;this.containment=containment;this.status=status;this.workflow=workflow;
+        this.prevention=prevention;this.elastic=elastic;this.investigation=investigation;this.authCorrelation=authCorrelation;
     }
     @GetMapping("/workspace")
     public Map<String,Object> workspace(Authentication authentication) {
-        return Map.of("capabilities",workflow.capabilities(authentication),"pipeline",status.status(),"model",model.status(),
-                "postlogin",postlogin.status(),"policy",prevention.status(authentication),"model_scope","PROJECT_LIMITED","maximum_hold_seconds",600,"auth_correlation",authCorrelation.policy(),"auth_shadow",authShadow.status());
+        return Map.of("capabilities",workflow.capabilities(authentication),"pipeline",status.status(),
+                "policy",prevention.status(authentication),"auth_correlation",authCorrelation.policy());
     }
     @GetMapping("/geo/summary")
     public SiemElasticGateway.GeoSummary geoSummary(
@@ -51,12 +48,6 @@ public class SiemWorkspaceController {
     @GetMapping("/incidents/{id}/evidence")
     public SiemEvidenceService.Page incidentEvidence(@PathVariable String id,@RequestParam(required=false) String cursor,@RequestParam(defaultValue="50") int size) {
         return workspace.incidentEvidence(id,cursor,size);
-    }
-    @GetMapping("/shadow-assessments")
-    public List<Map<String,Object>> shadowAssessments(@RequestParam(required=false) String incidentId,@RequestParam(required=false) String accountId,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,@RequestParam(defaultValue="50") int size) {
-        return authShadow.list(incidentId,accountId,from,to,size);
     }
     @GetMapping("/investigation-metrics")
     public SiemInvestigationService.Metrics metrics(

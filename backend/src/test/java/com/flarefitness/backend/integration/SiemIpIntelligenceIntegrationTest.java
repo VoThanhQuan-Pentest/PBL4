@@ -6,7 +6,6 @@ import com.flarefitness.backend.entity.User;
 import com.flarefitness.backend.repository.UserRepository;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.service.siem.SiemIpIntelligenceWorker;
-import com.flarefitness.backend.service.siem.SiemIpRiskTriggerWorker;
 import com.flarefitness.backend.service.siem.SiemPreventionService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -34,7 +33,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 class SiemIpIntelligenceIntegrationTest extends ContainerizedIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private SiemIpIntelligenceWorker worker;
-    @Autowired private SiemIpRiskTriggerWorker riskTriggers;
     @Autowired private SiemPreventionService service;
     @Autowired private UserRepository users;
     @Autowired private PasswordEncoder passwords;
@@ -79,27 +77,6 @@ class SiemIpIntelligenceIntegrationTest extends ContainerizedIntegrationTest {
     }
 
     @Test
-    void fiveFailedLoginsQueueOneLookupWithoutBlockingSharedIp() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        String riskIp = uniquePublicTestIp();
-        for (int index = 0; index < 4; index++) insertFailedLogin(now.plusNanos(index), riskIp);
-        riskTriggers.scheduleSuspiciousIps();
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_ip_lookup_requests WHERE ip_address=?
-                """, Long.class, riskIp)).isZero();
-
-        insertFailedLogin(now.plusNanos(4), riskIp);
-        riskTriggers.scheduleSuspiciousIps();
-        riskTriggers.scheduleSuspiciousIps();
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_ip_lookup_requests WHERE ip_address=?
-                """, Long.class, riskIp)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address=?
-                """, Long.class, riskIp)).isZero();
-    }
-
-    @Test
     void concurrentLookupAdmissionUsesTheCommittedWinnerEvenWithAnOlderTransactionSnapshot() throws Exception {
         String ip = uniquePublicTestIp();
         var ready = new CountDownLatch(2);
@@ -131,14 +108,6 @@ class SiemIpIntelligenceIntegrationTest extends ContainerizedIntegrationTest {
                 "SELECT COUNT(*) FROM siem_ip_lookup_requests WHERE ip_address=?", Long.class, ip)).isEqualTo(1);
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address=?", Long.class, ip)).isZero();
-    }
-
-    private void insertFailedLogin(LocalDateTime when, String sourceIp) {
-        jdbc.update("""
-                INSERT INTO siem_security_events
-                    (id,event_timestamp,source_ip,event_type,action,outcome,ngay_tao)
-                VALUES (?,?,?,'AUTH','LOGIN','FAILURE',?)
-                """, "ip-risk-test-" + UUID.randomUUID(), when, sourceIp, when);
     }
 
     private String uniquePublicTestIp() {

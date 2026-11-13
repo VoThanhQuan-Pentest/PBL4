@@ -159,7 +159,6 @@ public class SecurityEventService {
     private void attachSessionContext(SiemSecurityEvent event, SecuritySessionContext session) {
         if (event.getActorUserId() == null || event.getActorUserId().isBlank() || session == null
                 || session.sessionIssuedAt().isAfter(event.getEventTimestamp())) return;
-        event.setTelemetryContractVersion(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION);
         event.setSessionPseudonym(session.sessionPseudonym());
         event.setSessionIssuedAt(session.sessionIssuedAt());
     }
@@ -174,18 +173,16 @@ public class SecurityEventService {
                 actorId, null, sourceIp, routeGroup, method, status, SecurityEventNormalizer.userAgentFamily(userAgent));
     }
 
-    /** Legacy route-group eligibility is preserved; endpoint/session metadata is server-authored. */
+    /** Route and session metadata are derived from server-observed request state. */
     @Transactional
     public void recordCustomerRequest(String actorId, String sourceIp, String method,
                                       String requestPath, int status, String userAgent,
-                                      EndpointCategory endpointCategory, SecuritySessionContext session) {
+                                      SecuritySessionContext session) {
         if (!enabled) return;
         String routeGroup = SecurityEventNormalizer.routeGroup(requestPath);
         if (routeGroup == null) return;
         SiemSecurityEvent event = createEvent("HTTP_REQUEST", "API_REQUEST", status >= 400 ? "FAILURE" : "SUCCESS",
                 actorId, null, sourceIp, routeGroup, method, status, SecurityEventNormalizer.userAgentFamily(userAgent));
-        event.setTelemetryContractVersion(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION);
-        event.setEndpointCategory((endpointCategory == null ? EndpointCategory.UNRESOLVED : endpointCategory).name());
         if (session != null && session.sessionIssuedAt().compareTo(event.getEventTimestamp()) <= 0) {
             event.setSessionPseudonym(session.sessionPseudonym());
             event.setSessionIssuedAt(session.sessionIssuedAt());

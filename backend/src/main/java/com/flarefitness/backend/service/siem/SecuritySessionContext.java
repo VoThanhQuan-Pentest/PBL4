@@ -13,9 +13,6 @@ import java.util.UUID;
 
 /** Sanitized metadata only: never retains a token or its raw random identifier. */
 public record SecuritySessionContext(String sessionPseudonym, LocalDateTime sessionIssuedAt) {
-    public static final int HTTP_EVENT_CONTRACT_VERSION = 3;
-    /** Stable event contract for login and sensitive-action investigation. */
-    public static final int SENSITIVE_ACTION_CONTEXT_VERSION = 4;
     // Keep the original hash domain so existing session references remain comparable.
     private static final byte[] DOMAIN = "flare-ueba-session-v1\u0000".getBytes(StandardCharsets.UTF_8);
 

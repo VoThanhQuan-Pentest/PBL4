@@ -18,7 +18,7 @@ import javafx.scene.layout.*;
 public class OverviewPane extends VBox {
     private final ComboBox<RangeOption> range=new ComboBox<>();
     private final Label staleLabel=new Label();
-    private final Label open=value(),high=value(),l2=value(),pending=value();
+    private final Label open=value(),high=value(),unassigned=value(),pending=value();
     private final TableView<SiemModels.Incident> priorityTable=new TableView<>();
     private final Map<String,SiemModels.InvestigationQueueEntry> evidence=new HashMap<>();
     private final VBox severity=new VBox(8),origin=new VBox(8);
@@ -28,7 +28,7 @@ public class OverviewPane extends VBox {
         super(12);this.onFilter=onFilter;getStyleClass().add("overview-pane");
         range.getItems().addAll(new RangeOption("1 giờ",1),new RangeOption("24 giờ",24),new RangeOption("7 ngày",168));range.getSelectionModel().select(1);range.setOnAction(e->onRangeChanged.run());
         staleLabel.getStyleClass().add("stale-banner");staleLabel.setManaged(false);staleLabel.setVisible(false);
-        HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("L2 ĐANG MỞ",l2),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
+        HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("CHƯA CÓ NGƯỜI NHẬN",unassigned),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
         Label heading=new Label("Cần xử lý trước");heading.getStyleClass().add("section-title");
         priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(44);
         priorityTable.getColumns().add(column("Mức độ",90,SiemModels.Incident::severity));priorityTable.getColumns().add(column("Tình huống",320,item->{var view=evidence.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
@@ -47,13 +47,13 @@ public class OverviewPane extends VBox {
     public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority){update(summary,priority,null);}
     public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority,SiemModels.PreventionStatus prevention){
         open.setText(Long.toString(summary.byStatus().entrySet().stream().filter(e->!e.getKey().equals("CLOSED")).mapToLong(Map.Entry::getValue).sum()));
-        high.setText("—");l2.setText("—");pending.setText("—");
+        high.setText("—");unassigned.setText("—");pending.setText("—");
         distribution(severity,summary.bySeverity(),"severity");distribution(origin,summary.byOrigin()==null?Map.of():summary.byOrigin(),"origin");
         evidence.clear();priorityTable.getItems().setAll(priority.stream().filter(i->!"CLOSED".equals(i.status())).limit(10).toList());staleLabel.setVisible(false);staleLabel.setManaged(false);
     }
     public void updateEvidence(List<SiemModels.InvestigationQueueEntry> page){evidence.clear();page.forEach(item->evidence.put(item.incident().id(),item));priorityTable.refresh();}
     public void updateMetrics(SiemModels.InvestigationMetrics metrics){
-        open.setText(Long.toString(metrics.open()));high.setText(Long.toString(metrics.highOpen()));l2.setText(Long.toString(metrics.l2Open()));pending.setText(Long.toString(metrics.responsePendingFailed()));
+        open.setText(Long.toString(metrics.open()));high.setText(Long.toString(metrics.highOpen()));unassigned.setText(Long.toString(metrics.unassignedOpen()));pending.setText(Long.toString(metrics.responsePendingFailed()));
         XYChart.Series<String,Number> series=new XYChart.Series<>();
         for(var point:metrics.trend()){
             String label=LocalDateTime.parse(point.hour()).atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"));

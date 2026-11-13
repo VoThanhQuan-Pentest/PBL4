@@ -3,8 +3,6 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
-import os
-import subprocess
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/verify-ci-runtime-soak.py"
 SPEC = importlib.util.spec_from_file_location("ci_runtime_soak", SCRIPT)
@@ -13,14 +11,6 @@ SPEC.loader.exec_module(GATE)
 
 
 class RuntimeSoakTest(unittest.TestCase):
-    def test_rollback_rejects_the_primary_project_and_missing_candidate_identity(self):
-        script = SCRIPT.with_name("verify-ci-backend-rollback.sh")
-        for project, sha in [("flare-otp-local", "a" * 40), ("pbl4-observability-runtime-123-1", "")]:
-            with self.subTest(project=project):
-                result = subprocess.run([str(script), "/nonexistent"], capture_output=True, text=True,
-                    env={**os.environ, "GITHUB_ACTIONS": "true", "COMPOSE_PROJECT_NAME": project, "GITHUB_SHA": sha})
-                self.assertEqual(2, result.returncode)
-
     def states(self):
         return [dict(id=str(i), running=True, oom=False, restarts=0, health="healthy") for i in range(10)]
 
@@ -58,7 +48,7 @@ class RuntimeSoakTest(unittest.TestCase):
         self.assertEqual(3600, result["continuous_seconds"])
         self.assertEqual(61, result["cycles"])
         self.assertEqual(244, result["http_evaluations"])
-        self.assertFalse(result["fixed_model_qualified"])
+        self.assertTrue(result["runtime_stability_only"])
 
     def test_probe_failure_aborts_instead_of_silently_retrying_a_bad_interval(self):
         def failure():

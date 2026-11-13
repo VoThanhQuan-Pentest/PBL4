@@ -14,74 +14,25 @@ còn tập trung vào bốn mục tiêu kỹ thuật:
 đã build và reverse proxy `/api` đến Spring Boot; backend sử dụng MySQL cho dữ
 liệu nghiệp vụ và Redis cho token, OTP, rate limit cùng trạng thái ngắn hạn.
 
-## Trạng thái bản local — 25/10/2026
+## Trạng thái chương trình — 13/11/2026
 
-Source trên nhánh R2 đang được nâng nền ngày 26/10: Java 21, Spring Boot 4.1.2,
-Connector/J 26.10.0 và Jackson 2 compatibility để giữ API hiện tại. Đây là
-candidate đang kiểm chứng CI; các phiên bản này chưa thay thế stack local đã
-nghiệm thu bên dưới. CI có tùy chọn `cold_cache` khi chạy thủ công, worker dùng
-test image riêng và JavaFX được kiểm thử dưới Xvfb trước khi mở executable đã
-đóng gói ở 1366×768 và 1920×1080. Dependency audit và coverage vẫn là gate bắt buộc.
+Ứng dụng SOC đã deploy V43 trên AWS, dùng ELK và quy tắc xác thực phía server; không dùng model/worker AI. Vai trò xử lý là `SOC` duy nhất với toàn bộ quyền phản ứng đã được thống nhất. `Admin` vẫn là vai trò riêng.
 
-Workflow **CI** có tùy chọn chạy thủ công `runtime_validation`: kiểm tra restart,
-chuyển backend baseline/candidate tuần tự trên database tổng hợp rồi quan sát
-HTTP/container trong một giờ. Gate yêu cầu ít nhất 30 chu trình, không có OOM
-hoặc restart ngoài dự kiến, dự phòng 3 GiB RAM và 30 GiB ổ đĩa. Receipt này
-phân biệt rõ kiểm chứng ổn định ứng dụng với qualification model cố định.
-Gate chỉ chạy sau khi các job kiểm thử và security scan đạt. Workflow
-**Observability runtime** cũ giữ nguyên trạng thái bật/tắt trên GitHub.
-Base image candidate dùng Nginx 1.30.6 Alpine slim và Python 3.12 trên Ubuntu 24.04 LTS;
-dependency lock của worker, model và input contract được giữ nguyên. Các kiểm
-tra tương thích worker vẫn bắt buộc trước khi chuyển bản vào lab.
+- Backend đã bỏ API/service/worker AI, chính sách post-login dựa trên model và queue tier. Auth correlation dùng bằng chứng đăng nhập/thao tác trực tiếp; bảo vệ OTP, version phiên, thu hồi phiên, cô lập tài khoản và kiểm tra gateway vẫn giữ.
+- JavaFX có một hàng đợi incident, các hành động Claim/Unclaim/Close/Reopen và các trang ELK, IP, lịch sử. Mục train/model, account watchlist và Post-login decisions đã được bỏ.
+- Migration V43 yêu cầu archive có SHA trước khi xóa dữ liệu AI còn tồn tại. Case AI có kiểm soát đã được duyệt được chuyển sang case MANUAL với lịch sử kiểm toán; raw event và bằng chứng session giữ lại.
+- Compose/CI/readiness đã được đổi để không dựng hay khởi động worker. AWS rollout được làm tại chỗ sau khi full backup có kiểm tra restore; không tạo EC2 mới và không chạy Terraform.
 
-Bản SIEM/SOC R2 đã được triển khai và nghiệm thu chức năng trong lab:
-
-- Một stack `flare-otp-local` phục vụ website, SOC và pipeline ELK, giữ nguyên
-  database, tài khoản, OTP/mail và các ca demo hiện có.
-- Website qua gateway tại `http://127.0.0.1:8088`; SOC/recovery API tại
-  `http://127.0.0.1:8089`; Kibana tại `http://127.0.0.1:5601`.
-- JavaFX có đúng năm mục: **Dashboard**, **Incident queue**, **Block IP**,
-  **History**, **GeoIP & IP intelligence**. Login chỉ chứa logo và form.
-- Hàng đợi hiển thị tên tình huống ngắn gọn, IP nguồn, người nhận theo
-  tên–vai trò và thời gian sự kiện. Ca thực hành được ghi rõ nguồn fixture.
-- Một cửa sổ incident được dùng lại, hỗ trợ phóng to/toàn màn hình bằng F11.
-  Hai tab là **Thông tin log** và **Dòng thời gian log**; xử lý nằm dưới thông
-  tin, lịch sử xử lý SOC chỉ xuất hiện khi ca đã đóng.
-- Evidence ELK giữ nguyên cấu trúc Elasticsearch hit và `_source`; Fields/JSON,
-  tìm kiếm, copy và export không trộn workflow/model vào log gốc. Thời gian log
-  và metadata liên kết được xử lý riêng; thiếu bằng chứng được hiển thị rõ.
-- Sáu nhóm điều tra auth/session gồm brute force đăng nhập, password spraying,
-  chuỗi đăng nhập–thao tác nhạy cảm, phiên bất thường, lạm dụng OTP và tái sử dụng
-  phiên đã thu hồi. L2/Admin có thao tác cô lập tài khoản khách theo incident.
-- Chính sách tái phạm IP hỗ trợ 15 phút, 1 giờ, 24 giờ và đến khi gỡ; mức không
-  hết hạn chỉ dùng bằng chứng signature ACTIVE đã kiểm thử và gateway ACK.
-
-Model baseline schema 6/65 feature giữ phạm vi `PROJECT_LIMITED`, allowlist,
-OTP độc lập và hold tối đa 600 giây. Candidate schema 7/81 feature chỉ chạy
-`PILOT_ONLY / SHADOW`, không tự tạo hold, chặn IP hoặc cô lập tài khoản.
-Kết quả lab không chứng minh qualification production strict hay độ chính xác
-trên toàn bộ người dùng. Rà soát security toàn repository đang được tiếp tục;
-không coi bản này là đã hoàn tất security audit.
-
-Kiểm chứng cho R2: 21 test backend liên quan qua; gói JavaFX chạy 172 test với
-6 test tùy chọn được bỏ qua và không có lỗi; 3 test UI trực tiếp L1/L2 và
-Fields/JSON chính xác đều qua. Đây là các kiểm tra đã chạy cho bản lab, không
-phải kết quả của toàn bộ CI trên một checkout mới.
-
-Repository chứa source, migration, contract và test. Database, model publication,
-capture/training data, secret, backup, file đăng nhập và receipt vận hành local
-không đưa lên Git. Checkout mới cần cấu hình và artifact riêng theo runbook;
-không chạy lại seed hoặc restore đè database đang dùng.
-
-Hướng dẫn: [JavaFX client](desktop-client/README.md),
-[SOC L1/L2](docs/LOCAL_SOC_DEMO_L1_L2.md),
-[workspace và auth pilot](docs/LOCAL_SOC_WORKSPACE_AUTH_PILOT.md),
-[postlogin project](docs/LOCAL_POSTLOGIN_PROJECT.md).
+Release tại `/srv/flare/deploy/releases/soc-v43-20261113/` đã qua full backup/restore,
+archive, migration, nghiệm thu API và JavaFX live qua TLS/SSM. Source nằm trong branch
+`codex/remove-ai-single-soc`. Desktop mới đã được cài qua launcher `flare-soc-aws`.
+Sau nghiệm thu, cả Web và Monitor EC2 đã được stop; ba EBS volume vẫn attached.
+Lần test sau chạy `flare-aws-demo start`, rồi `flare-soc-aws`.
 
 ## Mục lục
 
 - [Dự án đang làm gì?](#dự-án-đang-làm-gì)
-- [Trạng thái bản local](#trạng-thái-bản-local--25102026)
+- [Trạng thái chương trình](#trạng-thái-chương-trình--13112026)
 - [Chức năng chính](#chức-năng-chính)
 - [Kiến trúc hệ thống](#kiến-trúc-hệ-thống)
 - [Công nghệ sử dụng](#công-nghệ-sử-dụng)
@@ -114,7 +65,7 @@ Các phần đang được triển khai và kiểm chứng trong repository gồ
 - Docker Compose cho local development, integration test và E2E.
 - Nginx hardening, trusted proxy policy và security headers.
 - Gateway Go + Coraza/OWASP CRS đứng trước Nginx để kiểm tra request web;
-  mẫu chỉ chặn khi L2/Admin đã kiểm thử và kích hoạt.
+  mẫu chỉ chặn khi SOC/Admin đã kiểm thử và kích hoạt.
 - Pipeline Nginx → Filebeat → Logstash → Elasticsearch → Kibana.
 - Flare Security Monitor (JavaFX) dùng API Spring Boot để xem log/GeoIP, nhận,
   phân loại và xử lý incident từ nhiều máy khách.
@@ -414,32 +365,24 @@ GeoIP, detection alert, analyst role, queue recovery, logrotate continuity và
 khả năng giữ dữ liệu sau restart. Chi tiết vận hành nằm trong
 [observability/README.md](observability/README.md).
 
-### Ứng dụng SOC và UEBA (local)
+### Ứng dụng SOC (local)
 
-Ứng dụng JavaFX sử dụng API Spring Boot, không kết nối trực tiếp MySQL hay
-Elasticsearch. Backend ghi sự kiện bảo mật của khách hàng vào MySQL outbox;
-Filebeat chuyển bản NDJSON qua Logstash để Elasticsearch lưu trữ và bổ sung
-GeoIP cho IP công khai. Một job khác tổng hợp hành vi theo cửa sổ 15 phút.
-Worker Python chạy Isolation Forest trên 11 đặc trưng số, sau khi Admin huấn
-luyện và kích hoạt model ứng viên. Điểm số AI là độ bất thường tương đối,
-**không phải xác suất tài khoản bị xâm nhập**; quy tắc minh bạch vẫn hoạt động
-khi worker/model chưa sẵn sàng.
+Ứng dụng JavaFX sử dụng API Spring Boot và không kết nối trực tiếp MySQL hay
+Elasticsearch. Backend ghi sự kiện bảo mật gốc vào MySQL outbox; Filebeat chuyển
+NDJSON qua Logstash đến Elasticsearch. Điều tra auth chỉ phát hiện theo bằng
+chứng server và rule có phiên bản; không có chấm điểm model, hàng đợi cấp bậc
+hoặc phản ứng tự động.
 
-Incident mới vào hàng đợi SOC L1. L1 nhận việc, ghi chú và chuyển ca đáng ngờ
-cho L2; L2 kết luận và, khi có căn cứ, chủ động thu hồi các phiên khách hàng.
-Hệ thống không tự khóa tài khoản. JavaFX có biểu đồ tròn về mức độ, trạng
-thái, phân loại, hàng đợi SOC và nguồn phát hiện, cùng watchlist tài khoản.
-Các tài khoản và event giả lập được gắn nhãn riêng; model huấn luyện hoàn toàn
-từ dữ liệu demo hiện rõ `DEMO_ONLY`. Quy trình seed, huấn luyện, kiểm chứng
-và lệnh chỉ chạy local nằm ở
-[hướng dẫn UEBA](observability/README.md#local-uebasoc-demo). Không bước nào
-trong quy trình này tự chạy AWS hoặc Terraform.
+SOC thao tác trên một queue chung. Analyst nhận case, xem ELK/auth events, ghi
+chú và thực hiện phản ứng được server kiểm tra quyền cùng bằng chứng. OTP,
+thu hồi phiên, cô lập khách hàng và ACK gateway vẫn có xác nhận/audit riêng.
+Năm trang JavaFX là Dashboard, Incident queue, Block IP, History, và GeoIP & IP
+intelligence. Các account SOC cũ được chuẩn hóa thành `SOC`; username và
+credentials của từng account được giữ nguyên.
 
-Lớp phòng vệ local bổ sung kiểm tra toàn bộ HTTP trước Nginx, quản lý mẫu SQLi,
-XSS, traversal và đường dẫn qua vòng đời nháp/kiểm thử/L2 duyệt, ban IP có thời
-hạn, cùng tra cứu nền IPinfo/AbuseIPDB. IP reputation chỉ bổ sung bằng chứng;
-riêng cờ VPN/hosting hay một điểm bên ngoài không tự chặn người dùng. Môi
-trường mới không có mẫu chặn được kích hoạt cho đến khi SOC duyệt một mẫu.
+Lớp phòng vệ local kiểm tra HTTP trước Nginx, quản lý signature qua nháp/kiểm
+thử/duyệt/ACK, IP block có hạn và tra cứu IPinfo/AbuseIPDB. Reputation chỉ là
+bằng chứng bổ sung; một cờ provider không tự chặn người dùng.
 
 ## Bảo mật
 
@@ -451,7 +394,7 @@ Các lớp bảo vệ chính của project:
 - Mật khẩu được mã hóa bằng BCrypt-SHA256 cost 12.
 - JWT/token state lưu trong Redis dưới dạng fingerprint phù hợp thay vì coi
   browser token là session server truyền thống.
-- `ADMIN`, `STAFF`, `CUSTOMER`, `SOC L1`, `SOC L2` có quyền API tách biệt.
+- `ADMIN`, `STAFF`, `CUSTOMER` và `SOC` có quyền API tách biệt.
 - CORS production chỉ chấp nhận origin HTTPS cụ thể, không wildcard với cookie.
 - Nginx không tin `X-Forwarded-*` từ client; chỉ tin CIDR của TLS terminator ngay
   trước nó khi được cấu hình rõ.
@@ -560,7 +503,7 @@ workflow.
 
 ## AWS lab
 
-Runbook cho bản SOC/UEBA mới: [triển khai và nghiệm thu AWS](docs/aws-lab-implementation.md).
+Runbook cho bản SOC một queue: [triển khai và nghiệm thu AWS](docs/aws-lab-implementation.md).
 Ma trận cloud [aws-acceptance.csv](docs/aws-acceptance.csv) chỉ chuyển sang PASS khi có bằng chứng thực tế.
 
 Mô hình AWS sử dụng hai EC2:

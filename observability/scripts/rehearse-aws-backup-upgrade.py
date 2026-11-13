@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Opt-in local rehearsal of an immutable schema-27 or schema-31 SQL checkpoint with real Flyway.
+"""Opt-in local rehearsal of an immutable schema-42 SQL checkpoint with real Flyway.
 
-No AWS calls, active database addresses, application startup, deployment, model activation,
-public ports, checksum repair, or migration bypass are supported. Only disposable containers
+No AWS calls, active database addresses, application startup, deployment, public ports,
+checksum repair, or migration bypass are supported. Only disposable containers
 created by this process are removed. Private SQL and command output are never printed.
 """
 import argparse
@@ -24,9 +24,8 @@ MYSQL_IMAGE = 'mysql:8.4@sha256:c831a0f11348d402b43d77453e17d770be2eef356615a282
 JAVA_IMAGE = 'sha256:973e4842cf2aac59888e254b49dd2b724718f2e5e1f60ba74315e04c65a88151'
 HELPER = ROOT / 'backend/src/test/java/com/flarefitness/backend/integration/AwsBackupUpgradeRehearsal.java'
 MIGRATIONS = ROOT / 'backend/src/main/resources/db/migration'
-E2E_SEEDS = ROOT / 'backend/src/main/resources/db/seed/e2e'
-MAX_COMPRESSED_BYTES = 16 * 1024 * 1024
-MAX_SQL_BYTES = 128 * 1024 * 1024
+MAX_COMPRESSED_BYTES = 256 * 1024 * 1024
+MAX_SQL_BYTES = 1024 * 1024 * 1024
 JAVA_FAILURE_MARKERS = (
     (b'Could not find or load main class', 'JAVA_MAIN_CLASS_UNAVAILABLE'),
     (b'Could not create the Java Virtual Machine', 'JAVA_VM_START_FAILED'),
@@ -112,7 +111,7 @@ def mysql_container_command(name, env_file):
             MYSQL_IMAGE, '--local-infile=0', '--secure-file-priv=NULL']
 
 
-def java_container_command(name, database, env_file, work, frozen, *, include_e2e_seed=False):
+def java_container_command(name, database, env_file, work, frozen):
     command = ['docker', 'run', '--pull=never', '--name', name,
             '--label', 'flare.scope=disposable-local-backup-upgrade',
             '--network', 'container:' + database, '--user', f'{os.getuid()}:{os.getgid()}',
@@ -126,10 +125,6 @@ def java_container_command(name, database, env_file, work, frozen, *, include_e2
             '--entrypoint', 'java', JAVA_IMAGE,
             '-Duser.timezone=UTC', '-cp', '/rehearsal/classes:/rehearsal/jars/*',
             'com.flarefitness.backend.integration.AwsBackupUpgradeRehearsal']
-    if include_e2e_seed:
-        entrypoint = command.index('--entrypoint')
-        command[entrypoint:entrypoint] = [
-            '--mount', f'type=bind,src={E2E_SEEDS},dst=/rehearsal/e2e-seed,readonly']
     return command
 
 
@@ -150,15 +145,12 @@ def main():
     parser.add_argument('--backup', type=Path, required=True)
     parser.add_argument('--expected-backup-sha256', required=True)
     parser.add_argument('--frozen-dependencies', type=Path, required=True)
-    parser.add_argument('--source-schema', choices=('27', '31'), default='27')
-    parser.add_argument('--source-environment', choices=('AWS_BACKUP', 'LOCAL'))
+    parser.add_argument('--source-schema', choices=('42',), default='42')
+    parser.add_argument('--source-environment', choices=('AWS_BACKUP', 'LOCAL'), default='AWS_BACKUP')
     parser.add_argument('--output', type=Path, required=True,
                         help='New private JSON technical evidence file under observability/runtime')
     args = parser.parse_args()
-    if args.source_schema == '31' and args.source_environment is None:
-        parser.error('Schema-31 rehearsals require explicit --source-environment')
     source_environment = args.source_environment or 'AWS_BACKUP'
-    include_e2e_seed = source_environment == 'LOCAL'
     os.umask(0o077)
     runtime = (ROOT / 'observability/runtime').resolve()
     output = args.output.absolute()
@@ -168,18 +160,12 @@ def main():
     if output.parent.stat().st_mode & 0o077:
         parser.error('Evidence parent must have private mode 0700')
     evidence = {'passed': False,
-                'scope': f'LOCAL_ONLY_IMMUTABLE_BACKUP_SCHEMA_{args.source_schema}_TO_36',
+                'scope': f'LOCAL_ONLY_IMMUTABLE_BACKUP_SCHEMA_{args.source_schema}_TO_43',
                 'observed_at': datetime.now(timezone.utc).isoformat(), 'source_environment': source_environment,
                 'target_environment': 'DISPOSABLE_LOCAL', 'mysql_image': MYSQL_IMAGE,
                 'java_image': JAVA_IMAGE, 'external_network': False, 'published_ports': False,
                 'active_database_touched': False, 'aws_mutation': False, 'deployment': False,
                 'source_backup_modified': False, 'checksum_bypass': False}
-    evidence['local_e2e_repeatable_location_included'] = include_e2e_seed
-    if include_e2e_seed:
-        repeatables = sorted(E2E_SEEDS.glob('R__*.sql'))
-        if len(repeatables) != 1:
-            parser.error('Schema-31 local rehearsal requires exactly one E2E repeatable migration.')
-        evidence['local_e2e_repeatable_sha256'] = hashlib.sha256(repeatables[0].read_bytes()).hexdigest()
     evidence['database_storage'] = 'DISPOSABLE_TMPFS_NO_PERSISTENT_DATA_VOLUME'
     stage = 'INPUT_IDENTITY'
     database = java_name = None
@@ -204,7 +190,7 @@ def main():
             env_file.write_text('MYSQL_ROOT_PASSWORD=' + secrets.token_hex(32)
                                 + '\nMYSQL_DATABASE=flare_rehearsal\nREHEARSAL_MODE=DISPOSABLE_LOCAL_ONLY\n'
                                 + 'REHEARSAL_SOURCE_SCHEMA=' + args.source_schema + '\n'
-                                + 'REHEARSAL_INCLUDE_E2E_SEED=' + str(include_e2e_seed).lower() + '\n')
+                                + 'REHEARSAL_BACKUP_SHA256=' + backup_sha + '\n')
             env_file.chmod(0o600)
             stage = 'CREATE_DISPOSABLE_MYSQL'
             db_name = 'flare-local-upgrade-db-' + secrets.token_hex(6)
@@ -225,8 +211,7 @@ def main():
             stage = 'CURRENT_FLYWAY_AND_PRESERVATION'
             java_name = 'flare-local-upgrade-java-' + secrets.token_hex(6)
             process = run(java_container_command(java_name, database, env_file, work,
-                                                args.frozen_dependencies.resolve(),
-                                                include_e2e_seed=include_e2e_seed), check=False)
+                                                args.frozen_dependencies.resolve()), check=False)
             helper_output = work / 'evidence/helper.json'
             if helper_output.is_file():
                 helper = json.loads(regular_file(helper_output, 1024 * 1024).read_bytes())

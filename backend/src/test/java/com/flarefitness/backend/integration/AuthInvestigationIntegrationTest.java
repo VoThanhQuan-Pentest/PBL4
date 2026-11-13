@@ -23,7 +23,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties={"siem.enabled=false","siem.security-events.enabled=true","siem.security-events.session-context-enabled=true",
-    "siem.auth.correlation.initial-delay-ms=3600000","siem.ueba.initial-delay-ms=3600000","siem.postlogin.enabled=false",
+    "siem.auth.correlation.initial-delay-ms=3600000",
     "app.security.login.max-attempts-per-minute=100","app.security.login.max-account-attempts-per-minute=100"})
 @AutoConfigureMockMvc
 class AuthInvestigationIntegrationTest extends ContainerizedIntegrationTest {
@@ -38,10 +38,10 @@ class AuthInvestigationIntegrationTest extends ContainerizedIntegrationTest {
     String csrf()throws Exception{return json.readTree(http.perform(get("/api/auth/csrf")).andReturn().getResponse().getContentAsString()).path("token").asText();}
     String login(User user)throws Exception {String csrf=csrf();String cookie=http.perform(post("/api/auth/login").cookie(new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("username",user.getUsername(),"password","Integration#1")))).andExpect(status().isOk()).andReturn().getResponse().getHeader("Set-Cookie");return cookie.substring(cookie.indexOf("access_token=")+13,cookie.indexOf(';'));}
     @Test void onlyAdminCanChangePolicyWithIdempotencyAndVersionChecks()throws Exception {
-        String l1=login(user("SOC L1")),admin=login(user("Quan tri vien"));var policy=correlation.policy();
+        String soc=login(user("SOC")),admin=login(user("Quan tri vien"));var policy=correlation.policy();
         Map<String,Object> request=Map.of("mode","OBSERVE","expected_version",policy.version(),"request_id",UUID.randomUUID().toString(),"reason","Owned integration verifies observation-only auth policy.");
         String csrf=csrf();
-        http.perform(put("/api/siem/auth-correlation/policy").cookie(new MockCookie("access_token",l1),new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
+        http.perform(put("/api/siem/auth-correlation/policy").cookie(new MockCookie("access_token",soc),new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
         String body=json.writeValueAsString(request);
         for(int i=0;i<2;i++){csrf=csrf();http.perform(put("/api/siem/auth-correlation/policy").cookie(new MockCookie("access_token",admin),new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());}
         assertThat(correlation.policy().version()).isEqualTo(policy.version()+1);
@@ -76,7 +76,10 @@ class AuthInvestigationIntegrationTest extends ContainerizedIntegrationTest {
         saveEvent(target,"AUTH_INVESTIGATION","SENSITIVE_EXECUTE","ATTEMPT",now.minusSeconds(50),"192.0.2.26",session,"PASSWORD_CHANGE");
         correlation.process();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_incidents WHERE target_user_id=? AND rule_id='AUTH_LOGIN_SENSITIVE_CHAIN'",Long.class,target.getId())).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_account_behavior_windows WHERE account_id=?",Long.class,target.getId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
+                + "WHERE table_schema=DATABASE() AND table_name='siem_account_behavior_windows'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_security_events WHERE target_user_id=?",
+                Long.class, target.getId())).isEqualTo(6);
     }
     private void saveEvent(User actor,String type,String action,String outcome,LocalDateTime at,String ip,String session,String routeGroup){
         var event=new SiemSecurityEvent();event.setId(UUID.randomUUID().toString());event.setAuthRequestId(UUID.randomUUID().toString());

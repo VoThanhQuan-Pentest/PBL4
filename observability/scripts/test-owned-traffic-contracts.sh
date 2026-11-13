@@ -120,7 +120,7 @@ case "$*" in
     printf '%s\n' '{"passed":true,"rbac":true}'
     ;;
   *ubuntu@web.example*)
-    printf '%s\n' '{"cloud_init":"status: done","services":[{"service":"app","state":"running","health":"healthy"},{"service":"db","state":"running","health":"healthy"},{"service":"filebeat","state":"running","health":"healthy"},{"service":"gateway","state":"running","health":"healthy"},{"service":"nginx","state":"running","health":"healthy"},{"service":"redis","state":"running","health":"healthy"},{"service":"ueba-worker","state":"running","health":"healthy"}],"filebeat_output":true,"gateway_healthy":true,"recovery_loopback":true}'
+    printf '%s\n' '{"cloud_init":"status: done","services":[{"service":"app","state":"running","health":"healthy"},{"service":"db","state":"running","health":"healthy"},{"service":"filebeat","state":"running","health":"healthy"},{"service":"gateway","state":"running","health":"healthy"},{"service":"nginx","state":"running","health":"healthy"},{"service":"redis","state":"running","health":"healthy"}],"filebeat_output":true,"gateway_healthy":true,"recovery_loopback":true}'
     ;;
   *ubuntu@monitor.example*)
     printf '%s\n' '{"cloud_init":"status: done","services":[{"service":"elasticsearch","state":"running","health":"healthy"},{"service":"kibana","state":"running","health":"healthy"},{"service":"logstash","state":"running","health":"healthy"}],"elasticsearch_data_mount":true,"cluster_status":"green","access_documents":42,"public_geo_documents":7,"alert_rule_ids":["flare-lab-auth-bruteforce","flare-lab-high-request-rate","flare-lab-high-web-heuristic","flare-lab-scanner-user-agent","flare-lab-server-errors","flare-lab-web-scan-404"],"dashboard_count":3,"detection_rule_count":6}'

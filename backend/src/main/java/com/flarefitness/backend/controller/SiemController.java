@@ -10,8 +10,7 @@ import com.flarefitness.backend.service.siem.SiemElasticGateway;
 import com.flarefitness.backend.service.siem.SiemIncidentService;
 import com.flarefitness.backend.service.siem.SiemStatusService;
 import com.flarefitness.backend.service.siem.SiemResponseActionService;
-import com.flarefitness.backend.service.siem.SiemUebaModelService;
-import com.flarefitness.backend.service.siem.SiemAccountWatchService;
+import com.flarefitness.backend.service.siem.SiemWorkspaceService;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
@@ -36,23 +35,20 @@ public class SiemController {
     private final SiemStatusService statusService;
     private final SiemElasticGateway elasticGateway;
     private final SiemResponseActionService responseActionService;
-    private final SiemUebaModelService uebaModelService;
-    private final SiemAccountWatchService accountWatchService;
+    private final SiemWorkspaceService workspace;
 
     public SiemController(
             SiemIncidentService incidentService,
             SiemStatusService statusService,
             SiemElasticGateway elasticGateway,
             SiemResponseActionService responseActionService,
-            SiemUebaModelService uebaModelService,
-            SiemAccountWatchService accountWatchService
+            SiemWorkspaceService workspace
     ) {
         this.incidentService = incidentService;
         this.statusService = statusService;
         this.elasticGateway = elasticGateway;
         this.responseActionService = responseActionService;
-        this.uebaModelService = uebaModelService;
-        this.accountWatchService = accountWatchService;
+        this.workspace = workspace;
     }
 
     @GetMapping("/capabilities")
@@ -60,83 +56,12 @@ public class SiemController {
         return incidentService.capabilities(authentication);
     }
 
-    @GetMapping("/ueba/status")
-    public SiemDtos.UebaStatus uebaStatus() {
-        return uebaModelService.status();
-    }
-
-    @GetMapping("/accounts/watchlist")
-    public PageResponse<SiemDtos.WatchAccount> watchAccounts(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size,
-            @RequestParam(defaultValue = "RISK") SiemDtos.AccountWatchView view) {
-        return accountWatchService.watchlist(from, to, page, size, view);
-    }
-
-    @GetMapping("/accounts/{id}/behavior")
-    public PageResponse<SiemDtos.BehaviorWindow> accountBehavior(
-            @PathVariable String id,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size) {
-        return accountWatchService.behavior(id, from, to, page, size);
-    }
-
-    @GetMapping("/incidents/{id}/behavior-windows")
-    public PageResponse<SiemDtos.BehaviorWindow> incidentBehaviorWindows(
-            @PathVariable String id,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return accountWatchService.incidentWindows(id, page, size);
-    }
-
     @GetMapping("/incidents/{id}/security-events")
     public PageResponse<SiemDtos.SecurityEventEvidence> incidentSecurityEvents(
             @PathVariable String id,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "200") int size) {
-        return accountWatchService.incidentEvents(id, page, size);
-    }
-
-    @PostMapping("/ueba/training-jobs")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    public SiemDtos.UebaTrainingJob startUebaTraining(
-            @Valid @RequestBody SiemDtos.StartUebaTraining request, Authentication authentication) {
-        return uebaModelService.startTraining(request, authentication);
-    }
-
-    @GetMapping("/ueba/recipes")
-    public List<SiemDtos.UebaRecipe> uebaRecipes(Authentication authentication) {
-        return uebaModelService.recipes(authentication);
-    }
-
-    @PostMapping("/ueba/models/{version}/evaluate")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    public SiemDtos.UebaTrainingJob evaluateUebaModel(@PathVariable String version,
-            @Valid @RequestBody SiemDtos.EvaluateUebaModel request, Authentication authentication) {
-        return uebaModelService.evaluate(version, request, authentication);
-    }
-
-    @GetMapping("/ueba/training-jobs")
-    public PageResponse<SiemDtos.UebaTrainingJob> uebaTrainingJobs(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            Authentication authentication) {
-        return uebaModelService.listTrainingJobs(page, size, authentication);
-    }
-
-    @GetMapping("/ueba/training-jobs/{jobId}")
-    public SiemDtos.UebaTrainingJob uebaTrainingJob(@PathVariable String jobId, Authentication authentication) {
-        return uebaModelService.refreshTrainingJob(jobId, authentication);
-    }
-
-    @PostMapping("/ueba/models/{version}/activate")
-    public SiemDtos.UebaTrainingJob activateUebaModel(@PathVariable String version,
-                                                       Authentication authentication) {
-        return uebaModelService.activate(version, authentication);
+        return workspace.incidentSecurityEvents(id,page,size);
     }
 
     @GetMapping("/overview")
@@ -208,10 +133,6 @@ public class SiemController {
     @GetMapping("/incidents/{id}/security-logs")
     public List<SiemDtos.ElasticDocument> incidentSecurityLogs(@PathVariable String id) {
         SiemDtos.Incident value = incidentService.getIncident(id).incident();
-        if (value.origin() != IncidentOrigin.UEBA || value.targetUserId() == null) {
-            throw new com.flarefitness.backend.exception.BadRequestException(
-                    "Security documents are available only for UEBA incidents.");
-        }
         return elasticGateway.searchIncidentSecurityDocuments(value.targetUserId(), value.sourceIp(),
                 value.firstSeen().minusMinutes(5), value.lastSeen().plusMinutes(5), 100);
     }

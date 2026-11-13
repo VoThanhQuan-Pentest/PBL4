@@ -56,7 +56,7 @@ class SiemDashboardIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(summary.bySeverity().get(IncidentSeverity.URGENT)).isEqualTo(3);
         assertThat(summary.byStatus().get(IncidentStatus.NEW)).isEqualTo(2);
         assertThat(summary.byStatus().get(IncidentStatus.IN_PROGRESS)).isEqualTo(2);
-        assertThat(summary.byOrigin().get(IncidentOrigin.UEBA)).isEqualTo(1);
+        assertThat(summary.byOrigin().get(IncidentOrigin.CORRELATION)).isEqualTo(1);
 
         var page = incidentService.findIncidents(
                 0, 50, null, null, null,
@@ -88,7 +88,7 @@ class SiemDashboardIntegrationTest extends ContainerizedIntegrationTest {
         incident.setServiceId("dashboard-test");
         incident.setRuleId("rule-" + suffix);
         incident.setSourceIp("203.0.113.10");
-        incident.setOrigin("high-progress".equals(suffix) ? IncidentOrigin.UEBA : IncidentOrigin.ELASTIC);
+        incident.setOrigin("high-progress".equals(suffix) ? IncidentOrigin.CORRELATION : IncidentOrigin.ELASTIC);
         incident.setBucketStart(lastSeen.withSecond(0).withNano(0));
         incident.setTitle(marker + " " + suffix);
         incident.setSourceSeverity(severity.name().toLowerCase());

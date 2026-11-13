@@ -76,10 +76,7 @@ public class CurrentUserPrincipal implements UserDetails {
         if ("nh n vi n".equals(normalizedRole) || "staff".equals(normalizedRole)) {
             return "ROLE_STAFF";
         }
-        if ("soc".equals(normalizedRole) || "soc l2".equals(normalizedRole) || "role soc l2".equals(normalizedRole)
-                || "soc l1".equals(normalizedRole) || "role soc l1".equals(normalizedRole)
-                || "analyst".equals(normalizedRole) || "security analyst".equals(normalizedRole)
-                || "chuyen vien an ninh".equals(normalizedRole) || "chuyen vien bao mat".equals(normalizedRole)) {
+        if ("soc".equals(normalizedRole) || "role soc".equals(normalizedRole)) {
             return "ROLE_SOC";
         }
 

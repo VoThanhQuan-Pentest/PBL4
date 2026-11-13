@@ -1,1 +1,0 @@
-"""UEBA worker contract tests."""

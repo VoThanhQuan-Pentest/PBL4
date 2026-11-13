@@ -35,7 +35,7 @@ does not store request bodies, cookies, tokens or raw query values.
 
 Open **Attack signatures** in JavaFX to propose a pattern, run matching and
 benign fixtures through the same Coraza build used by the gateway, then have
-SOC L2/Admin activate it. A passing test does not activate a rule. The API
+SOC/Admin activate it. A passing test does not activate a rule. The API
 and JavaFX both support custom positive/benign fixtures; expand **Custom signature
 test fixtures** for a SQLi/XSS/traversal rule scoped to a method or path. Use
 synthetic examples only. The default test button covers unscoped rules.
@@ -85,105 +85,26 @@ lookup button only queues a request and displays each provider's status/time.
 
 The WAF uses Redis for the short-window signature counter and rapid temporary
 ban key; an allowlisted gateway event is also durably sent through Filebeat and
-Logstash. Spring projects it into a `PREVENTION` L1 incident and MySQL block
+Logstash. Spring projects it into a `PREVENTION` incident and MySQL block
 history. The loopback-only management listener on 8089 permits only auth/SIEM
 routes, and Spring still enforces authorization. If Redis is unavailable, the
 gateway keeps its loaded signature policy and local rate limiter, reports
 `DEGRADED_REDIS`; Redis signature counters cannot create rapid bans, though
 persisted events can still be assessed by the backend after reaching ELK.
 
-### Local UEBA/SOC demo
+### Local single-queue SOC lab
 
-The UEBA worker stays on an internal Compose network and has no host port.
-The website app records server-authored customer security events; 15-minute
-account windows are aggregated in MySQL, scored by the worker when a model is
-active, and displayed in the JavaFX SOC client. A missing model uses a labelled
-rule-only assessment; it never blocks commerce or automatically revokes sessions.
-Security-event NDJSON rotates at 64 MiB. Filebeat follows the active and rotated
-names; MySQL removes only events older than 30 days that were **both** exported
-and aggregated, while old scored windows use the same retention. Generated
-rotated files are retained for another seven days. Unprocessed rows are never
-removed by this maintenance job.
+The SOC client uses one `SOC` role and a single incident queue. Alert evidence comes
+from ELK and deterministic server-auth correlation. OTP and explicit response controls
+remain separate from detection rules. JavaFX Settings contains SIEM health and declared
+test windows; it has no model training, watchlist, or post-login decision screens.
 
-Use a **local lab only** and choose a fresh dataset ID for each demo day. The
-following commands insert clearly labelled synthetic customers and events;
-they do not run automatically as part of `up` or `all`. `python3`, `openssl`,
-and `htpasswd` are required on the host. The default shared demo password is
-`DemoOnly#2026`; set `UEBA_DEMO_PASSWORD` for a different local-only password.
-If updating an already-used local lab, make a private database backup with
-`observability/scripts/backup-local-db.sh` before rebuilding the app.
-`local-lab.sh up` applies additive Flyway migrations and reimports stable
-Kibana object IDs with overwrite enabled. Before that import, `up` exports
-existing `flare-lab` dashboards and detection rules to a private backup and
-refuses to overwrite when the export is incomplete.
-The backup stays under ignored `observability/runtime/private-backups/` and
-must never be attached as report evidence.
-
-```bash
-observability/scripts/local-lab.sh up
-UEBA_DEMO_CONFIRM=yes UEBA_DEMO_DATASET_ID=ueba-20260926 \
-  observability/scripts/local-lab.sh demo-normal
-UEBA_DEMO_DATASET_ID=ueba-20260926 \
-  observability/scripts/local-lab.sh verify-ueba normal
-```
-
-The seed is idempotent by event ID. It creates four `ueba_demo_<dataset>_N`
-accounts and about 2,532 normal security events across 960 historical
-15-minute windows. Allow several aggregation intervals for the backlog to
-drain; the Admin's training action requires at least 600 eligible windows from
-three accounts. In JavaFX, sign in as Admin, open **Settings → Train candidate
-(past 14 days)**, refresh the job until `SUCCEEDED`, then explicitly activate
-it. The model's `DEMO_ONLY` provenance is shown so synthetic training is never
-presented as real-world validation.
-
-Only after activation, insert the abnormal scenario:
-
-```bash
-UEBA_DEMO_CONFIRM=yes UEBA_DEMO_DATASET_ID=ueba-20260926 \
-  observability/scripts/local-lab.sh demo-abnormal
-UEBA_DEMO_DATASET_ID=ueba-20260926 \
-  observability/scripts/local-lab.sh verify-ueba abnormal
-```
-
-This inserts 136 labelled abnormal events for demo account 1 in a past,
-completed window: elevated request volume, 403 responses, failed logins, a new
-IP and a different user-agent family. Check **Account watchlist** and the L1
-incident queue, then claim/escalate the case to L2. L2 can manually revoke
-sessions only after supplying a reason and confirming the action. Existing
-JWTs then fail while a new customer login remains possible. To also show live
-client–server traffic, sign in to `http://127.0.0.1:8088` with the demo account
-and the selected demo password; those **real** requests are recorded without a
-synthetic label. They are kept distinct from the historical fixture in the
-window view and Elasticsearch (`flare.synthetic=true` for fixture events).
-UEBA incident detail includes the contributing behavior windows and a paginated
-security-event timeline (up to 200 events per page). That timeline exposes only
-server-authored IDs, timestamps, action/outcome, IP, route group, status and
-normalized user-agent family; it never returns request bodies, raw URLs,
-cookies, credentials or tokens. Evidence older than the configured retention
-period may no longer be available in the live event table.
-For a UEBA incident, the detail view also queries its allowlisted documents in
-`logs-flare.security-lab` and displays City/country/ASN when a public source IP
-was enriched. Private or TEST-NET fixture IPs show their scope instead of a
-fabricated location; ELK-origin incidents keep their existing Nginx-log view.
-
-The seed wrapper refuses other Compose project names and requires
-`UEBA_DEMO_CONFIRM=yes`. It does not delete or reset data. If you need a fresh
-fixture, choose a new dataset ID; never point these commands at AWS or a
-production database.
-`verify-ueba` is read-only. It checks the labelled MySQL events and feature
-windows, export/aggregation progress, Elasticsearch arrival and (after the
-abnormal phase) a model-scored UEBA incident. If a queue has not drained yet,
-wait and rerun it; do not reseed simply because the verifier was early.
-
-An isolated cross-language acceptance test can be run without changing the
-active lab. It requires the previously built local worker image and uses
-Testcontainers for MySQL, Redis and the worker:
-
-```bash
-docker build --pull=false -t flare-ueba-worker:local ueba-worker
-cd backend
-RUN_LOCAL_UEBA_WORKER=true mvn -q -Dtest=UebaModelEndToEndLocalTest test
-```
+Use the existing private database backup before upgrading an already-used local lab.
+On schema 42, `V43` removes AI tables and AI incidents. If the database contains AI
+records, export them with the private archive workflow and ensure any pending control
+or gateway changes are resolved before applying the migration. The AWS deploy script
+runs these gates before replacing the application. For a clean database with only the
+default disabled legacy policy row, the migration can proceed without an AI archive.
 
 Targeted Docker regressions can be run without the full ELK lab:
 
@@ -205,42 +126,47 @@ It verifies the CSRF-aware `username` login payload, query-form traversal
 signal, and automatic app recovery in the AWS 5xx scenario without contacting
 a real target.
 
-### Completed r2 offline model deduplication
+## In-place schema-42 to schema-43 update
 
-On 2026-10-16, 360 byte-identical cal/top model pairs in
-observability/runtime/hybrid-strict-source-20261013-parallel-resume-r2/source/standard/hybrid-models
-were consolidated using hard links. Both model names and their separate JSON
-metadata remain present. The retired duplicate inode allocation totals
-4,746,022,912 bytes. Model fitting, selection, holdout scoring and AWS were not run.
+The release removes the model worker and its SOC screens, merges legacy SOC account
+roles to `SOC`, and keeps Admin separate. It updates the existing Web EC2 service;
+it does not create infrastructure or run Terraform. Existing account IDs, usernames
+and password hashes are preserved, and `auth_version` is advanced to force a new login.
 
-The private session observability/runtime/storage-reclamation-r2-20261016-impl2
-contains the exact candidate-pairs.private.json, approval.private.json and 360
-completed journal records. Independent review rehashed all 360 shared model
-binaries, 360 fit artifacts and 1,800 metadata/receipt bindings; all matched.
-It also checked the 50 frozen Python source pins and the JVM snapshot identity.
-The independent-review-20261016.private.json and review-findings-20261016.private.json
-receipts in that session retain the review evidence.
+`observability/scripts/deploy-web.sh` first takes a complete MySQL snapshot and
+imports it into a disposable network-isolated MySQL container. It then stops only the
+Web app and retired worker, exports the model volume and AI-linked database records
+under `observability/runtime/private-backups/ai-archives/`, writes a SHA-256 receipt
+in MySQL, and only then starts the V43 application migration. The receipt also binds
+checksums for any exported worker volume or runtime AI files. Both private archives
+remain on the Web host and must not be attached to issue reports.
 
-The original maintenance helper is SHA-pinned by its approval:
-f851e5992fadd4cbbd4c1703bde76bc70b0a165f2c7176a6506be19d5f3da251.
-Review reproduced two defects in its apply/resume path: a resumed transaction
-can replace a good top artifact before checking changed canonical bytes, and
-the persisted TEMP_LINK_CREATED state resumes with a missing canonical_signature
-key. The 12 original fixture tests pass but do not cover these failures.
-The completed live artifacts passed independent integrity checks. Preserve this
-helper and the original approval/journal as historical evidence; a reviewed
-successor is required before reusing apply/resume. Do not rewrite old receipts
-or repin historical approval to altered helper code.
+V43 refuses to proceed if the archive is stale or its AI-row counts differ, or if an
+incident-linked containment action is pending/failed, a gateway signature transition
+is in flight, an active signature lacks approval/test proof, or an active IP block
+has not received gateway ACK. Operator-approved controls are moved to generic MANUAL
+SOC-control cases with an audit record. Pending OTP and raw server-authentication
+evidence are preserved. A brand-new database with only the default disabled legacy
+policy row can migrate without an AI archive because it contains no AI records.
 
-Both cal/top names now share one inode, so they are not independent backup
-copies. Restoring all top files as independent copies needs about 4,743,834,239
-logical bytes, filesystem overhead, the existing decimal 5 GB reserve and unit
-margin. A single-file restore copies opaque canonical bytes to a private temp,
-checks the pinned SHA, fsyncs and atomically replaces the target under the
-campaign/worker locks; exact model paths and hashes are in the private manifest.
-Keep the canonical cal files, current r2 caches, source archives, labels and
-checkpoint receipts. The ML goal remains paused; follow
-[the project handoff](../docs/CONVERSATION_HANDOFF_2026-10-15.md) when it is resumed.
+Before a standalone local upgrade from an existing schema-42 database, use the gated
+local archive command:
+
+```bash
+observability/scripts/local-lab.sh archive-v43
+observability/scripts/local-lab.sh up
+observability/scripts/local-lab.sh verify
+```
+
+`archive-v43` saves a full private SQL backup, stops the app and any old AI worker,
+exports the database/model/runtime archive and records its receipt, then removes only
+the archived worker containers, model volume, token and AI-named runtime files. MySQL
+and Elastic remain up for export. It leaves the app stopped so `up` can build the new
+release and apply V43. If any archive gate fails, the app remains stopped and Flyway
+has not run. On AWS, use the gated deployment script; it performs backup, restore
+check, archive and rollout in that order. Do not use `down -v`, prune Docker
+resources, or restore an old app image against schema 43. Recovery uses the full
+schema-42 SQL backup and the matching application release as a coordinated restore.
 
 ## AWS acceptance lifecycle
 

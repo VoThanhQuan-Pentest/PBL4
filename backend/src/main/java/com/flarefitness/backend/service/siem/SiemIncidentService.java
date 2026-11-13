@@ -71,7 +71,7 @@ public class SiemIncidentService {
         return new SiemDtos.Capabilities(role,
                 List.of(SiemDtos.TransitionAction.CLAIM, SiemDtos.TransitionAction.UNCLAIM,
                         SiemDtos.TransitionAction.CLOSE, SiemDtos.TransitionAction.REOPEN),
-                true, "ROLE_ADMIN".equals(role));
+                true);
     }
 
     @Transactional(readOnly = true)
@@ -523,7 +523,7 @@ public class SiemIncidentService {
                 value.getAssigneeUserId(), Boolean.TRUE.equals(value.getManualInvestigateOverride()),
                 value.getAlertCount(), value.getDistinctRuleCount(), value.getFirstSeen(), value.getLastSeen(),
                 value.getUpdatedAt(), value.getVersion(), value.getOrigin(),
-                value.getTargetUserId(), value.getDetectorModelVersion(), value.getNature());
+                value.getTargetUserId(), value.getNature());
     }
 
     private SiemDtos.Note toNote(SiemIncidentNote value) {

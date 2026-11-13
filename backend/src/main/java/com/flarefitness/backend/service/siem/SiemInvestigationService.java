@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 /** Read projections only. Elasticsearch documents and workflow payloads keep separate provenance. */
 @Service
 public class SiemInvestigationService {
-    private static final Set<String> TYPES=Set.of("ELK","MODEL","NOTE","WORKFLOW");
+    private static final Set<String> TYPES=Set.of("ELK","NOTE","WORKFLOW");
     private static final Comparator<Ref> ORDER=Comparator.comparing(Ref::at).reversed().thenComparing(Ref::kind).thenComparing(Ref::id);
     private final SiemWorkspaceService workspace;
     private final SiemEvidenceService evidence;
@@ -155,18 +155,12 @@ public class SiemInvestigationService {
                 (r,n)->new Ref(r.getString(1),"NOTE",r.getTimestamp(2).toLocalDateTime()),args));
         if(types.contains("WORKFLOW"))refs.addAll(jdbc.query("SELECT id,ngay_tao FROM siem_incident_history WHERE incident_id=? AND ngay_tao<=? AND action<>'NOTE_ADDED'"+range+" ORDER BY ngay_tao DESC,id LIMIT 10001",
                 (r,n)->new Ref(r.getString(1),"WORKFLOW",r.getTimestamp(2).toLocalDateTime()),args));
-        if(types.contains("MODEL"))refs.addAll(jdbc.query("SELECT id,as_of FROM siem_postlogin_decisions WHERE incident_id=? AND created_at<=?"+(from==null?"":" AND as_of>=? AND as_of<=?")+" ORDER BY as_of DESC,id LIMIT 10001",
-                (r,n)->new Ref(r.getString(1),"MODEL",r.getTimestamp(2).toLocalDateTime()),args));
-        if(types.contains("MODEL"))refs.addAll(jdbc.query("SELECT id,as_of FROM siem_shadow_assessments WHERE incident_id=? AND created_at<=?"+(from==null?"":" AND as_of>=? AND as_of<=?")+" ORDER BY as_of DESC,id LIMIT 10001",
-                (r,n)->new Ref(r.getString(1),"MODEL_SHADOW",r.getTimestamp(2).toLocalDateTime()),args));
         if(refs.size()>10000)throw new BadRequestException("Timeline has more than 10000 workflow references; narrow the investigation range.");
         refs.sort(ORDER);return List.copyOf(refs);
     }
     private Entry workflowEntry(Ref ref) {
         Map<String,Object> row=switch(ref.kind()) {
             case "NOTE" -> jdbc.queryForMap("SELECT author_user_id,content FROM siem_incident_notes WHERE id=?",ref.id());
-            case "MODEL_SHADOW" -> jdbc.queryForMap("SELECT recommendation,context_class,raw_score,status,'PILOT_ONLY / SHADOW' AS mode,model_manifest_sha256 AS model_version FROM siem_shadow_assessments WHERE id=?",ref.id());
-            case "MODEL" -> jdbc.queryForMap("SELECT decision,context_class,raw_score,normal_percentile,model_version,mode,outcome FROM siem_postlogin_decisions WHERE id=?",ref.id());
             default -> jdbc.queryForMap("SELECT actor_user_id,action,detail,previous_value,new_value FROM siem_incident_history WHERE id=?",ref.id());
         };
         return new Entry(ref.id(),ref.kind(),ref.at(),null,null,json.valueToTree(row));

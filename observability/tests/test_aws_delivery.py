@@ -87,11 +87,13 @@ class AwsDeliveryTest(unittest.TestCase):
 
     def test_cloud_stack_enables_siem_without_publishing_internal_services(self):
         services = self.config('docker-compose.yml', 'observability/docker-compose.web-aws.yml', envfile='.env.aws.example')['services']
-        for flag in ('SIEM_ENABLED', 'SIEM_SECURITY_EVENTS_ENABLED', 'SIEM_UEBA_ENABLED', 'SIEM_PREVENTION_ENABLED'):
+        for flag in ('SIEM_ENABLED', 'SIEM_SECURITY_EVENTS_ENABLED', 'SIEM_PREVENTION_ENABLED'):
             self.assertEqual(services['app']['environment'][flag], 'true')
+        self.assertFalse(any('UEBA' in key or 'POSTLOGIN' in key for key in services['app']['environment']))
+        self.assertFalse(any('ueba' in name.lower() or 'postlogin' in name.lower() for name in services))
         self.assertEqual(services['app']['environment']['SIEM_PREVENTION_DEMO_ENABLED'], 'false')
         self.assertEqual(services['app']['environment']['SPRING_PROFILES_ACTIVE'], '')
-        for name in ('app', 'nginx', 'db', 'redis', 'ueba-worker'):
+        for name in ('app', 'nginx', 'db', 'redis'):
             self.assertFalse(services[name].get('ports'))
         self.assertEqual(services['gateway']['restart'], 'unless-stopped')
         self.assertIn('uid=10001', services['gateway']['tmpfs'][0])
@@ -107,6 +109,24 @@ class AwsDeliveryTest(unittest.TestCase):
         self.assertNotIn('$ROOT_DIR/.secrets/prevention', deploy)
         self.assertIn('[ "$mode" = "600" ]', deploy)
         self.assertIn('install -d -m 0700 "$dest/prevention"', fetch)
+
+    def test_v43_deploy_keeps_app_stopped_after_migration_failure(self):
+        deploy = (ROOT / 'observability/scripts/deploy-web.sh').read_text()
+        self.assertIn('application_migration_started=0', deploy)
+        self.assertIn('application_migration_started=1\n  compose --profile observability up', deploy)
+        rollback = deploy.split('rollback_certificate_bundle() {', 1)[1].split('\n  }\n  trap', 1)[0]
+        self.assertIn('if [ "$application_migration_started" -eq 1 ]; then', rollback)
+        self.assertIn('compose stop app >/dev/null 2>&1 || true', rollback)
+        self.assertIn('--no-deps filebeat', deploy)
+
+    def test_local_v43_archive_keeps_database_up_and_archives_before_runtime_removal(self):
+        script = (ROOT / 'observability/scripts/local-lab.sh').read_text()
+        archive = script.split('archive_v43() {', 1)[1].split('\npurge() {', 1)[0]
+        self.assertLess(archive.index('backup-local-db.sh'), archive.index('compose stop app'))
+        self.assertLess(archive.index('compose stop app'), archive.index('archive-ai-data.py'))
+        self.assertLess(archive.index('archive-ai-data.py'), archive.index('docker volume rm'))
+        self.assertIn('--environment local', archive)
+        self.assertNotIn('compose down', archive)
 
     def test_monitor_private_binding_is_only_added_by_aws_overlay(self):
         local = self.config('observability/docker-compose.monitor.yml')['services']['elasticsearch']
@@ -168,62 +188,22 @@ class AwsDeliveryTest(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
             sleep.assert_not_called()
 
-    def test_training_uses_closed_past_windows_without_weakening_server_guard(self):
-        module = load('aws-soc')
-        payloads = []
-        class FakeClient:
-            def __init__(self, origin):
-                pass
-            def login(self, credential):
-                pass
-            def request(self, method, path, body=None):
-                if method == 'POST' and path == '/api/siem/ueba/training-jobs':
-                    payloads.append(body)
-                return {'id': 'fixture', 'status': 'SUCCEEDED', 'data_provenance': 'DEMO_ONLY',
-                        'model_version': 'model-fixture'}
-        with patch.object(module, 'Client', FakeClient), patch('builtins.print'):
-            module.train(SimpleNamespace(url='http://127.0.0.1:18089'), {'accounts': {'admin': {}}})
-        end = datetime.fromisoformat(payloads[0]['to'])
-        start = datetime.fromisoformat(payloads[0]['from'])
-        self.assertLessEqual(end, datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=15))
-        self.assertEqual(end - start, timedelta(days=14))
-
-    def test_soc_workflow_fixture_scope_can_differ_from_operator_dataset_only_when_explicit(self):
-        module = load('verify-aws-soc-workflow')
-        operator_dataset = 'aws-demo01'
-        fixture_dataset, default_ids = module.fixture_scope(operator_dataset)
-        self.assertEqual(fixture_dataset, operator_dataset)
-        self.assertEqual(default_ids, {f'ueba-demo-{operator_dataset}-{index}' for index in range(1, 6)})
-
-        fixture_dataset, explicit_ids = module.fixture_scope(operator_dataset, 'aws515-20261012')
-        self.assertEqual(fixture_dataset, 'aws515-20261012')
-        self.assertEqual(explicit_ids, {f'ueba-demo-aws515-20261012-{index}' for index in range(1, 6)})
-        self.assertNotIn('ueba-demo-aws-demo01-1', explicit_ids)
-        for invalid in ('../aws-demo01', 'aws515-20261012;DROP', ''):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                module.fixture_scope(operator_dataset, invalid)
-        with self.assertRaises(ValueError):
-            module.fixture_scope('../aws-demo01')
-
-    def test_soc_verifier_requires_customer_and_l1_denial(self):
+    def test_soc_verifier_requires_customer_denial_and_canonical_roles(self):
         module = load('aws-soc')
         observed = []
         class FakeClient:
             customer_allowed = False
-            l1_allowed = False
             def __init__(self, origin):
                 self.role = None
             def login(self, credential):
                 self.role = credential['role']
+                return {'user': {'role': credential['role']}}
             def request(self, method, path, body=None):
                 observed.append((self.role, method, path))
-                if path.endswith('/activate?version=0') and not self.l1_allowed:
-                    raise urllib.error.HTTPError(path, 403, 'denied', {}, None)
                 if path == '/api/siem/status' and self.role == 'Customer' and not self.customer_allowed:
                     raise urllib.error.HTTPError(path, 403, 'denied', {}, None)
-                if path == '/api/siem/ueba/status':
-                    return {'worker_available': True, 'model_available': True,
-                            'active_model_provenance': 'DEMO_ONLY'}
+                if path == '/api/siem/status':
+                    return {'enabled': True, 'elasticsearch_available': True}
                 if path == '/api/siem/prevention/status':
                     return {'gateway_state': 'APPLIED', 'active_signatures': 1,
                             'ipinfo_state': 'CONFIGURED', 'abuse_ip_db_state': 'CONFIGURED'}
@@ -231,7 +211,7 @@ class AwsDeliveryTest(unittest.TestCase):
                     return [{'provider': provider, 'status': 'FRESH', 'data_provenance': 'REAL',
                              'observed_at': 'fixture'} for provider in ('IPINFO', 'ABUSEIPDB')]
                 return {}
-        state = {'dataset': 'fixture', 'accounts': {role: {'role': role} for role in ('admin', 'l1', 'l2')}}
+        state = {'dataset': 'fixture', 'accounts': {'admin': {'role': 'Admin'}, 'soc': {'role': 'SOC'}}}
         with tempfile.TemporaryDirectory() as directory:
             customer_file = Path(directory) / 'customer.json'
             customer_file.write_text(json.dumps([{'role': 'Customer'}]))
@@ -242,10 +222,6 @@ class AwsDeliveryTest(unittest.TestCase):
                 self.assertIn(('Customer', 'POST', '/api/auth/logout'), observed)
                 FakeClient.customer_allowed = True
                 with self.assertRaisesRegex(RuntimeError, 'Customer SIEM access'):
-                    module.verify(args, state)
-                FakeClient.customer_allowed = False
-                FakeClient.l1_allowed = True
-                with self.assertRaisesRegex(RuntimeError, 'L1 activation'):
                     module.verify(args, state)
 
     def test_waf_cleanup_revokes_only_new_signature_block_and_disables_canary(self):

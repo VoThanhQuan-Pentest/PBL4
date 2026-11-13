@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class SiemGeoSummaryTest {
     @Test void separatesMissingPublicEnrichmentReservedScopesNoLogsAndElasticOutage() throws Exception {
         ObjectMapper mapper=new ObjectMapper();
-        SiemElasticGateway gateway=spy(new SiemElasticGateway(mapper,true,"https://elastic:9200","reader","unused","unused"));
+        SiemElasticGateway gateway=spy(new SiemElasticGateway(mapper,true,"https://elastic:9200","reader","unused","unused",".alerts-security.alerts-flare-lab"));
         LocalDateTime from=LocalDateTime.of(2026,10,23,0,0),to=from.plusDays(1);
         doReturn(List.of()).when(gateway).geo(from,to);
         doReturn(mapper.readTree("""
@@ -26,6 +26,6 @@ class SiemGeoSummaryTest {
         assertThat(gateway.geoSummary(from,to).events()).isZero();
         doThrow(new ServiceUnavailableException("Offline")).when(gateway).request(eq("POST"),endsWith("/_search"),anyString(),any());
         assertThat(gateway.geoSummary(from,to).sourceStatus()).isEqualTo("UNAVAILABLE");
-        assertThat(new SiemElasticGateway(mapper,false,"https://elastic:9200","reader","unused","unused").geoSummary(from,to).sourceStatus()).isEqualTo("DISABLED");
+        assertThat(new SiemElasticGateway(mapper,false,"https://elastic:9200","reader","unused","unused",".alerts-security.alerts-flare-lab").geoSummary(from,to).sourceStatus()).isEqualTo("DISABLED");
     }
 }

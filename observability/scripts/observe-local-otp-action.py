@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ueba_research_artifacts import publish
+from local_otp_evidence import publish
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "observability/runtime/local-otp-rollout-20261020-r1"

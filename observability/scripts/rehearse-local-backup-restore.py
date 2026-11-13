@@ -3,7 +3,7 @@
 
 This proves that the selected SQL archive can be imported and inventoried. It
 does not claim equality with a live source captured at another time, does not
-restore Kibana or UEBA files, and is not AWS EBS/production restore evidence.
+restore Kibana or AI archives, and is not AWS EBS/production restore evidence.
 """
 import argparse
 from datetime import datetime, timezone

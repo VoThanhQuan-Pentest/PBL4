@@ -44,12 +44,6 @@ public class SiemApiClient {
         String environment=System.getenv("FLARE_SOC_SERVER_ORIGIN");
         return environment==null || environment.isBlank()?"http://127.0.0.1:8089":environment;
     }
-    public CompletableFuture<List<Map<String,Object>>> authShadowAssessments(String incident,String account,LocalDateTime from,LocalDateTime to) {
-        String path="/api/siem/shadow-assessments?size=50&from="+encode(from.toString())+"&to="+encode(to.toString());
-        if(incident!=null&&!incident.isBlank())path+="&incidentId="+encode(incident);
-        if(account!=null&&!account.isBlank())path+="&accountId="+encode(account);
-        return get(path,new TypeReference<>(){});
-    }
     public CompletableFuture<List<Map<String,Object>>> authCorrelationHistory(){return get("/api/siem/auth-correlation/policy/history",new TypeReference<>(){});}
     public CompletableFuture<SiemModels.AuthCorrelationPolicy> authCorrelationPolicy() {return get("/api/siem/auth-correlation/policy",SiemModels.AuthCorrelationPolicy.class);}
     public CompletableFuture<SiemModels.AuthCorrelationPolicy> changeAuthCorrelationPolicy(SiemModels.AuthCorrelationPolicy policy,String mode,String reason,String request) {
@@ -163,25 +157,6 @@ public class SiemApiClient {
         return get("/api/siem/overview", SiemModels.Overview.class);
     }
 
-    public CompletableFuture<SiemModels.PostloginPolicy> postloginPolicy() {
-        return get("/api/siem/postlogin-policy",SiemModels.PostloginPolicy.class);
-    }
-    public CompletableFuture<SiemModels.Page<SiemModels.PostloginDecision>> postloginDecisions(String incidentId,int page) {
-        return get("/api/siem/postlogin-decisions?page="+page+"&size=50"
-                +(incidentId==null?"":"&incidentId="+encode(incidentId)),new TypeReference<>(){});
-    }
-    public CompletableFuture<SiemModels.PostloginDetail> postloginDecision(String id) {
-        return get("/api/siem/postlogin-decisions/"+encode(id),SiemModels.PostloginDetail.class);
-    }
-    public CompletableFuture<SiemModels.PostloginDetail> releasePostloginHold(String id,long version,String reason) {
-        return post("/api/siem/postlogin-decisions/"+encode(id)+"/release",
-                Map.of("expected_version",version,"reason",reason),SiemModels.PostloginDetail.class);
-    }
-    public CompletableFuture<SiemModels.PostloginDetail> reviewPostloginDecision(String id,long version,String verdict,String reason) {
-        return post("/api/siem/postlogin-decisions/"+encode(id)+"/review",
-                Map.of("expected_version",version,"verdict",verdict,"reason",reason),SiemModels.PostloginDetail.class);
-    }
-
     public CompletableFuture<SiemModels.DashboardSummary> dashboardSummary(
             LocalDateTime from, LocalDateTime to) {
         String path = "/api/siem/dashboard-summary?from=" + encode(from.toString())
@@ -191,61 +166,6 @@ public class SiemApiClient {
 
     public CompletableFuture<SiemModels.Status> status() {
         return get("/api/siem/status", SiemModels.Status.class);
-    }
-
-    public CompletableFuture<SiemModels.UebaStatus> uebaStatus() {
-        return get("/api/siem/ueba/status", SiemModels.UebaStatus.class);
-    }
-
-    public CompletableFuture<SiemModels.UebaTrainingJob> startUebaTraining(
-            LocalDateTime from, LocalDateTime to) {
-        return post("/api/siem/ueba/training-jobs", Map.of("from", from, "to", to),
-                SiemModels.UebaTrainingJob.class);
-    }
-
-    public CompletableFuture<List<SiemModels.UebaRecipe>> uebaRecipes() {
-        return get("/api/siem/ueba/recipes", new TypeReference<>() { });
-    }
-
-    public CompletableFuture<SiemModels.UebaTrainingJob> startUebaRecipe(SiemModels.UebaRecipe recipe) {
-        return post("/api/siem/ueba/training-jobs", Map.of("from", recipe.from(), "to", recipe.to(), "recipe_id", recipe.recipeId()),
-                SiemModels.UebaTrainingJob.class);
-    }
-
-    public CompletableFuture<SiemModels.UebaTrainingJob> evaluateUebaModel(String version, String dataset) {
-        return post("/api/siem/ueba/models/" + encode(version) + "/evaluate",
-                dataset == null ? Map.of() : Map.of("dataset_id", dataset), SiemModels.UebaTrainingJob.class);
-    }
-
-    public CompletableFuture<SiemModels.UebaTrainingJob> uebaTrainingJob(String id) {
-        return get("/api/siem/ueba/training-jobs/" + encode(id), SiemModels.UebaTrainingJob.class);
-    }
-
-    public CompletableFuture<SiemModels.Page<SiemModels.UebaTrainingJob>> uebaTrainingJobs() {
-        return uebaTrainingJobs(0, 20);
-    }
-
-    public CompletableFuture<SiemModels.Page<SiemModels.UebaTrainingJob>> uebaTrainingJobs(int page, int size) {
-        validateUebaPage(page, size);
-        return get("/api/siem/ueba/training-jobs?page=" + page + "&size=" + size, new TypeReference<>() { });
-    }
-
-    public CompletableFuture<SiemModels.UebaShadowRun> startUebaShadow(String version) {
-        return post("/api/siem/ueba/shadow-runs", Map.of("model_version", version), SiemModels.UebaShadowRun.class);
-    }
-
-    public CompletableFuture<SiemModels.Page<SiemModels.UebaShadowRun>> uebaShadowRuns(int page, int size) {
-        validateUebaPage(page, size);
-        return get("/api/siem/ueba/shadow-runs?page=" + page + "&size=" + size, new TypeReference<>() { });
-    }
-
-    private static void validateUebaPage(int page, int size) {
-        if (page < 0 || size < 1 || size > 50) throw new IllegalArgumentException("Invalid UEBA page.");
-    }
-
-    public CompletableFuture<SiemModels.UebaTrainingJob> activateUebaModel(String version) {
-        return post("/api/siem/ueba/models/" + encode(version) + "/activate", Map.of(),
-                SiemModels.UebaTrainingJob.class);
     }
 
     public CompletableFuture<SiemModels.Page<SiemModels.AttackSignature>> signatures() {
@@ -336,26 +256,6 @@ public class SiemApiClient {
                 Map.of(), new TypeReference<>() { });
     }
 
-    public CompletableFuture<SiemModels.Page<SiemModels.WatchAccount>> watchlist(
-            LocalDateTime from, LocalDateTime to) {
-        return watchlist(from, to, "RISK", 0, 50);
-    }
-
-    public CompletableFuture<SiemModels.Page<SiemModels.WatchAccount>> watchlist(
-            LocalDateTime from, LocalDateTime to, String view, int page, int size) {
-        String path = "/api/siem/accounts/watchlist?from=" + encode(from.toString())
-                + "&to=" + encode(to.toString()) + "&view=" + encode(view)
-                + "&page=" + page + "&size=" + size;
-        return get(path, new TypeReference<>() { });
-    }
-
-    public CompletableFuture<SiemModels.Page<SiemModels.BehaviorWindow>> accountBehavior(
-            String accountId, LocalDateTime from, LocalDateTime to) {
-        String path = "/api/siem/accounts/" + encode(accountId) + "/behavior?from=" + encode(from.toString())
-                + "&to=" + encode(to.toString()) + "&page=0&size=100";
-        return get(path, new TypeReference<>() { });
-    }
-
     public CompletableFuture<SiemModels.SessionRevocationResult> revokeCustomerSessions(
             SiemModels.Incident incident, String reason, String requestId) {
         String idempotencyKey = requestId == null ? UUID.randomUUID().toString() : requestId;
@@ -381,7 +281,6 @@ public class SiemApiClient {
         appendQuery(path, "classification", query.classification());
         appendQuery(path, "scope", query.scope());
         appendQuery(path, "sort", query.sort());
-        appendQuery(path, "queueTier", query.queueTier());
         appendQuery(path, "origin", query.origin());
         appendQuery(path, "targetUserId", query.targetUserId());
         if (query.mine()) path.append("&mine=true");
@@ -410,11 +309,6 @@ public class SiemApiClient {
         return get("/api/siem/incidents/" + encode(id) + "/prevention-logs", new TypeReference<>() { });
     }
 
-    public CompletableFuture<SiemModels.Page<SiemModels.BehaviorWindow>> incidentBehaviorWindows(String id) {
-        return get("/api/siem/incidents/" + encode(id) + "/behavior-windows?page=0&size=20",
-                new TypeReference<>() { });
-    }
-
     public CompletableFuture<SiemModels.Page<SiemModels.SecurityEventEvidence>> incidentSecurityEvents(String id) {
         return get("/api/siem/incidents/" + encode(id) + "/security-events?page=0&size=200",
                 new TypeReference<>() { });
@@ -422,16 +316,6 @@ public class SiemApiClient {
 
     public CompletableFuture<List<SiemModels.History>> incidentHistory(String id) {
         return get("/api/siem/incidents/" + encode(id) + "/history", new TypeReference<>() { });
-    }
-
-    public CompletableFuture<SiemModels.Incident> updateIncident(
-            SiemModels.Incident incident, String status, String conclusion, String note, boolean investigateOverride) {
-        return patch("/api/siem/incidents/" + encode(incident.id()), Map.of(
-                "version", incident.version(),
-                "status", status,
-                "conclusion", conclusion,
-                "note", note == null ? "" : note,
-                "manual_investigate_override", investigateOverride), SiemModels.Incident.class);
     }
 
     public CompletableFuture<SiemModels.Incident> verifyResponse(SiemModels.Incident incident,String reason,String response,String recovery,String requestId) {

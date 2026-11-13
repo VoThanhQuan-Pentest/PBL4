@@ -37,13 +37,14 @@ class LiveWorkspaceAcceptanceTest {
         javax.imageio.ImageIO.write(output,"png",path.toFile());
         Files.setPosixFilePermissions(path,java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
     }
-    @Test void liveL1AndL2UseRealNativeEvidenceInOneReusableWindow()throws Exception{
+    @Test void liveSocUsesRealNativeEvidenceInOneReusableWindow()throws Exception{
         Path output=Path.of(System.getenv("FLARE_SIEM_LIVE_UI_OUTPUT"));Files.createDirectories(output);
         String cases=System.getenv("FLARE_SIEM_PRACTICE_CASES");String[] ids=cases.split(",");assertEquals(2,ids.length);
         List<String> completed=new ArrayList<>();
-        for(String tier:List.of("L1","L2")){
+        for(String role:List.of("SOC")){
             SiemApiClient api=new SiemApiClient("http://127.0.0.1:8089");
-            var login=api.login(System.getenv("FLARE_SOC_"+tier+"_USERNAME"),System.getenv("FLARE_SOC_"+tier+"_PASSWORD")).get(15,TimeUnit.SECONDS);
+            var login=api.login(System.getenv("FLARE_SOC_USERNAME"),System.getenv("FLARE_SOC_PASSWORD")).get(15,TimeUnit.SECONDS);
+            assertEquals("SOC",login.user().role());
             boolean closed="CLOSED".equals(api.incident(ids[0]).get(15,TimeUnit.SECONDS).incident().status());
             DashboardController[] controller=new DashboardController[1];Stage[] primary=new Stage[1];
             try{
@@ -51,8 +52,7 @@ class LiveWorkspaceAcceptanceTest {
                     primary[0]=new Stage();Scene scene=new Scene(root,1366,768);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());primary[0].setScene(scene);primary[0].show();controller[0].initializeSession(api,login.user());return null;});
                 ready(()->field(controller[0],"incidentTable")!=null);
                 ready(()->"ELASTIC ONLINE".equals(((Label)field(controller[0],"connectionLabel")).getText()));
-                fx(()->{Method method=DashboardController.class.getDeclaredMethod("defaultQueueTier");method.setAccessible(true);assertEquals(tier,method.invoke(controller[0]));
-                    call(controller[0],"openIncident",String.class,ids[0]);return null;});
+                fx(()->{call(controller[0],"openIncident",String.class,ids[0]);return null;});
                 ready(()->field(controller[0],"draftNote")!=null);
                 Stage detail=fx(()->(Stage)field(controller[0],"incidentStage"));
                 assertNotSame(detail,primary[0]);
@@ -70,18 +70,18 @@ class LiveWorkspaceAcceptanceTest {
                     root.applyCss();root.layout();
                     TabPane tabs=(TabPane)pane.lookup(".tab-pane");assertNotNull(tabs);tabs.getSelectionModel().select(1);root.applyCss();root.layout();
                     TextArea json=(TextArea)pane.lookup(".json-view");assertNotNull(json);assertTrue(json.getText().contains("\"_source\""));assertTrue(json.getText().contains("\"observer\""));assertFalse(json.getText().contains("={"));
-                    snapshot(root,output.resolve("live-incident-"+tier+"-1100x760.png"));
-                    snapshot(primary[0].getScene().getRoot(),output.resolve("live-queue-"+tier+"-1366x768.png"));
+                    snapshot(root,output.resolve("live-incident-"+role+"-1100x760.png"));
+                    snapshot(primary[0].getScene().getRoot(),output.resolve("live-queue-"+role+"-1366x768.png"));
                     call(controller[0],"openIncident",String.class,ids[1]);assertSame(detail,field(controller[0],"incidentStage"));return null;});
                 ready(()->field(controller[0],"draftNote")!=null&&ids[1].equals(field(controller[0],"openIncidentId")));
-                fx(()->{primary[0].setWidth(1920);primary[0].setHeight(1080);snapshot(primary[0].getScene().getRoot(),output.resolve("live-queue-"+tier+"-1920x1080.png"));controller[0].dispose();assertFalse(detail.isShowing());assertNull(detail.getScene());return null;});
-                completed.add(tier);
+                fx(()->{primary[0].setWidth(1920);primary[0].setHeight(1080);snapshot(primary[0].getScene().getRoot(),output.resolve("live-queue-"+role+"-1920x1080.png"));controller[0].dispose();assertFalse(detail.isShowing());assertNull(detail.getScene());return null;});
+                completed.add(role);
             }finally{
                 try{api.logout().get(10,TimeUnit.SECONDS);}catch(Exception ignored){}
                 fx(()->{if(controller[0]!=null)controller[0].dispose();if(primary[0]!=null)primary[0].close();return null;});
             }
         }
-        assertEquals(List.of("L1","L2"),completed);
-        Files.writeString(output.resolve("live-ui-result.private.json"),"{\"status\":\"LIVE_JAVAFX_L1_L2_PASS\",\"roles\":[\"L1\",\"L2\"],\"native_json\":true,\"single_reusable_stage\":true,\"session_ui_cleared\":true}");
+        assertEquals(List.of("SOC"),completed);
+        Files.writeString(output.resolve("live-ui-result.private.json"),"{\"status\":\"LIVE_JAVAFX_SOC_PASS\",\"roles\":[\"SOC\"],\"native_json\":true,\"single_reusable_stage\":true,\"session_ui_cleared\":true}");
     }
 }

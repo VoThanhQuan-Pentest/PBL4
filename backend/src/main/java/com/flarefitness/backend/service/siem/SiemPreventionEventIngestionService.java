@@ -4,7 +4,6 @@ import com.flarefitness.backend.entity.siem.IncidentClassification;
 import com.flarefitness.backend.entity.siem.IncidentConclusion;
 import com.flarefitness.backend.entity.siem.IncidentNature;
 import com.flarefitness.backend.entity.siem.IncidentOrigin;
-import com.flarefitness.backend.entity.siem.IncidentQueueTier;
 import com.flarefitness.backend.entity.siem.IncidentSeverity;
 import com.flarefitness.backend.entity.siem.IncidentStatus;
 import com.flarefitness.backend.entity.siem.SiemIncident;
@@ -199,7 +198,6 @@ public class SiemPreventionEventIngestionService {
         created.setServiceId("flare-web");
         created.setRuleId(ruleId);
         created.setSourceIp(event.sourceIp());
-        created.setQueueTier(IncidentQueueTier.L1);
         created.setOrigin(IncidentOrigin.PREVENTION);
         created.setNature(IncidentNature.SECURITY_DETECTION);
         created.setBucketStart(event.occurredAt().truncatedTo(ChronoUnit.HOURS));

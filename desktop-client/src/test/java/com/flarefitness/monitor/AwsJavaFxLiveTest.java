@@ -30,51 +30,26 @@ import org.junit.jupiter.api.Test;
 /** Opt-in acceptance against the deployed owned AWS lab, never a synthetic UI fixture. */
 class AwsJavaFxLiveTest {
     @Test
-    void authenticatesL1PersistsAClaimAndRendersTheCloudDashboard() throws Exception {
+    void authenticatesSocAndRendersTheCloudDashboard() throws Exception {
         String credentialFile = System.getenv("FLARE_AWS_LIVE_CREDENTIALS");
         String outputDirectory = System.getenv("FLARE_AWS_LIVE_OUTPUT");
-        String fixtureDataset = System.getenv("FLARE_AWS_FIXTURE_DATASET");
         assumeTrue(credentialFile != null && outputDirectory != null,
                 "AWS live acceptance requires explicit private credentials and output directory");
         assumeTrue(System.getenv("DISPLAY") != null, "Use xvfb-run for JavaFX rendering");
         Path credentialPath = Path.of(credentialFile);
         assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(credentialPath));
-        if (fixtureDataset != null) {
-            assertTrue(fixtureDataset.matches("[a-z0-9][a-z0-9_-]{3,23}"),
-                    "AWS fixture dataset must be an explicit synthetic dataset ID");
-        }
-        String expectedFixtureTarget = fixtureDataset == null ? null : "ueba-demo-" + fixtureDataset + "-1";
-        var incidentQuery = expectedFixtureTarget == null ? SiemModels.IncidentQuery.openPriority()
-                : new SiemModels.IncidentQuery(0, 50, null, null, null, null, "OPEN", "PRIORITY",
-                        null, null, "L1", "UEBA", expectedFixtureTarget, false);
         ObjectMapper mapper = new ObjectMapper();
-        var credential = mapper.readTree(credentialPath.toFile()).path("accounts").path("l1");
-        SiemApiClient api = new SiemApiClient("http://127.0.0.1:18089");
+        var credential = mapper.readTree(credentialPath.toFile()).path("accounts").path("soc");
+        String origin = System.getenv().getOrDefault("FLARE_AWS_LIVE_ORIGIN", "http://127.0.0.1:18089");
+        SiemApiClient api = new SiemApiClient(origin);
         var login = api.login(credential.path("username").asText(), credential.path("password").asText())
                 .get(20, TimeUnit.SECONDS);
         assertEquals(credential.path("id").asText(), login.user().id());
-        assertEquals("SOC L1", login.user().role());
+        assertEquals("SOC", login.user().role());
         var status = api.status().get(15, TimeUnit.SECONDS);
         assertTrue(status.enabled());
         assertTrue(status.elasticsearchAvailable());
-        var model = api.uebaStatus().get(15, TimeUnit.SECONDS);
-        assertTrue(model.modelAvailable());
-        assertEquals("DEMO_ONLY", model.activeModelProvenance());
-        SiemModels.Incident incident = null;
-        for (int attempt = 0; attempt < 45 && incident == null; attempt++) {
-            incident = api.incidents(incidentQuery).get(15, TimeUnit.SECONDS)
-                    .content().stream().filter(item -> "UEBA".equals(item.origin())
-                            && "L1".equals(item.queueTier()) && item.assigneeUserId() == null
-                            && (expectedFixtureTarget == null || expectedFixtureTarget.equals(item.targetUserId())))
-                    .findFirst().orElse(null);
-            if (incident == null) Thread.sleep(2000);
-        }
-        assertNotNull(incident, "The cloud abnormal fixture must produce an unassigned L1 UEBA incident");
-        var claimed = api.transitionIncident(incident, "CLAIM", null, null).get(15, TimeUnit.SECONDS);
-        assertEquals(login.user().id(), claimed.assigneeUserId());
-        var stored = api.incident(claimed.id()).get(15, TimeUnit.SECONDS).incident();
-        assertEquals(claimed.version(), stored.version());
-        assertEquals(login.user().id(), stored.assigneeUserId());
+        var incidents = api.incidents(SiemModels.IncidentQuery.openPriority()).get(15, TimeUnit.SECONDS);
 
         Path output = Path.of(outputDirectory);
         Files.createDirectories(output);
@@ -117,10 +92,13 @@ class AwsJavaFxLiveTest {
                     try {
                         BorderPane root = rootRef.get();
                         Label connection = (Label) root.lookup("#connectionLabel");
-                        if (connection != null && "ELASTIC ONLINE".equals(connection.getText())) {
+                        if (connection != null && "ELASTIC ONLINE".equals(connection.getText())
+                                && root.lookupAll(".metric-value").stream().filter(Label.class::isInstance)
+                                    .map(Label.class::cast).allMatch(label -> label.getText().matches("\\d+"))) {
                             root.applyCss();
                             root.layout();
-                            assertEquals(5, root.lookupAll(".donut-card").size());
+                            assertEquals(4, root.lookupAll(".metric-card").size());
+                            assertEquals(5, root.lookupAll(".nav-button").size());
                             WritableImage snapshot = root.snapshot(null, null);
                             BufferedImage image = new BufferedImage((int) snapshot.getWidth(),
                                     (int) snapshot.getHeight(), BufferedImage.TYPE_INT_ARGB);
@@ -129,7 +107,7 @@ class AwsJavaFxLiveTest {
                                     image.setRGB(x, y, snapshot.getPixelReader().getArgb(x, y));
                                 }
                             }
-                            ImageIO.write(image, "png", output.resolve("javafx-aws-l1.png").toFile());
+                            ImageIO.write(image, "png", output.resolve("javafx-aws-soc.png").toFile());
                             ready.set(true);
                         }
                     } catch (Throwable error) {
@@ -148,13 +126,10 @@ class AwsJavaFxLiveTest {
             result.put("passed", true);
             result.put("environment", "AWS");
             result.put("render_mode", "JavaFX on Xvfb");
-            result.put("server", "http://127.0.0.1:18089");
-            result.put("role", "SOC L1");
-            result.put("model_provenance", "DEMO_ONLY");
-            result.put("incident_id", claimed.id());
-            result.put("claim_persisted", true);
+            result.put("server", origin);
+            result.put("role", "SOC");
+            result.put("open_incidents", incidents.totalElements());
             result.put("observed_at", Instant.now().toString());
-            if (fixtureDataset != null) result.put("fixture_dataset", fixtureDataset);
             mapper.writeValue(output.resolve("javafx-live-result.json").toFile(), result);
         } finally {
             Platform.runLater(() -> stageRef.get().close());

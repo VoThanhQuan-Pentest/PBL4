@@ -34,7 +34,7 @@ public class SiemElasticGateway {
     private static final String ACCESS_INDEX = "logs-nginx.access-lab";
     private static final String SECURITY_INDEX = "logs-flare.security-lab";
     private static final String PREVENTION_INDEX = "logs-flare.prevention-lab";
-    private static final String ALERT_INDEX = ".alerts-security.alerts-flare-lab";
+    private final String alertIndex;
     private final ObjectMapper objectMapper;
     private final boolean enabled;
     private final String baseUrl;
@@ -49,7 +49,8 @@ public class SiemElasticGateway {
             @Value("${siem.elasticsearch.url:https://elasticsearch:9200}") String baseUrl,
             @Value("${siem.elasticsearch.username:flare_siem_reader}") String username,
             @Value("${siem.elasticsearch.password-file:/run/secrets/siem_elasticsearch_password}") String passwordFile,
-            @Value("${siem.elasticsearch.ca-file:/run/secrets/siem_elasticsearch_ca}") String caFile
+            @Value("${siem.elasticsearch.ca-file:/run/secrets/siem_elasticsearch_ca}") String caFile,
+            @Value("${siem.elasticsearch.alert-index:.alerts-security.alerts-flare-lab}") String alertIndex
     ) {
         this.objectMapper = objectMapper.copy()
                 .enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -59,6 +60,10 @@ public class SiemElasticGateway {
         this.username = username;
         this.passwordFile = Path.of(passwordFile);
         this.caFile = Path.of(caFile);
+        if (alertIndex == null || !alertIndex.matches("[.A-Za-z0-9_-]{1,200}")) {
+            throw new IllegalArgumentException("A single Elasticsearch alert index or alias is required.");
+        }
+        this.alertIndex = alertIndex;
     }
 
     public boolean isEnabled() {
@@ -113,7 +118,7 @@ public class SiemElasticGateway {
 
     public List<SiemDtos.ElasticDocument> searchIncidentSecurityDocuments(
             String accountId, String sourceIp, LocalDateTime from, LocalDateTime to, int size) {
-        if (accountId == null || accountId.isBlank()) return List.of();
+        if ((accountId == null || accountId.isBlank()) && (sourceIp == null || sourceIp.isBlank())) return List.of();
         validateRange(from, to);
         try {
             String body = securityQuery(accountId, sourceIp, from, to, size);
@@ -248,11 +253,14 @@ public class SiemElasticGateway {
         if (sourceIp != null && !sourceIp.isBlank()) {
             filters.add(Map.of("term", Map.of("source.ip", sourceIp)));
         }
-        Map<String, Object> query = Map.of("bool", Map.of(
-                "filter", filters,
-                "should", List.of(Map.of("term", Map.of("user.id", accountId)),
-                        Map.of("term", Map.of("target.user.id", accountId))),
-                "minimum_should_match", 1));
+        Map<String, Object> bool = new java.util.LinkedHashMap<>();
+        bool.put("filter", filters);
+        if (accountId != null && !accountId.isBlank()) {
+            bool.put("should", List.of(Map.of("term", Map.of("user.id", accountId)),
+                    Map.of("term", Map.of("target.user.id", accountId))));
+            bool.put("minimum_should_match", 1);
+        }
+        Map<String, Object> query = Map.of("bool", bool);
         return objectMapper.writeValueAsString(Map.of(
                 "size", Math.max(1, Math.min(100, size)),
                 "sort", List.of(Map.of("@timestamp", Map.of("order", "desc"))),
@@ -321,7 +329,7 @@ public class SiemElasticGateway {
     }
 
     public String openAlertPointInTime() {
-        return request("POST", "/" + ALERT_INDEX + "/_pit?keep_alive=2m", null, Duration.ofSeconds(8))
+        return request("POST", "/" + alertIndex + "/_pit?keep_alive=2m", null, Duration.ofSeconds(8))
                 .path("id").asText();
     }
 

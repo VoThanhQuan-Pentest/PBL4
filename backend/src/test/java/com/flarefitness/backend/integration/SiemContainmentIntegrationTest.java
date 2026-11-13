@@ -42,7 +42,7 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
     private SiemIncident incident(User actor,User target) {
         LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);
         SiemIncident i=new SiemIncident();i.setId(UUID.randomUUID().toString());i.setGroupingKey("practice:"+UUID.randomUUID());i.setTitle("SOC-PRACTICE isolation");
-        i.setTargetUserId(target.getId());i.setAssigneeUserId(actor.getId());i.setOrigin(IncidentOrigin.CORRELATION);i.setNature(IncidentNature.SECURITY_DETECTION);i.setQueueTier(IncidentQueueTier.L2);i.setStatus(IncidentStatus.IN_PROGRESS);
+        i.setTargetUserId(target.getId());i.setAssigneeUserId(actor.getId());i.setOrigin(IncidentOrigin.CORRELATION);i.setNature(IncidentNature.SECURITY_DETECTION);i.setStatus(IncidentStatus.IN_PROGRESS);
         i.setSourceSeverity("high");i.setSeverity(IncidentSeverity.HIGH);i.setScore(90);i.setClassification(IncidentClassification.INVESTIGATE);i.setClassificationReason("Practice; not live detection");
         i.setConclusion(IncidentConclusion.UNREVIEWED);i.setCreatedAt(now);i.setFirstSeen(now);i.setLastSeen(now);i.setUpdatedAt(now);i.setBucketStart(now);
         SiemIncident saved=incidents.saveAndFlush(i);
@@ -71,7 +71,7 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
     }
 
     @Test void isolationIsVersionedIdempotentAndReleaseDoesNotRestoreOldTokens() {
-        User actor=user("SOC L2"),target=user("CUSTOMER");SiemIncident incident=incident(actor,target);
+        User actor=user("SOC"),target=user("CUSTOMER");SiemIncident incident=incident(actor,target);
         var old=auth.login(new LoginRequest(target.getUsername(),"Practice#1234"),"127.0.0.1","integration");
         long oldVersion=jwt.extractAuthVersion(old.accessToken());
         var request=new SiemContainmentService.Request(UUID.randomUUID().toString(),incident.getVersion(),"Confirmed customer isolation in practice case.","UNTIL_REVOKED");
@@ -103,7 +103,7 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
     }
 
     @Test void confirmedClosureRequiresVerificationAgainstTheCurrentIncidentVersion() {
-        User actor=user("SOC L2"); SiemIncident incident=incident(actor,user("CUSTOMER"));
+        User actor=user("SOC"); SiemIncident incident=incident(actor,user("CUSTOMER"));
         String reason="Workflow-only fixture: no response action or recovery is required.";
         java.util.function.Supplier<com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident> close=()->
             new com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident(
@@ -123,7 +123,7 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
     }
 
     @Test void unresolvedContainmentCannotBeVerifiedAsRecovered() {
-        User actor=user("SOC L2"); SiemIncident incident=incident(actor,user("CUSTOMER"));
+        User actor=user("SOC"); SiemIncident incident=incident(actor,user("CUSTOMER"));
         String reason="Controlled fixture checks pending and failed response actions.";
         var action=containment.isolate(incident.getId(),new SiemContainmentService.Request(UUID.randomUUID().toString(),
             incident.getVersion(),reason,"15_MINUTES"),principal(actor));

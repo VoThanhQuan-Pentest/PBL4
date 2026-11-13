@@ -242,7 +242,7 @@ def private_credentials(path):
             or metadata.st_nlink != 1 or metadata.st_size > 1024 * 1024):
         raise ValueError('Credentials must be owned by this user and inaccessible to group/others')
     state = json.loads(path.read_text())
-    for key in ('l2',):
+    for key in ('soc',):
         if not all(state.get('accounts', {}).get(key, {}).get(field) for field in ('username', 'password')):
             raise ValueError(f'Missing private {key.upper()} operator credentials')
     return state
@@ -303,22 +303,22 @@ def main():
     spec = importlib.util.spec_from_file_location('aws_soc', ROOT / 'observability/scripts/aws-soc.py')
     soc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(soc)
-    l2 = soc.Client('http://127.0.0.1:18089')
+    soc = soc.Client('http://127.0.0.1:18089')
     authenticated = []
     source_ip = None
     baseline_ids = None
     result = None
     failure = None
     try:
-        l2.login(state['accounts']['l2'])
-        authenticated.append(l2)
+        soc.login(state['accounts']['soc'])
+        authenticated.append(soc)
         with urllib.request.urlopen('https://checkip.amazonaws.com', timeout=5) as response:
             source_ip = str(ipaddress.IPv4Address(response.read(64).decode().strip()))
         require(ipaddress.IPv4Address(source_ip).is_global, 'Public operator IP required')
         target = 'http://' + web_ip
         public = PublicWebProbe(target)
         require(public.request('GET', '/api/health') == 200, 'AWS Web health must be available before the test')
-        baseline_rows = all_ip_blocks(l2)
+        baseline_rows = all_ip_blocks(soc)
         require(not any(row.get('ip_address') == source_ip and current_block(row) for row in baseline_rows),
                 'Operator IP already has an active block; refusing to run')
         baseline_ids = {row.get('id') for row in baseline_rows}
@@ -334,7 +334,7 @@ def main():
             "AND event_type='SCAN_SIGNAL' AND occurred_at>UTC_TIMESTAMP()-INTERVAL 3 MINUTE;")
         require(recent_scans == ['0'],
                 'A recent scan signal would confound the two-window acceptance; wait and retry later')
-        intelligence_before = l2.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
+        intelligence_before = soc.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
         provider_can_corroborate_one_scan = reputation_can_block_one_scan(intelligence_before)
 
         username = 'aws_lab_missing_' + uuid.uuid4().hex[:10]
@@ -352,7 +352,7 @@ def main():
         provider_rows = []
         for _ in range(30):
             auth_state = telemetry_counts(ssh_host, source_ip, started_sql)
-            provider_rows = l2.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
+            provider_rows = soc.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
             ready_providers = {row['provider'] for row in provider_rows
                                if row.get('status') == 'FRESH' and row.get('data_provenance') == 'REAL'}
             if (auth_state['auth_failures'] >= 5 and auth_state['failed_login_lookups'] >= 1
@@ -368,9 +368,9 @@ def main():
         require(ready_providers == {'IPINFO', 'ABUSEIPDB'},
                 'Both IP reputation providers must return FRESH/REAL for the operator IP')
         require(not any(row.get('ip_address') == source_ip and current_block(row)
-                        for row in all_ip_blocks(l2)),
+                        for row in all_ip_blocks(soc)),
                 'Failed logins alone unexpectedly created an IP block')
-        intelligence_after = l2.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
+        intelligence_after = soc.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
         provider_can_corroborate_one_scan = (provider_can_corroborate_one_scan
                                               or reputation_can_block_one_scan(intelligence_after))
         require(not provider_can_corroborate_one_scan,
@@ -384,10 +384,10 @@ def main():
         nonce = uuid.uuid4().hex[:12]
 
         def clear_early_blocks():
-            early = new_test_blocks(all_ip_blocks(l2), source_ip, baseline_ids)
+            early = new_test_blocks(all_ip_blocks(soc), source_ip, baseline_ids)
             if not early:
                 return
-            revoked_early, errors = cleanup_test_blocks(l2, authenticated, source_ip, baseline_ids)
+            revoked_early, errors = cleanup_test_blocks(soc, authenticated, source_ip, baseline_ids)
             require(not errors, '; '.join(errors))
             require({row['id'] for row in early}.issubset(set(revoked_early)),
                     'An early scan block could not be revoked before the next test window')
@@ -426,7 +426,7 @@ def main():
 
         scan_block = None
         for _ in range(45):
-            scan_block = next((row for row in new_test_blocks(all_ip_blocks(l2), source_ip, baseline_ids)
+            scan_block = next((row for row in new_test_blocks(all_ip_blocks(soc), source_ip, baseline_ids)
                                if row.get('source_type') == 'SCAN'
                                and row.get('reason') == SCAN_BLOCK_REASON), None)
             if scan_block:
@@ -440,15 +440,15 @@ def main():
         require(duration == 600, 'Endpoint-scan block duration must be 10 minutes')
         blocked_health = wait_public_status(public, '/api/health', 403)
 
-        revoked, cleanup_errors = cleanup_test_blocks(l2, authenticated, source_ip, baseline_ids)
+        revoked, cleanup_errors = cleanup_test_blocks(soc, authenticated, source_ip, baseline_ids)
         require(not cleanup_errors, '; '.join(cleanup_errors))
         require(scan_block['id'] in revoked, 'Test scan block was not revoked by cleanup')
         recovered = wait_public_status(public, '/api/health', 200)
         final_state = telemetry_counts(ssh_host, source_ip, started_sql)
-        require(not new_test_blocks(all_ip_blocks(l2), source_ip, baseline_ids),
+        require(not new_test_blocks(all_ip_blocks(soc), source_ip, baseline_ids),
                 'A new test automatic block remains active after cleanup')
 
-        cache_provider_rows = l2.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
+        cache_provider_rows = soc.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
         cache_observations_before = provider_observation_map(cache_provider_rows)
         require(set(cache_observations_before) == {'IPINFO', 'ABUSEIPDB'},
                 'Both providers must have fresh real cache entries before cache acceptance')
@@ -466,10 +466,10 @@ def main():
         require(cache_recent_lookup == ['0'],
                 'A recent lookup would deduplicate the independent provider-cache check')
         attempts_before_cache = telemetry_counts(ssh_host, source_ip, started_sql)['provider_attempts']
-        cache_request = l2.request('POST',
+        cache_request = soc.request('POST',
             f'/api/siem/ip-intelligence/lookup?ip={source_ip}&reason=AWS_CACHE_VERIFY', {})
         cache_request_id = cache_request.get('request_id')
-        duplicate_request = l2.request('POST',
+        duplicate_request = soc.request('POST',
             f'/api/siem/ip-intelligence/lookup?ip={source_ip}&reason=AWS_CACHE_VERIFY', {})
         require(cache_request_id and duplicate_request.get('request_id') == cache_request_id,
                 'Duplicate lookup did not reuse the queued request')
@@ -480,7 +480,7 @@ def main():
                 break
             time.sleep(2)
         require(cache_job_status == 'DONE', 'Cache lookup job did not finish')
-        cache_rows_after = l2.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
+        cache_rows_after = soc.request('GET', f'/api/siem/ip-intelligence?ip={source_ip}')
         cache_observations_after = provider_observation_map(cache_rows_after)
         attempts_after_cache = telemetry_counts(ssh_host, source_ip, started_sql)['provider_attempts']
         cache_reused = (cache_observations_after == cache_observations_before
@@ -518,7 +518,7 @@ def main():
     except BaseException as error:
         failure = error
     finally:
-        revoked, cleanup_errors = cleanup_test_blocks(l2, authenticated, source_ip, baseline_ids)
+        revoked, cleanup_errors = cleanup_test_blocks(soc, authenticated, source_ip, baseline_ids)
         cleanup_errors.extend(logout_clients(authenticated))
     if failure is not None:
         if cleanup_errors:

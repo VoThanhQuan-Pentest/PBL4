@@ -52,8 +52,7 @@ class DashboardFxmlSmokeTest {
                         Map.of("URGENT", 3L, "HIGH", 7L, "MEDIUM", 8L, "LOW", 4L),
                         Map.of("NEW", 9L, "IN_PROGRESS", 8L, "CLOSED", 5L),
                         Map.of("INVESTIGATE", 20L, "POTENTIAL_NOISE", 2L),
-                        Map.of("L1", 14L, "L2", 8L),
-                        Map.of("ELASTIC", 12L, "UEBA", 10L)), List.of());
+                        Map.of("ELASTIC", 12L, "CORRELATION", 10L)), List.of());
                 ScrollPane scroll = new ScrollPane(overview);
                 scroll.setFitToWidth(true);
                 host.getChildren().add(scroll);

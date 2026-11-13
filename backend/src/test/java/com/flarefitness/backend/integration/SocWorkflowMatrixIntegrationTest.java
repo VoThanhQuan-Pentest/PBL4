@@ -214,7 +214,7 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
     private SiemIncident incident(String family, int variant, String suffix, String customer) {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         SiemIncident value = new SiemIncident(); value.setId("matrix-incident-" + suffix); value.setGroupingKey("matrix-group-" + suffix);
-        value.setTitle(family + " owned evidence variant " + variant); value.setServiceId("flare-web"); value.setRuleId("FLARE_UEBA_" + family);
+        value.setTitle(family + " owned evidence variant " + variant); value.setServiceId("flare-web"); value.setRuleId("AUTH_INVESTIGATION_" + family);
         value.setOrigin(IncidentOrigin.CORRELATION); value.setTargetUserId(customer);
         value.setBucketStart(now.minusHours(1)); value.setSourceIp("198.51.100." + (variant + 1)); value.setSourceSeverity("high");
         value.setScore(45 + variant * 5); value.setSeverity(IncidentSeverity.values()[variant % IncidentSeverity.values().length]);

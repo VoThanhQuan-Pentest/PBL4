@@ -14,7 +14,7 @@ class SiemElasticGatewayTest {
             "https://elasticsearch:9200",
             "flare_siem_reader",
             "/not-used/password",
-            "/not-used/ca");
+            "/not-used/ca", ".alerts-security.alerts-flare-lab");
 
     @Test
     void parsesFlattenedElasticSecurityAlertFields() throws Exception {

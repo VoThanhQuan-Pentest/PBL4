@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only one-hour HTTP/container stability gate for a disposable CI project.
 
-This is application/pipeline stability evidence, not fixed-model qualification.
+This is application and ingestion stability evidence.
 The surrounding runtime workflow verifies ELK ingestion and restart recovery.
 """
 import argparse
@@ -56,7 +56,7 @@ def observe(seconds, probe, *, clock=time.monotonic, sleep=time.sleep, progress=
     started = clock()
     result = {"status": "RUNNING", "cycles": 0, "http_evaluations": 0,
               "continuous_seconds": 0, "minimum_available_bytes": None, "minimum_free_bytes": None,
-              "model_training_requested": False, "fixed_model_qualified": False}
+              "runtime_stability_only": True}
     while True:
         memory, disk = probe()
         result["cycles"] += 1
@@ -125,7 +125,7 @@ def main(output, seconds):
         print(json.dumps(result))
     except Exception as error:
         publish({"status": "FAILED", "error_type": type(error).__name__, "reason": str(error),
-                 "fixed_model_qualified": False})
+                 "runtime_stability_only": True})
         raise
 
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """AWS lab operator workflow, through existing APIs and a loopback origin only."""
 import argparse
-from datetime import datetime, timedelta, timezone
 import http.cookiejar
 import json
 import os
@@ -68,9 +67,20 @@ def provision(args, state):
         private_json(args.credentials, state, first=True)
     if state['dataset'] != args.dataset or state['bootstrap_id'] != bootstrap['id']:
         raise ValueError('Credential file belongs to another dataset/bootstrap')
+    accounts = state.setdefault('accounts', {})
+    if 'soc' not in accounts:
+        legacy_soc = accounts.get('l2') or accounts.get('l1')
+        if legacy_soc:
+            accounts['soc'] = dict(legacy_soc)
+        for key in ('l1', 'l2'):
+            if key in accounts:
+                accounts[key]['role'] = 'SOC'
+        if legacy_soc:
+            accounts['soc']['role'] = 'SOC'
+            private_json(args.credentials, state)
     client = Client(args.url)
     client.login(state['accounts'].get('admin', bootstrap) if state.get('bootstrap_disabled') else bootstrap)
-    for key, role in (('admin', 'Admin'), ('l1', 'SOC L1'), ('l2', 'SOC L2')):
+    for key, role in (('admin', 'Admin'), ('soc', 'SOC')):
         if key not in state['accounts']:
             state['accounts'][key] = {'username': f'aws_{args.dataset}_{key}',
                                       'password': 'Aa1#' + secrets.token_urlsafe(24), 'role': role}
@@ -104,23 +114,18 @@ def provision(args, state):
         permanent.request('DELETE', '/api/admin/users/' + state['bootstrap_id'])
         state['bootstrap_disabled'] = True
         private_json(args.credentials, state)
-    print('Operational Admin, L1 and L2 created; temporary bootstrap retired. Credentials stay in the private file.')
+    print('Operational Admin and SOC credentials verified; temporary bootstrap retired. Credentials stay in the private file.')
 
 def verify(args, state):
     admin = None
-    for key in ('admin', 'l1', 'l2'):
+    for key in ('admin', 'soc'):
         client = Client(args.url)
-        client.login(state['accounts'][key])
-        client.request('GET', '/api/siem/status')
-        if key == 'l1':
-            try:
-                client.request('POST', '/api/siem/signatures/absent-preflight/activate?version=0', {})
-            except urllib.error.HTTPError as error:
-                if error.code != 403:
-                    raise
-                error.close()
-            else:
-                raise RuntimeError('L1 activation was not denied')
+        login = client.login(state['accounts'][key])
+        if key == 'soc' and login['user']['role'] != 'SOC':
+            raise RuntimeError('SOC account did not return the canonical role')
+        status = client.request('GET', '/api/siem/status')
+        if not status.get('enabled') or not status.get('elasticsearch_available'):
+            raise RuntimeError('Deterministic SIEM or Elasticsearch is not ready')
         if key == 'admin':
             admin = client
         else:
@@ -138,11 +143,8 @@ def verify(args, state):
         raise RuntimeError('Customer SIEM access was not denied')
     finally:
         customer.request('POST', '/api/auth/logout', {})
-    ueba = admin.request('GET', '/api/siem/ueba/status')
     protection = admin.request('GET', '/api/siem/prevention/status')
-    passed = (ueba.get('worker_available') is True and ueba.get('model_available') is True
-              and ueba.get('active_model_provenance') == 'DEMO_ONLY'
-              and protection.get('gateway_state') == 'APPLIED'
+    passed = (protection.get('gateway_state') == 'APPLIED'
               and protection.get('active_signatures', 0) > 0
               and protection.get('ipinfo_state') == 'CONFIGURED'
               and protection.get('abuse_ip_db_state') == 'CONFIGURED')
@@ -150,32 +152,14 @@ def verify(args, state):
     admin.request('POST', '/api/auth/logout', {})
     passed = passed and {row['provider'] for row in intel if row['status'] == 'FRESH' and row['data_provenance'] == 'REAL'} == {'IPINFO', 'ABUSEIPDB'}
     print(json.dumps({'passed': passed, 'scope': 'aws-soc-api', 'rbac': True,
-                      'ueba': ueba, 'prevention': protection,
+                      'prevention': protection,
                       'provider_results': [{key: row[key] for key in ('provider', 'status', 'data_provenance', 'observed_at')} for row in intel]}))
     if not passed:
         raise SystemExit(1)
 
-def train(args, state):
-    admin = Client(args.url)
-    admin.login(state['accounts']['admin'])
-    # Server requires windows to be at least 15 minutes old; retain one minute of clock margin.
-    now = (datetime.now(timezone.utc) - timedelta(minutes=16)).replace(tzinfo=None)
-    job = admin.request('POST', '/api/siem/ueba/training-jobs',
-                        {'from': (now - timedelta(days=14)).isoformat(), 'to': now.isoformat()})
-    for _ in range(120):
-        job = admin.request('GET', '/api/siem/ueba/training-jobs/' + job['id'])
-        if job['status'] in ('SUCCEEDED', 'FAILED', 'ACTIVE'):
-            break
-        time.sleep(5)
-    if job['status'] != 'SUCCEEDED' or job.get('data_provenance') != 'DEMO_ONLY':
-        raise RuntimeError('Candidate did not succeed as DEMO_ONLY; inspect training job in JavaFX')
-    activated = admin.request('POST', '/api/siem/ueba/models/' + job['model_version'] + '/activate', {})
-    print(json.dumps({'job_id': job['id'], 'model_version': job['model_version'],
-                      'status': activated['status'], 'data_provenance': activated['data_provenance']}))
-
 def signature(args, state):
     client = Client(args.url)
-    client.login(state['accounts']['l2'])
+    client.login(state['accounts']['soc'])
     def find():
         rows = client.request('GET', '/api/siem/signatures?size=100')['content']
         return next((row for row in rows if row['kind'] == 'PATH_EXACT' and row.get('match_value') == '/.env' and row.get('http_method') == 'GET'), None)
@@ -198,7 +182,7 @@ def signature(args, state):
 
 def lookup(args, state):
     client = Client(args.url)
-    client.login(state['accounts']['l2'])
+    client.login(state['accounts']['soc'])
     client.request('POST', '/api/siem/ip-intelligence/lookup?ip=8.8.4.4&reason=AWS_ACCEPTANCE', {})
     for _ in range(18):
         rows = client.request('GET', '/api/siem/ip-intelligence?ip=8.8.4.4')
@@ -210,7 +194,7 @@ def lookup(args, state):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action', choices=('provision', 'verify', 'train', 'signature', 'lookup'))
+    p.add_argument('action', choices=('provision', 'verify', 'signature', 'lookup'))
     p.add_argument('--url', default='http://127.0.0.1:18088')
     p.add_argument('--credentials', type=Path, required=True)
     p.add_argument('--bootstrap', type=Path)
@@ -223,7 +207,7 @@ def main():
         p.error('Provision requires --bootstrap')
     os.umask(0o077)
     state = json.loads(args.credentials.read_text()) if args.credentials.exists() else {}
-    {'provision': provision, 'verify': verify, 'train': train, 'signature': signature, 'lookup': lookup}[args.action](args, state)
+    {'provision': provision, 'verify': verify, 'signature': signature, 'lookup': lookup}[args.action](args, state)
 
 if __name__ == '__main__':
     try:

@@ -48,7 +48,7 @@ public final class SiemDtos {
     }
 
     public record Capabilities(String role, List<TransitionAction> actions,
-                               boolean canRevokeCustomerSessions, boolean canManageModels) {
+                               boolean canRevokeCustomerSessions) {
     }
 
     public record TransitionIncident(
@@ -70,63 +70,6 @@ public final class SiemDtos {
                                           String actorUserId, long newAuthVersion,
                                           LocalDateTime effectiveAt, boolean sessionsInvalidated) {
     }
-
-    public record UebaStatus(boolean workerAvailable, boolean modelAvailable,
-                             String activeModelVersion, String activeModelProvenance,
-                             String reason, int featureSchemaVersion,
-                             List<String> featureNames, long pendingAggregationEvents,
-                             long pendingExportEvents, long pendingScoringWindows) { }
-
-    public record StartUebaTraining(@NotNull LocalDateTime from, @NotNull LocalDateTime to,
-                                    @Pattern(regexp = "[a-z0-9_-]{8,96}") String recipeId) {
-        public StartUebaTraining(LocalDateTime from, LocalDateTime to) { this(from, to, null); }
-    }
-
-    public record EvaluateUebaModel(@Pattern(regexp = "[a-z0-9_-]{8,64}") String datasetId) { }
-
-    public record StartUebaShadow(@NotNull @Pattern(regexp = "[a-z0-9_-]{8,64}") String modelVersion) { }
-
-    public record UebaShadowRun(String id, String modelVersion, String status, String dataProvenance,
-                                LocalDateTime createdAt, LocalDateTime updatedAt, long acknowledgedWindows,
-                                String lastErrorType, Map<String, Object> state) { }
-
-    public record UebaRecipe(String recipeId, String datasetId, String dataProvenance,
-                             int featureSchemaVersion, int trainingWindows, int calibrationWindows,
-                             LocalDateTime from, LocalDateTime to, int completedSearchFits) { }
-
-    public record UebaTrainingJob(String id, String modelVersion, String status,
-                                  String dataProvenance, int trainingWindows, int calibrationWindows,
-                                  LocalDateTime createdAt, LocalDateTime activatedAt,
-                                  int featureSchemaVersion, String recipeId, String datasetId,
-                                  String evaluationStatus, String qualityGate,
-                                  Map<String, Object> evaluationSummary) {
-        public UebaTrainingJob(String id, String modelVersion, String status, String dataProvenance,
-                                int trainingWindows, int calibrationWindows, LocalDateTime createdAt, LocalDateTime activatedAt) {
-            this(id, modelVersion, status, dataProvenance, trainingWindows, calibrationWindows,
-                    createdAt, activatedAt, 1, "legacy-v1", null, "NOT_RUN", "NOT_RUN", Map.of());
-        }
-    }
-
-    public enum AccountWatchView { RISK, BASELINE_GAPS, ALL }
-
-    public record WatchAccount(String accountId, int maximumRisk,
-                               LocalDateTime lastWindow, long flaggedWindows,
-                               String baselineStatus, long trustedWindowCount,
-                               int requiredWindowCount, int historyDays,
-                               LocalDateTime baselineAsOf, boolean riskAvailable) {
-        public WatchAccount(String accountId, int maximumRisk, LocalDateTime lastWindow, long flaggedWindows) {
-            this(accountId, maximumRisk, lastWindow, flaggedWindows, null, 0, 30, 14, null, true);
-        }
-    }
-
-    public record BehaviorWindow(String id, String accountId, LocalDateTime windowStart,
-                                 LocalDateTime windowEnd, int eventCount,
-                                 boolean baselineEstablished, Map<String, Double> features,
-                                 String sourceIp, String userAgentFamily, String demoLabel,
-                                 String scoreStatus, String modelVersion,
-                                 Double anomalyPercentile, Integer riskScore,
-                                 String riskReasons, Integer personalFeatureSchemaVersion,
-                                 Integer scoredFeatureSchemaVersion) { }
 
     /** Only server-authored, allowlisted fields; never request bodies, URLs or credentials. */
     public record SecurityEventEvidence(String id, LocalDateTime eventTimestamp,
@@ -177,7 +120,6 @@ public final class SiemDtos {
             long version,
             IncidentOrigin origin,
             String targetUserId,
-            String detectorModelVersion,
             IncidentNature nature,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
             AssignedAnalyst assignedAnalyst
@@ -190,7 +132,7 @@ public final class SiemDtos {
             return new Incident(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score,
                     severity, classification, classificationReason, missingData, status, conclusion,
                     assigneeUserId, manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen,
-                    lastSeen, updatedAt, version, origin, targetUserId, detectorModelVersion, nature, analyst);
+                    lastSeen, updatedAt, version, origin, targetUserId, nature, analyst);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -200,25 +142,11 @@ public final class SiemDtos {
                         boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
                         LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
                         IncidentOrigin origin, String targetUserId,
-                        String detectorModelVersion, IncidentNature nature) {
+                        IncidentNature nature) {
             this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, origin, targetUserId, detectorModelVersion, nature, null);
-        }
-
-        public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
-                        LocalDateTime bucketStart, String sourceSeverity, int score, IncidentSeverity severity,
-                        IncidentClassification classification, String classificationReason, boolean missingData,
-                        IncidentStatus status, IncidentConclusion conclusion, String assigneeUserId,
-                        boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
-                        LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
-                        IncidentOrigin origin, String targetUserId,
-                        String detectorModelVersion) {
-            this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
-                    classification, classificationReason, missingData, status, conclusion, assigneeUserId,
-                    manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, origin, targetUserId, detectorModelVersion, IncidentNature.UNKNOWN);
+                    version, origin, targetUserId, nature, null);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -231,7 +159,7 @@ public final class SiemDtos {
             this(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, origin, targetUserId, null, IncidentNature.UNKNOWN);
+                    version, origin, targetUserId, IncidentNature.UNKNOWN);
         }
     }
 

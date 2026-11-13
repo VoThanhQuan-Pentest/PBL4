@@ -6,6 +6,9 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.MySQLContainer;
@@ -46,10 +49,13 @@ class FlywayUpgradeIntegrationTest {
                         + "'PENDING',CURRENT_TIMESTAMP,DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 5 MINUTE),0)");
             }
 
+            flyway(mysql, "42").migrate();
+            seedV43AiRemovalFixture(mysql);
+
             Flyway latestFlyway = flyway(mysql, null);
             latestFlyway.migrate();
 
-            assertThat(latestFlyway.info().current().getVersion().getVersion()).isEqualTo("42");
+            assertThat(latestFlyway.info().current().getVersion().getVersion()).isEqualTo("43");
             try (Connection connection = connection(mysql)) {
                 try (var statement = connection.createStatement()) {
                     statement.executeUpdate("INSERT INTO tbl_khach_hang (id,ten_khach,sdt) VALUES "
@@ -119,6 +125,28 @@ class FlywayUpgradeIntegrationTest {
                                 + "WHERE table_schema = DATABASE() AND table_name = 'siem_incidents' "
                                 + "AND column_name = 'incident_nature'"))
                         .isEqualTo("UNKNOWN");
+                assertThat(readString(connection,
+                        "SELECT role FROM tbl_nguoi_dung WHERE id='v43-soc-actor'"))
+                        .isEqualTo("SOC");
+                assertThat(readString(connection,
+                        "SELECT auth_version FROM tbl_nguoi_dung WHERE id='v43-soc-actor'"))
+                        .isEqualTo("1");
+                assertThat(readCount(connection,
+                        "SELECT COUNT(*) FROM siem_incidents WHERE id='v43-ai-case'"))
+                        .isZero();
+                String bridgeId = readString(connection,
+                        "SELECT incident_id FROM siem_containment_actions WHERE id='v43-containment'");
+                assertThat(bridgeId).startsWith("sc-");
+                assertThat(readCount(connection,
+                        "SELECT COUNT(*) FROM siem_incidents WHERE id='" + bridgeId
+                                + "' AND origin='MANUAL' AND rule_id='SOC_CONTROL_REVIEW'"))
+                        .isEqualTo(1);
+                assertThat(readCount(connection,
+                        "SELECT COUNT(*) FROM siem_ai_archive_receipts WHERE consumed_at IS NOT NULL"))
+                        .isEqualTo(1);
+                assertThat(readString(connection,
+                        "SELECT session_pseudonym FROM siem_security_events WHERE id='v43-auth-event'"))
+                        .isEqualTo("session-hash-kept");
             }
             assertThat(latestFlyway.migrate().migrationsExecuted).isZero();
         } finally {
@@ -134,6 +162,21 @@ class FlywayUpgradeIntegrationTest {
             configuration.target(target);
         }
         return configuration.load();
+    }
+
+    private void seedV43AiRemovalFixture(MySQLContainer<?> mysql) throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+        try (Connection connection = connection(mysql)) {
+            AwsBackupUpgradeRehearsal.insertSocUser(connection, "v43-soc-actor", "v43_soc_actor");
+            AwsBackupUpgradeRehearsal.insertAiIncident(connection, "v43-ai-case", now);
+            AwsBackupUpgradeRehearsal.insertAiControlFixture(connection, "v43-ai-case", "v43-containment",
+                    "v43-evidence", "v43-alert", "v43-finding", "v43-soc-actor", now);
+            AwsBackupUpgradeRehearsal.insertBehaviorWindow(connection, "v43-window", "v43-soc-actor", now);
+            AwsBackupUpgradeRehearsal.insertRawEvent(connection, "v43-auth-event", now);
+            Map<String, Long> counts = AwsBackupUpgradeRehearsal.archiveCounts(connection);
+            AwsBackupUpgradeRehearsal.createArchiveReceipt(connection, "a".repeat(64), "local-v43-fixture",
+                    counts, now);
+        }
     }
 
     private void seedVersionThreeSnapshot(MySQLContainer<?> mysql) throws Exception {

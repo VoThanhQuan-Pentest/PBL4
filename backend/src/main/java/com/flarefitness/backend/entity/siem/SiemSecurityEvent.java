@@ -41,15 +41,8 @@ public class SiemSecurityEvent extends BaseEntity {
     @Column(name = "exported_at")
     @UtcDateTime
     private LocalDateTime exportedAt;
-    @Column(name = "aggregated_at")
-    @UtcDateTime
-    private LocalDateTime aggregatedAt;
     @Column(name = "demo_label", length = 16)
     private String demoLabel;
-    @Column(name = "telemetry_contract_version")
-    private Integer telemetryContractVersion;
-    @Column(name = "endpoint_category", length = 32)
-    private String endpointCategory;
     @Column(name = "session_pseudonym", length = 64)
     private String sessionPseudonym;
     @Column(name = "session_issued_at")
@@ -117,14 +110,8 @@ public class SiemSecurityEvent extends BaseEntity {
     public void setTraceId(String value) { this.traceId = value; }
     public LocalDateTime getExportedAt() { return exportedAt; }
     public void setExportedAt(LocalDateTime value) { this.exportedAt = value; }
-    public LocalDateTime getAggregatedAt() { return aggregatedAt; }
-    public void setAggregatedAt(LocalDateTime value) { this.aggregatedAt = value; }
     public String getDemoLabel() { return demoLabel; }
     public void setDemoLabel(String value) { demoLabel = value; }
-    public Integer getTelemetryContractVersion() { return telemetryContractVersion; }
-    public void setTelemetryContractVersion(Integer value) { telemetryContractVersion = value; }
-    public String getEndpointCategory() { return endpointCategory; }
-    public void setEndpointCategory(String value) { endpointCategory = value; }
     public String getSessionPseudonym() { return sessionPseudonym; }
     public void setSessionPseudonym(String value) { sessionPseudonym = value; }
     public LocalDateTime getSessionIssuedAt() { return sessionIssuedAt; }

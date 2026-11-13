@@ -6,6 +6,7 @@ import com.flarefitness.backend.exception.BadRequestException;
 import com.flarefitness.backend.repository.siem.SiemIncidentRepository;
 import com.flarefitness.backend.security.CurrentUserPrincipal;
 import com.flarefitness.backend.dto.siem.SiemDtos;
+import com.flarefitness.backend.dto.common.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.time.*;
@@ -26,8 +27,11 @@ public class SiemWorkspaceService {
     private final SiemIncidentService workflow;
     private final JdbcTemplate jdbc;
     private final com.flarefitness.backend.repository.UserRepository users;
-    public SiemWorkspaceService(SiemEvidenceService evidence,SiemIncidentRepository incidents,SiemIncidentService workflow,JdbcTemplate jdbc,com.flarefitness.backend.repository.UserRepository users) {
-        this.evidence=evidence;this.incidents=incidents;this.workflow=workflow;this.jdbc=jdbc;this.users=users;
+    private final com.flarefitness.backend.repository.siem.SiemSecurityEventRepository securityEvents;
+    public SiemWorkspaceService(SiemEvidenceService evidence,SiemIncidentRepository incidents,SiemIncidentService workflow,
+            JdbcTemplate jdbc,com.flarefitness.backend.repository.UserRepository users,
+            com.flarefitness.backend.repository.siem.SiemSecurityEventRepository securityEvents) {
+        this.evidence=evidence;this.incidents=incidents;this.workflow=workflow;this.jdbc=jdbc;this.users=users;this.securityEvents=securityEvents;
     }
     public record EvidenceScope(SiemDtos.Incident incident,SiemEvidenceService.Filter filter,Set<String> references,Set<String> eventIds,boolean fixture) { }
     @Transactional(readOnly=true)
@@ -62,8 +66,7 @@ public class SiemWorkspaceService {
         var incident=workflow.incidentProjection(id);
         Set<String> refs=new HashSet<>(jdbc.query("SELECT elastic_index,elastic_id FROM siem_evidence_refs WHERE incident_id=?",
                 (r,n)->r.getString(1)+"\n"+r.getString(2),id));
-        Set<String> ids=new HashSet<>(jdbc.query("SELECT a.observed_attempt_id FROM siem_postlogin_decisions d JOIN sensitive_action_confirmations a ON a.id=d.challenge_id WHERE d.incident_id=? AND a.observed_attempt_id IS NOT NULL",(r,n)->r.getString(1),id));
-        ids.addAll(jdbc.query("SELECT execution_event_id FROM siem_postlogin_decisions WHERE incident_id=? AND execution_event_id IS NOT NULL",(r,n)->r.getString(1),id));
+        Set<String> ids=new HashSet<>();
         ids.addAll(jdbc.query("SELECT r.source_event_id FROM siem_signature_requests r JOIN siem_recurrence_episodes e ON e.id=r.episode_id WHERE e.incident_id=?",(r,n)->r.getString(1),id));
         ids.addAll(jdbc.query("SELECT e.event_id FROM siem_auth_finding_events e JOIN siem_auth_findings f ON f.id=e.finding_id WHERE f.incident_id=?",(r,n)->r.getString(1),id));
         LocalDateTime from=incident.firstSeen().minusMinutes(5),to=incident.lastSeen().plusMinutes(5);
@@ -82,6 +85,19 @@ public class SiemWorkspaceService {
             return new SiemEvidenceService.Page(List.of(),null,"NO_DETECTION_LOG");
         return evidence.search(scope.filter(),cursor,id,scope.references(),scope.eventIds(),includeRelated&&scope.references().isEmpty());
     }
+    @Transactional(readOnly=true)
+    public PageResponse<SiemDtos.SecurityEventEvidence> incidentSecurityEvents(String id,int page,int size) {
+        if(page<0||size<1||size>200)throw new BadRequestException("Invalid security-event page.");
+        var incident=workflow.incidentProjection(id);
+        LocalDateTime from=incident.firstSeen().minusMinutes(5),to=incident.lastSeen().plusMinutes(5);
+        if(Duration.between(from,to).compareTo(Duration.ofDays(30))>0)from=to.minusDays(30);
+        var result=securityEvents.findIncidentEvidence(incident.targetUserId(),incident.sourceIp(),from,to,
+                org.springframework.data.domain.PageRequest.of(page,size)).map(event->new SiemDtos.SecurityEventEvidence(
+                        event.getId(),event.getEventTimestamp(),event.getEventType(),event.getAction(),event.getOutcome(),
+                        event.getSourceIp(),event.getRouteGroup(),event.getHttpStatus(),event.getUserAgentFamily(),
+                        event.getTraceId(),event.getDemoLabel()));
+        return PageResponse.from(result);
+    }
     @Transactional
     public SiemDtos.Incident create(Create input,Authentication authentication) {
         if (authentication==null || !(authentication.getPrincipal() instanceof CurrentUserPrincipal actor))
@@ -96,7 +112,7 @@ public class SiemWorkspaceService {
         LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC);
         SiemIncident incident=new SiemIncident();
         incident.setId("siem-incident-"+UUID.randomUUID());incident.setGroupingKey("manual:"+UUID.randomUUID());
-        incident.setOrigin(IncidentOrigin.MANUAL);incident.setQueueTier(IncidentQueueTier.L1);
+        incident.setOrigin(IncidentOrigin.MANUAL);
         incident.setNature(IncidentNature.UNKNOWN);incident.setSourceIp(ips.size()==1?ips.iterator().next():null);
         Set<String> targets=new HashSet<>();
         for(JsonNode hit:hits){var source=hit.path("_source");String target=source.path("target").path("user").path("id").asText();

@@ -1,5 +1,5 @@
-# Merge after docker-compose.yml, docker-compose.otp-local.yml,
-# docker-compose.postlogin-project.yml and observability/docker-compose.monitor.yml.
+# Merge after docker-compose.yml, docker-compose.otp-local.yml and
+# observability/docker-compose.monitor.yml.
 # Reuses the OTP application/database. The old ES/Logstash writers must be stopped
 # after clone verification and before this project opens their external volumes.
 services:
@@ -15,7 +15,6 @@ services:
       SIEM_ELASTICSEARCH_USERNAME: flare_siem_reader
       SIEM_ELASTICSEARCH_PASSWORD_FILE: /run/flare-secrets/siem-reader.password
       SIEM_ELASTICSEARCH_CA_FILE: /run/flare-secrets/ca.crt
-      SIEM_UEBA_ENABLED: "false"
       SIEM_PREVENTION_ENABLED: "true"
       SIEM_PREVENTION_DEMO_ENABLED: "false"
       SIEM_PREVENTION_RECURRENCE_MODE: ${FLARE_SIEM_RECURRENCE_MODE:-OBSERVE}

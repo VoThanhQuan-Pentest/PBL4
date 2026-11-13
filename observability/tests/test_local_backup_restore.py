@@ -26,9 +26,8 @@ def inventory_fixture():
     value = {
         "format": inventory.FORMAT,
         "schema_fingerprint_format": inventory.SCHEMA_FORMAT,
-        "schema_version": "36",
+        "schema_version": "43",
         "stored_object_counts": {"views": 0, "routines": 0, "triggers": 0, "events": 0},
-        "primary_models": [],
         "tables": {"owned_rows": {"columns": ["id"], "row_count": 2,
                                    "rows_sha256": "a" * 64, "schema_sha256": "b" * 64,
                                    "raw_ddl_sha256": "c" * 64, "auto_increment_next": 3}},
@@ -136,7 +135,7 @@ class LocalBackupRestoreContractTest(unittest.TestCase):
     def test_inventory_summary_reports_counts_only_and_rejects_empty_or_invalid_inventory(self):
         value = inventory_fixture()
         summary = restore.inventory_summary(_JsonPath(value))
-        self.assertEqual(summary["schema_version"], "36")
+        self.assertEqual(summary["schema_version"], "43")
         self.assertEqual(summary["table_count"], 1)
         self.assertEqual(summary["row_count_total"], 2)
         self.assertNotIn("rows_sha256", json.dumps(summary))

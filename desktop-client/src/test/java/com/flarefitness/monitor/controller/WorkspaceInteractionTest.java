@@ -28,7 +28,11 @@ class WorkspaceInteractionTest {
     static <T> T fx(Callable<T> action)throws Exception {FutureTask<T> task=new FutureTask<>(action);Platform.runLater(task);return task.get(15,TimeUnit.SECONDS);}
     static Object field(Object target,String name)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
     static void open(DashboardController target,String id)throws Exception {Method m=target.getClass().getDeclaredMethod("openIncident",String.class);m.setAccessible(true);m.invoke(target,id);}
-    static SiemModels.Incident incident(String id){var at=LocalDateTime.of(2026,10,23,12,0);return new SiemModels.Incident(id,"Case "+id,"flare","rule","192.0.2.25",at,"HIGH",90,"HIGH","INVESTIGATE","Demo workflow fixture; no live detection",false,"NEW","UNREVIEWED",null,false,0,0,at,at,at,0,"L1","ELASTIC",null);}
+    static void showQueue(Parent root) {
+        root.lookupAll(".nav-button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(button -> "Incident queue".equals(button.getText())).findFirst().orElseThrow().fire();
+    }
+    static SiemModels.Incident incident(String id){var at=LocalDateTime.of(2026,10,23,12,0);return new SiemModels.Incident(id,"Case "+id,"flare","rule","192.0.2.25",at,"HIGH",90,"HIGH","INVESTIGATE","Demo workflow fixture; no live detection",false,"NEW","UNREVIEWED",null,false,0,0,at,at,at,0,"ELASTIC",null,"UNKNOWN");}
     static class Api extends SiemApiClient {
         final Map<String,CompletableFuture<SiemModels.IncidentDetail>> details=new HashMap<>();
         Api(){super("http://127.0.0.1:8089");details.put("a",new CompletableFuture<>());details.put("b",new CompletableFuture<>());}
@@ -37,6 +41,7 @@ class WorkspaceInteractionTest {
         @Override public CompletableFuture<SiemModels.IncidentDetail> incident(String id){return details.get(id);}
         @Override public CompletableFuture<List<SiemModels.History>> incidentHistory(String id){return CompletableFuture.completedFuture(List.of());}
         @Override public CompletableFuture<List<SiemModels.IpIntelligence>> incidentIpIntelligence(String id){return CompletableFuture.completedFuture(List.of());}
+        @Override public CompletableFuture<SiemModels.Page<SiemModels.SecurityEventEvidence>> incidentSecurityEvents(String id){return CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(),0,50,0,0,false));}
         @Override public CompletableFuture<SiemModels.Page<SiemModels.InvestigationQueueEntry>> queueSummaries(List<String> ids){return CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(),0,50,0,0,false));}
         @Override public CompletableFuture<SiemModels.InvestigationSummary> investigationSummary(String id){return CompletableFuture.completedFuture(new SiemModels.InvestigationSummary(WorkspaceInteractionTest.incident(id),Map.of(),Map.of(),"NO_DETECTION_LOG",LocalDateTime.now().minusHours(1),LocalDateTime.now(),List.of()));}
         @Override public CompletableFuture<SiemModels.TimelinePage> incidentTimeline(String id,String types,boolean related,String cursor){return CompletableFuture.completedFuture(new SiemModels.TimelinePage(List.of(),null,"NO_DETECTION_LOG",LocalDateTime.now()));}
@@ -45,8 +50,9 @@ class WorkspaceInteractionTest {
         @Override public CompletableFuture<SiemModels.Note> addNote(String id,String note){return CompletableFuture.failedFuture(new IllegalStateException("Save rejected for test"));}
     }
     static void snapshot(Parent root,String name)throws Exception {
+        root.applyCss();root.layout();
         String folder=System.getProperty("flare.siem.visualOutput");if(folder==null)return;
-        root.applyCss();root.layout();var image=root.snapshot(null,null);
+        var image=root.snapshot(null,null);
         java.awt.image.BufferedImage output=new java.awt.image.BufferedImage((int)image.getWidth(),(int)image.getHeight(),java.awt.image.BufferedImage.TYPE_INT_ARGB);
         for(int y=0;y<output.getHeight();y++)for(int x=0;x<output.getWidth();x++)output.setRGB(x,y,image.getPixelReader().getArgb(x,y));
         java.nio.file.Files.createDirectories(java.nio.file.Path.of(folder));javax.imageio.ImageIO.write(output,"png",java.nio.file.Path.of(folder,name+".png").toFile());
@@ -60,7 +66,7 @@ class WorkspaceInteractionTest {
         Api api=new Api();DashboardController[] controller=new DashboardController[1];Stage[] primary=new Stage[1];
         fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();
             primary[0]=new Stage();Scene scene=new Scene(root,1366,768);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());primary[0].setScene(scene);primary[0].show();
-            controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));return null;});
+            controller[0].initializeSession(api,new SiemModels.User("soc","soc","SOC","Practice SOC",null,null));showQueue(root);return null;});
         try {
             fx(()->{snapshot(primary[0].getScene().getRoot(),"queue-1366x768");return null;}); // drain the incident page completion
             fx(()->{var table=(TableView<?>)field(controller[0],"incidentTable");table.getSelectionModel().select(0);assertNull(field(controller[0],"incidentStage"));
@@ -80,7 +86,7 @@ class WorkspaceInteractionTest {
     }
     @Test void queueRefreshKeepsTheSelectedIncidentWhileDetailWindowIsSeparate()throws Exception{
         Api api=new Api();DashboardController[] controller=new DashboardController[1];Stage[] stage=new Stage[1];
-        fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();stage[0]=new Stage();stage[0].setScene(new Scene(root,1366,768));stage[0].show();controller[0].initializeSession(api,new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));return null;});
+        fx(()->{FXMLLoader loader=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent root=loader.load();controller[0]=loader.getController();stage[0]=new Stage();stage[0].setScene(new Scene(root,1366,768));stage[0].show();controller[0].initializeSession(api,new SiemModels.User("soc","soc","SOC","Practice SOC",null,null));showQueue(root);return null;});
         try{
             fx(()->null);
             fx(()->{var table=(TableView<?>)field(controller[0],"incidentTable");table.getSelectionModel().select(1);Method refresh=DashboardController.class.getDeclaredMethod("refreshIncidents");refresh.setAccessible(true);refresh.invoke(controller[0]);return null;});
@@ -91,7 +97,7 @@ class WorkspaceInteractionTest {
         Stage[] current=new Stage[1];
         fx(()->{current[0]=new Stage();new FlareSecurityApp().start(current[0]);return null;});
         try{
-            fx(()->{FlareSecurityApp.showDashboard(new Api(),new SiemModels.User("l1","l1","SOC L1","Practice L1",null,null));current[0].setMaximized(true);return null;});
+            fx(()->{FlareSecurityApp.showDashboard(new Api(),new SiemModels.User("soc","soc","SOC","Practice SOC",null,null));current[0].setMaximized(true);return null;});
             fx(()->{FlareSecurityApp.showLogin();return null;});
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
             while(!fx(()->!current[0].isMaximized()&&current[0].getWidth()<=650&&current[0].getHeight()<=570)&&System.nanoTime()<deadline)Thread.sleep(25);

@@ -121,27 +121,13 @@ public class SecurityEventExportWorker {
             if (value.getHttpMethod() != null) http.putObject("request").put("method", value.getHttpMethod());
             if (value.getHttpStatus() != null) http.putObject("response").put("status_code", value.getHttpStatus());
         }
-        boolean httpSession = "HTTP_REQUEST".equals(value.getEventType())
-                && Integer.valueOf(SecuritySessionContext.HTTP_EVENT_CONTRACT_VERSION).equals(value.getTelemetryContractVersion());
-        boolean postLoginSession = Integer.valueOf(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION)
-                .equals(value.getTelemetryContractVersion())
-                && (("AUTH".equals(value.getEventType()) && "LOGIN".equals(value.getAction()) && "SUCCESS".equals(value.getOutcome()))
-                    || (java.util.Set.of("DOMAIN_ACTION", "SENSITIVE_ACTION_ATTEMPT").contains(value.getEventType())
-                        && java.util.Set.of("PASSWORD_CHANGE", "EMAIL_CHANGE").contains(value.getAction())));
-        boolean investigationSession="AUTH_INVESTIGATION".equals(value.getEventType())&&value.getActorUserId()!=null
-                &&Integer.valueOf(SecuritySessionContext.SENSITIVE_ACTION_CONTEXT_VERSION).equals(value.getTelemetryContractVersion());
-        if (httpSession || postLoginSession || investigationSession) {
-            root.putObject("telemetry").putObject("contract").put("version", value.getTelemetryContractVersion());
-            if (httpSession) EndpointCategory.fromStored(value.getEndpointCategory()).ifPresent(category ->
-                        root.withObject("http").putObject("endpoint").put("category", category.name()));
-            if (value.getActorUserId() != null && !value.getActorUserId().isBlank()
-                    && value.getSessionPseudonym() != null && value.getSessionPseudonym().matches("[0-9a-f]{64}")
-                    && value.getSessionIssuedAt() != null
-                    && !value.getSessionIssuedAt().isAfter(value.getEventTimestamp())) {
-                ObjectNode session = root.putObject("session");
-                session.put("pseudonym", value.getSessionPseudonym());
-                session.put("issued_at", value.getSessionIssuedAt().toInstant(ZoneOffset.UTC).toString());
-            }
+        if (value.getActorUserId() != null && !value.getActorUserId().isBlank()
+                && value.getSessionPseudonym() != null && value.getSessionPseudonym().matches("[0-9a-f]{64}")
+                && value.getSessionIssuedAt() != null
+                && !value.getSessionIssuedAt().isAfter(value.getEventTimestamp())) {
+            ObjectNode session = root.putObject("session");
+            session.put("pseudonym", value.getSessionPseudonym());
+            session.put("issued_at", value.getSessionIssuedAt().toInstant(ZoneOffset.UTC).toString());
         }
         if (value.getUserAgentFamily() != null) root.putObject("user_agent").put("family", value.getUserAgentFamily());
         if(value.getAuthRequestId()!=null){
