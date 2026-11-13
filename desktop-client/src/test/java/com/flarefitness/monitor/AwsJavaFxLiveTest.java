@@ -193,6 +193,7 @@ class AwsJavaFxLiveTest {
                     if(detail.isPresent()&&detail.get().getScene().lookup("#incident-tabs") instanceof javafx.scene.control.TabPane tabs){
                         assertEquals(java.util.List.of("Thông tin log"),tabs.getTabs().stream().map(javafx.scene.control.Tab::getText).toList());var root=detail.get().getScene().getRoot();root.applyCss();root.layout();
                         boolean rows=root.lookupAll(".button").stream().filter(javafx.scene.control.Button.class::isInstance).map(javafx.scene.control.Button.class::cast).anyMatch(button->button.getText().equals("Khóa tài khoản"));
+                        rows=rows && root.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast).noneMatch(label->label.getText().equals("Đang đối chiếu bằng chứng…"));
                         if(rows){WritableImage snapshot=root.snapshot(null,null);BufferedImage picture=new BufferedImage((int)snapshot.getWidth(),(int)snapshot.getHeight(),BufferedImage.TYPE_INT_ARGB);
                             for(int y=0;y<picture.getHeight();y++)for(int x=0;x<picture.getWidth();x++)picture.setRGB(x,y,snapshot.getPixelReader().getArgb(x,y));
                             ImageIO.write(picture,"png",output.resolve("Incident-detail-live.png").toFile());ready.set(true);}
@@ -212,8 +213,8 @@ class AwsJavaFxLiveTest {
             result.put("observed_at", Instant.now().toString());
             mapper.writeValue(output.resolve("javafx-live-result.json").toFile(), result);
         } finally {
-            Platform.runLater(() -> {controllerRef.get().dispose();stageRef.get().close();});
-            api.logout().get(15, TimeUnit.SECONDS);
+            try { api.logout().get(15, TimeUnit.SECONDS); }
+            finally { Platform.runLater(() -> {controllerRef.get().dispose();stageRef.get().close();}); }
         }
     }
 }
