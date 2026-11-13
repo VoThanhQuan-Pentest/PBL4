@@ -64,7 +64,7 @@ public final class EvidenceBrowserPane extends VBox {
         }
         table.getSelectionModel().setSelectionMode(responseIncident==null?SelectionMode.MULTIPLE:SelectionMode.SINGLE);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        TableColumn<SiemModels.EvidenceItem,SiemModels.EvidenceItem> column=new TableColumn<>("Elasticsearch events · select rows with Ctrl / Shift");
+        TableColumn<SiemModels.EvidenceItem,SiemModels.EvidenceItem> column=new TableColumn<>(responseIncident!=null?"Chọn một log xác thực của tài khoản cần xử lý":"Elasticsearch events · select rows with Ctrl / Shift");
         column.setCellValueFactory(c->new ReadOnlyObjectWrapper<>(c.getValue()));
         column.setCellFactory(c->new TableCell<>() {
             @Override protected void updateItem(SiemModels.EvidenceItem item,boolean empty) {
@@ -95,7 +95,7 @@ public final class EvidenceBrowserPane extends VBox {
             var visible=accountPreset==null?page.content():page.content().stream().filter(EvidenceBrowserPane::authenticatedAccountEvidence).toList();
             table.getItems().setAll(visible);cursor=page.nextCursor();next.setDisable(cursor==null);
             status.setText(switch(page.sourceStatus()){
-                case "AVAILABLE" -> accountPreset==null?page.content().size()+" events · ELK · UTC":visible.size()+" log có tài khoản đã xác thực · chọn log rồi tạo ca; dùng Next nếu trang này chưa có log phù hợp";
+                case "AVAILABLE" -> accountPreset==null?page.content().size()+" events · ELK · UTC":visible.size()+(responseIncident!=null?" log có tài khoản đã xác thực · chọn một log để gắn tài khoản vào ca này":" log có tài khoản đã xác thực · chọn log rồi tạo ca")+"; dùng Next nếu trang này chưa có log phù hợp";
                 case "NO_DETECTION_LOG" -> "No detection log for this case / workflow fixture.";
                 case "UNAVAILABLE" -> "Elasticsearch unavailable; workflow notes remain available.";
                 case "DISABLED" -> "Elasticsearch reader disabled.";
