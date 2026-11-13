@@ -435,6 +435,7 @@ public class DashboardController {
         panel.getStyleClass().add("panel");
         TableView<SiemModels.IpBlock> table = new TableView<>();
         table.setPrefHeight(360);
+        table.setFixedCellSize(70);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.getColumns().add(column("IP", 160, SiemModels.IpBlock::ipAddress));
         table.getColumns().add(column("Nguồn", 140, item->SocFormat.label(item.sourceType())));
@@ -956,7 +957,7 @@ public class DashboardController {
         table.getColumns().add(2,column("Thời gian · UTC+7",220,IncidentPresentation::times));
         double[] minimumWidths={85,180,220,150,245,110,105,195};
         for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
-        table.setFixedCellSize(70);
+        table.setFixedCellSize(100);
         table.setRowFactory(t->{
             javafx.scene.control.TableRow<SiemModels.Incident> row=new javafx.scene.control.TableRow<>();
             row.setOnMouseClicked(event->{if(event.getClickCount()==2&&!row.isEmpty())openIncident(row.getItem().id());});return row;
