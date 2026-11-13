@@ -264,6 +264,9 @@ public class SiemIncidentService {
         String authority = actorAuthority(authentication);
         String previous = incident.getStatus() + "/" + incident.getConclusion() + "/" + incident.getAssigneeUserId();
         String reason = trimToNull(request.reason());
+        String note = trimToNull(request.note());
+        if (note != null && (note.length()>2000 || request.action()!=SiemDtos.TransitionAction.CLOSE))
+            throw new BadRequestException("Investigation note is limited to 2000 characters and saved when closing.");
 
         switch (request.action()) {
             case CLAIM -> {
@@ -308,6 +311,7 @@ public class SiemIncidentService {
         incident.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
         SiemIncident saved = incidentRepository.saveAndFlush(incident);
         if (reason != null) saveNote(saved.getId(), actorId, reason);
+        if (note != null && !note.equals(reason)) saveNote(saved.getId(), actorId, note);
         saveHistory(saved.getId(), actorId, request.action().name(), previous,
                 saved.getStatus() + "/" + saved.getConclusion() + "/" + saved.getAssigneeUserId(), reason);
         return toIncident(saved);
@@ -315,13 +319,10 @@ public class SiemIncidentService {
 
     private void requireClosePermission(SiemIncident incident, String authority,
                                         IncidentConclusion conclusion) {
-        if (conclusion == null || conclusion == IncidentConclusion.UNREVIEWED) {
-            throw new BadRequestException("Can chon ket luan truoc khi dong incident.");
-        }
-        if (conclusion==IncidentConclusion.TRUE_POSITIVE && (incident.getResponseVerifiedAt()==null
-                || incident.getRecoveryVerifiedAt()==null || !java.util.Objects.equals(incident.getVersion(),incident.getResponseVerificationVersion()))) {
-            throw new ConflictException("Verify response and recovery against the current incident version before confirming closure.");
-        }
+        if (conclusion != IncidentConclusion.TRUE_POSITIVE && conclusion != IncidentConclusion.FALSE_POSITIVE)
+            throw new BadRequestException("Choose True or False-positive before closing.");
+        if (conclusion==IncidentConclusion.TRUE_POSITIVE && incidentRepository.countUnresolvedResponses(incident.getId())>0)
+            throw new ConflictException("Gateway ACK or account response is still pending; refresh before confirming.");
     }
 
     private void requireTransitionReason(String reason) {

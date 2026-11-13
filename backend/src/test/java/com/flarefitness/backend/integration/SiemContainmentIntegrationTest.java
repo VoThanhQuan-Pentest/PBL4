@@ -102,24 +102,15 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(users.findById(customer.getId()).orElseThrow().isSocIsolationActive()).isFalse();
     }
 
-    @Test void confirmedClosureRequiresVerificationAgainstTheCurrentIncidentVersion() {
-        User actor=user("SOC"); SiemIncident incident=incident(actor,user("CUSTOMER"));
-        String reason="Workflow-only fixture: no response action or recovery is required.";
-        java.util.function.Supplier<com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident> close=()->
-            new com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident(
-                incidents.findById(incident.getId()).orElseThrow().getVersion(),
-                com.flarefitness.backend.dto.siem.SiemDtos.TransitionAction.CLOSE, reason, IncidentConclusion.TRUE_POSITIVE);
-        assertThatThrownBy(()->workflow.transitionIncident(incident.getId(),close.get(),principal(actor)))
-            .isInstanceOf(ConflictException.class);
-        containment.verify(incident.getId(),new SiemContainmentService.Verification(UUID.randomUUID().toString(),
-            incident.getVersion(),reason,"NOT_REQUIRED","NOT_REQUIRED"),principal(actor));
-        var changed=incidents.findById(incident.getId()).orElseThrow();
-        changed.setTitle(changed.getTitle()+" revised evidence");incidents.saveAndFlush(changed);
-        assertThatThrownBy(()->workflow.transitionIncident(incident.getId(),close.get(),principal(actor)))
-            .isInstanceOf(ConflictException.class);
-        containment.verify(incident.getId(),new SiemContainmentService.Verification(UUID.randomUUID().toString(),
-            incidents.findById(incident.getId()).orElseThrow().getVersion(),reason,"NOT_REQUIRED","NOT_REQUIRED"),principal(actor));
-        assertThat(workflow.transitionIncident(incident.getId(),close.get(),principal(actor)).status()).isEqualTo(IncidentStatus.CLOSED);
+    @Test void confirmsTrueAndPersistsNotesWithoutManualVerification() {
+        User actor=user("SOC");SiemIncident incident=incident(actor,user("CUSTOMER"));
+        String note="Investigation confirmed from verified server evidence.";
+        var close=new com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident(incident.getVersion(),
+            com.flarefitness.backend.dto.siem.SiemDtos.TransitionAction.CLOSE,"Final analyst decision",IncidentConclusion.TRUE_POSITIVE,note);
+        assertThat(workflow.transitionIncident(incident.getId(),close,principal(actor)).status()).isEqualTo(IncidentStatus.CLOSED);
+        assertThat(workflow.getIncident(incident.getId()).notes()).extracting(com.flarefitness.backend.dto.siem.SiemDtos.Note::content).contains(note);
+        assertThatThrownBy(()->workflow.transitionIncident(incident.getId(),close,principal(actor))).isInstanceOf(ConflictException.class);
+        assertThat(workflow.getIncident(incident.getId()).notes().stream().filter(n->note.equals(n.content())).count()).isEqualTo(1);
     }
 
     @Test void unresolvedContainmentCannotBeVerifiedAsRecovered() {
@@ -132,6 +123,10 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
             var check=new SiemContainmentService.Verification(UUID.randomUUID().toString(),
                 incidents.findById(incident.getId()).orElseThrow().getVersion(),reason,"PASSED","PASSED");
             assertThatThrownBy(()->containment.verify(incident.getId(),check,principal(actor))).isInstanceOf(ConflictException.class);
+            var close=new com.flarefitness.backend.dto.siem.SiemDtos.TransitionIncident(check.expectedVersion(),
+                com.flarefitness.backend.dto.siem.SiemDtos.TransitionAction.CLOSE,reason,IncidentConclusion.TRUE_POSITIVE,"Must not be saved on failure");
+            assertThatThrownBy(()->workflow.transitionIncident(incident.getId(),close,principal(actor))).isInstanceOf(ConflictException.class);
+            assertThat(workflow.getIncident(incident.getId()).notes()).extracting(com.flarefitness.backend.dto.siem.SiemDtos.Note::content).doesNotContain("Must not be saved on failure");
         }
     }
 }

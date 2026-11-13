@@ -323,9 +323,14 @@ public class SiemApiClient {
     }
     public CompletableFuture<SiemModels.Incident> transitionIncident(
             SiemModels.Incident incident, String action, String reason, String conclusion) {
+        return transitionIncident(incident,action,reason,conclusion,null);
+    }
+    public CompletableFuture<SiemModels.Incident> transitionIncident(
+            SiemModels.Incident incident, String action, String reason, String conclusion, String note) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("expected_version", incident.version());
         body.put("action", action);
+        if(note!=null&&!note.isBlank())body.put("note",note.trim());
         if (reason != null && !reason.isBlank()) body.put("reason", reason.trim());
         if (conclusion != null) body.put("conclusion", conclusion);
         return post("/api/siem/incidents/" + encode(incident.id()) + "/transitions",

@@ -55,8 +55,12 @@ public final class SiemDtos {
             @NotNull Long expectedVersion,
             @NotNull TransitionAction action,
             @Size(max = 2000) String reason,
-            IncidentConclusion conclusion
+            IncidentConclusion conclusion,
+            @Size(max = 2000) String note
     ) {
+        public TransitionIncident(Long expectedVersion, TransitionAction action, String reason, IncidentConclusion conclusion) {
+            this(expectedVersion, action, reason, conclusion, null);
+        }
     }
 
     public record RevokeSessions(

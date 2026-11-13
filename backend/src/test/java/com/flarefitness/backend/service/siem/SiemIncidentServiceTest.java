@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.times;
 
 import com.flarefitness.backend.dto.siem.SiemDtos;
 import com.flarefitness.backend.entity.User;
@@ -184,13 +187,17 @@ class SiemIncidentServiceTest {
     }
 
     @Test
-    void confirmedClosureRequiresCurrentResponseAndRecoveryVerification() {
+    void confirmedClosureChecksActualPendingActionsAndSavesTheNote() {
         SiemIncident incident=incident();incident.setStatus(IncidentStatus.IN_PROGRESS);incident.setAssigneeUserId("analyst-1");
         when(incidents.findById("inc-1")).thenReturn(Optional.of(incident));
-        var request=new SiemDtos.TransitionIncident(1L,SiemDtos.TransitionAction.CLOSE,"Confirmed after response checks",IncidentConclusion.TRUE_POSITIVE);
+        var request=new SiemDtos.TransitionIncident(1L,SiemDtos.TransitionAction.CLOSE,"Confirmed by log review",IncidentConclusion.TRUE_POSITIVE,"Analyst investigation notes");
+        when(incidents.countUnresolvedResponses("inc-1")).thenReturn(1L);
         assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
-        incident.setResponseVerifiedAt(LocalDateTime.now());incident.setRecoveryVerifiedAt(LocalDateTime.now());incident.setResponseVerificationVersion(0L);
-        assertThatThrownBy(()->service.transitionIncident("inc-1",request,auth("SOC"))).isInstanceOf(com.flarefitness.backend.exception.ConflictException.class);
+        verifyNoInteractions(notes);
+        when(incidents.countUnresolvedResponses("inc-1")).thenReturn(0L);
+        when(incidents.saveAndFlush(any())).thenAnswer(i->i.getArgument(0));
+        assertThat(service.transitionIncident("inc-1",request,auth("SOC")).status()).isEqualTo(IncidentStatus.CLOSED);
+        verify(notes,times(2)).save(any());
     }
 
     @Test

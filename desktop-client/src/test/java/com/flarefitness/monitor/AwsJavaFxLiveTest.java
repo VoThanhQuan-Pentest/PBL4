@@ -63,11 +63,12 @@ class AwsJavaFxLiveTest {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         AtomicReference<BorderPane> rootRef = new AtomicReference<>();
         AtomicReference<Stage> stageRef = new AtomicReference<>();
+        AtomicReference<DashboardController> controllerRef = new AtomicReference<>();
         Platform.runLater(() -> {
             try {
                 FXMLLoader loader = new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));
                 BorderPane root = loader.load();
-                DashboardController controller = loader.getController();
+                DashboardController controller = loader.getController();controllerRef.set(controller);
                 Stage stage = new Stage();
                 stage.setScene(new Scene(root, 1440, 1000));
                 stage.getScene().getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());
@@ -178,6 +179,29 @@ class AwsJavaFxLiveTest {
                     if(failure.get()!=null)throw new AssertionError("Live page snapshot failed",failure.get());
                 }
             }
+            var sample=incidents.content().stream().filter(i->"flare-lab-web-scan-404".equals(i.ruleId())).findFirst().orElseThrow();
+            CountDownLatch opened=new CountDownLatch(1);
+            Platform.runLater(()->{try{var method=DashboardController.class.getDeclaredMethod("openIncident",String.class);method.setAccessible(true);method.invoke(controllerRef.get(),sample.id());}
+                catch(Throwable error){failure.set(error);}finally{opened.countDown();}});
+            assertTrue(opened.await(10,TimeUnit.SECONDS));
+            boolean detailLoaded=false;
+            for(int attempt=0;attempt<60&&!detailLoaded;attempt++){
+                CountDownLatch inspected=new CountDownLatch(1);AtomicReference<Boolean> ready=new AtomicReference<>(false);
+                Platform.runLater(()->{try{
+                    var detail=javafx.stage.Window.getWindows().stream().filter(javafx.stage.Stage.class::isInstance).map(javafx.stage.Stage.class::cast)
+                        .filter(stage->stage.getTitle()!=null&&stage.getTitle().startsWith("Incident ·")).findFirst();
+                    if(detail.isPresent()&&detail.get().getScene().lookup("#incident-tabs") instanceof javafx.scene.control.TabPane tabs){
+                        assertEquals(java.util.List.of("Thông tin log"),tabs.getTabs().stream().map(javafx.scene.control.Tab::getText).toList());var root=detail.get().getScene().getRoot();root.applyCss();root.layout();
+                        boolean rows=root.lookupAll(".button").stream().filter(javafx.scene.control.Button.class::isInstance).map(javafx.scene.control.Button.class::cast).anyMatch(button->button.getText().equals("Khóa tài khoản"));
+                        if(rows){WritableImage snapshot=root.snapshot(null,null);BufferedImage picture=new BufferedImage((int)snapshot.getWidth(),(int)snapshot.getHeight(),BufferedImage.TYPE_INT_ARGB);
+                            for(int y=0;y<picture.getHeight();y++)for(int x=0;x<picture.getWidth();x++)picture.setRGB(x,y,snapshot.getPixelReader().getArgb(x,y));
+                            ImageIO.write(picture,"png",output.resolve("Incident-detail-live.png").toFile());ready.set(true);}
+                    }
+                }catch(Throwable error){failure.set(error);}finally{inspected.countDown();}});
+                assertTrue(inspected.await(10,TimeUnit.SECONDS));if(failure.get()!=null)throw new AssertionError("Live detail failed",failure.get());
+                detailLoaded=ready.get();if(!detailLoaded)Thread.sleep(300);
+            }
+            assertTrue(detailLoaded,"Live incident detail must show account actions without a timeline tab");
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("passed", true);
             result.put("environment", "AWS");
@@ -188,7 +212,7 @@ class AwsJavaFxLiveTest {
             result.put("observed_at", Instant.now().toString());
             mapper.writeValue(output.resolve("javafx-live-result.json").toFile(), result);
         } finally {
-            Platform.runLater(() -> stageRef.get().close());
+            Platform.runLater(() -> {controllerRef.get().dispose();stageRef.get().close();});
             api.logout().get(15, TimeUnit.SECONDS);
         }
     }

@@ -69,7 +69,11 @@ public class SiemInvestigationService {
         for(var incident:incidents)scopes.put(incident.id(),workspace.scope(incident.id(),50));
         var summaries=evidence.aggregateBatch(scopes);
         var related=evidence.aggregateRelatedBatch(scopes);
-        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?group.firstObservedAt():null,targets.resolve(incident,group,related.get(incident.id())));}).toList();
+        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?firstAvailableTime(group,related.get(incident.id())):null,targets.resolve(incident,group,related.get(incident.id())));}).toList();
+    }
+    private static LocalDateTime firstAvailableTime(SiemEvidenceService.Aggregate direct,SiemEvidenceService.Aggregate related) {
+        if(direct!=null && "AVAILABLE".equals(direct.sourceStatus()) && direct.firstObservedAt()!=null)return direct.firstObservedAt();
+        return related!=null && "AVAILABLE".equals(related.sourceStatus()) ? related.firstObservedAt() : null;
     }
     public Summary summary(String incident) {
         return summary(incident,false);
@@ -82,9 +86,10 @@ public class SiemInvestigationService {
         boolean noDirect=scope.references().isEmpty()&&scope.eventIds().isEmpty();
         var aggregate=scope.fixture()||noDirect?new SiemEvidenceService.Aggregate(Map.of(),"NO_DETECTION_LOG")
                 :evidence.aggregate(scope.filter(),scope.references(),scope.eventIds());
+        var related=evidence.aggregateRelatedBatch(Map.of(incident,scope)).get(incident);
         return new Summary(scope.incident(),aggregate.groups(),Map.copyOf(context),aggregate.sourceStatus(),
-                scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?aggregate.firstObservedAt():null,
-                targets.resolve(scope.incident(),aggregate,evidence.aggregateRelatedBatch(Map.of(incident,scope)).get(incident)));
+                scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?firstAvailableTime(aggregate,related):null,
+                targets.resolve(scope.incident(),aggregate,related));
     }
     /** Snapshot workflow references only (bounded), never all native log documents. */
     public Timeline timeline(String incident,String token,String requestedTypes,boolean related,int size) {

@@ -22,7 +22,7 @@ public class SiemTargetContextService {
         this.origin=origin;
     }
     public Target resolve(SiemDtos.Incident incident,SiemEvidenceService.Aggregate direct,SiemEvidenceService.Aggregate related) {
-        String name="flare-web".equals(incident.serviceId())?"Flare Fitness Web":incident.serviceId();
+        String name="flare-web".equals(incident.serviceId()) ? (origin.isBlank()?"Flare Fitness Web":URI.create(origin).getHost()) : incident.serviceId();
         for(var candidate:List.of(new Candidate(direct,"DIRECT"),new Candidate(related,"RELATED"))) {
             if(candidate.data()==null || !"AVAILABLE".equals(candidate.data().sourceStatus()))continue;
             LinkedHashSet<String> addresses=new LinkedHashSet<>();List<Reference> refs=new ArrayList<>();
@@ -37,7 +37,7 @@ public class SiemTargetContextService {
             }
             if(!addresses.isEmpty())return new Target(name,List.copyOf(addresses),candidate.provenance(),List.copyOf(refs));
         }
-        if("flare-web".equals(incident.serviceId()))return new Target("Flare Fitness Web",
+        if("flare-web".equals(incident.serviceId()))return new Target(name,
                 origin.isBlank()?List.of():List.of(URI.create(origin).getHost()),"CONFIGURED",List.of());
         return new Target(name==null?"Chưa xác định dịch vụ":name,List.of(),"UNKNOWN",List.of());
     }

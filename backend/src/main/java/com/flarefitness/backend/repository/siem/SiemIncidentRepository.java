@@ -14,6 +14,13 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 public interface SiemIncidentRepository
         extends JpaRepository<SiemIncident, String>, JpaSpecificationExecutor<SiemIncident> {
+    @org.springframework.data.jpa.repository.Query(value="""
+        SELECT (SELECT COUNT(*) FROM siem_ip_blocks b LEFT JOIN siem_prevention_policies p
+                  ON p.version=CASE WHEN b.revoked_at IS NULL THEN b.published_policy_version ELSE b.revoke_policy_version END
+                WHERE b.incident_id=:id AND p.acknowledged_at IS NULL)
+             + (SELECT COUNT(*) FROM siem_containment_actions c WHERE c.incident_id=:id AND c.status IN ('PENDING','FAILED'))
+        """,nativeQuery=true)
+    long countUnresolvedResponses(@org.springframework.data.repository.query.Param("id") String id);
     Optional<SiemIncident> findByGroupingKey(String groupingKey);
     long countByStatus(IncidentStatus status);
     long countBySeverity(IncidentSeverity severity);

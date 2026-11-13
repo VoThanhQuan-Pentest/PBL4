@@ -139,8 +139,6 @@ class SocWorkflowMatrixIntegrationTest extends ContainerizedIntegrationTest {
 
     private void verifyNoResponseRequired(SiemIncident incident, User analyst, String reason) {
         long version = incidents.findById(incident.getId()).orElseThrow().getVersion();
-        assertThatThrownBy(() -> transition(incident, SiemDtos.TransitionAction.CLOSE, analyst,
-                reason, IncidentConclusion.TRUE_POSITIVE)).isInstanceOf(ConflictException.class);
         containment.verify(incident.getId(), new SiemContainmentService.Verification(
                 java.util.UUID.randomUUID().toString(), version,
                 "Workflow-only fixture has no containment action requiring recovery.", "NOT_REQUIRED", "NOT_REQUIRED"), auth(analyst));

@@ -83,7 +83,7 @@ public final class IncidentPresentation {
     }
 
     public static String occurredAt(SiemModels.Incident incident, java.time.LocalDateTime firstObservedAt) {
-        return SocFormat.time(incident.lastSeen());
+        return SocFormat.time(firstObservedAt==null?incident.firstSeen():firstObservedAt);
     }
     public static String times(SiemModels.Incident incident) {
         return "Mới: " + SocFormat.time(incident.lastSeen()) + "\nĐầu: " + SocFormat.time(incident.firstSeen());
@@ -92,6 +92,13 @@ public final class IncidentPresentation {
         return assignee(incident) + (incident.assigneeUserId()==null ? "" : "\nNhận: " + SocFormat.time(incident.assignedAt()));
     }
     public static String target(SiemModels.TargetContext target) {
+        if(target==null)return "Đang tải…";
+        if(target.displayName()!=null && target.displayName().matches("(?i)[a-z0-9-]+(?:\\.[a-z0-9-]+)+") && !target.displayName().matches("[0-9.]+"))return target.displayName();
+        if(target.addresses()!=null)for(String address:target.addresses())
+            if(address.matches("(?i)[a-z0-9-]+(?:\\.[a-z0-9-]+)+") && !address.matches("[0-9.]+"))return address;
+        return "Chưa xác định tên miền";
+    }
+    public static String targetDetails(SiemModels.TargetContext target) {
         if(target==null)return "Đang tải đích / server…";
         String source=switch(target.provenance()==null?"":target.provenance()) {
             case "DIRECT" -> "log trực tiếp"; case "RELATED" -> "log liên quan";

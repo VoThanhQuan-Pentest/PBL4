@@ -30,11 +30,11 @@ public class OverviewPane extends VBox {
         staleLabel.getStyleClass().add("stale-banner");staleLabel.setManaged(false);staleLabel.setVisible(false);
         HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("CHƯA CÓ NGƯỜI NHẬN",unassigned),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
         Label heading=new Label("10 ca đang mở mới nhất");heading.getStyleClass().add("section-title");
-        priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(100);
+        priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(52);
         priorityTable.getColumns().add(column("Mức độ",90,item->SocFormat.label(item.severity())));priorityTable.getColumns().add(column("Tình huống",320,item->{var view=evidence.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         priorityTable.getColumns().add(column("IP nguồn",140,SiemModels.Incident::sourceIp));priorityTable.getColumns().add(column("Trạng thái",130,item->SocFormat.label(item.status())));
-        priorityTable.getColumns().add(column("Người nhận · giờ nhận",195,IncidentPresentation::assignment));
-        priorityTable.getColumns().add(column("Thời gian · UTC+7",220,IncidentPresentation::times));
+        priorityTable.getColumns().add(column("Người nhận",195,IncidentPresentation::assignee));
+        priorityTable.getColumns().add(column("Thời gian · UTC+7",220,item->{var view=evidence.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
         double[] minimumWidths={90,180,140,115,190,220};
         for(int i=0;i<minimumWidths.length;i++)priorityTable.getColumns().get(i).setMinWidth(minimumWidths[i]);
         priorityTable.setPlaceholder(new Label("Không có ca mở trong hàng đợi này."));

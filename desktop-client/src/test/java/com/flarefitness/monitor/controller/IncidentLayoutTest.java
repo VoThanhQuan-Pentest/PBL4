@@ -77,12 +77,10 @@ class IncidentLayoutTest {
                 Map<String, TableColumn<?, ?>> columns = new LinkedHashMap<>(); table.getColumns().forEach(c -> columns.put(c.getText(), c));
                 assertEquals("Sign in brute force", columns.get("Tình huống").getCellData(0));
                 assertEquals("192.0.2.25", columns.get("Nguồn").getCellData(0));
-                assertEquals("Chưa có người nhận", columns.get("Người nhận · giờ nhận").getCellData(0));
-                assertEquals("James-SOC\nNhận: —", columns.get("Người nhận · giờ nhận").getCellData(1));
-                assertEquals("Mới: 24/10/2026 12:02:03\nĐầu: 24/10/2026 08:02:03", columns.get("Thời gian · UTC+7").getCellData(0));
+                assertEquals("Chưa có người nhận", columns.get("Người nhận").getCellData(0));
+                assertEquals("James-SOC", columns.get("Người nhận").getCellData(1));
                 assertSame(TableView.UNCONSTRAINED_RESIZE_POLICY, table.getColumnResizePolicy());
-                assertEquals("Thời gian · UTC+7", table.getColumns().get(2).getText());
-                assertFalse(columns.containsKey("Lần cuối")); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
+                assertFalse(columns.containsKey("Lần cuối")); assertEquals("24/10/2026 08:02:03",columns.get("Thời gian · UTC+7").getCellData(0)); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
             });
         }
     }
@@ -94,19 +92,20 @@ class IncidentLayoutTest {
             fx(() -> {
                 Parent root = detail.getScene().getRoot(); root.applyCss(); root.layout();
                 TabPane tabs = (TabPane) root.lookup("#incident-tabs");
-                assertEquals(List.of("Thông tin log", "Dòng thời gian log"), tabs.getTabs().stream().map(Tab::getText).toList());
+                assertEquals(List.of("Thông tin log"), tabs.getTabs().stream().map(Tab::getText).toList());
                 assertEquals(0, tabs.getSelectionModel().getSelectedIndex());
                 ScrollPane scroll = (ScrollPane) tabs.getTabs().getFirst().getContent(); Parent info = (Parent) scroll.getContent();
                 Node summary = info.lookup(".investigation-header"), treatment = info.lookup("#incident-treatment");
                 assertTrue(treatment.getBoundsInParent().getMinY() >= summary.getBoundsInParent().getMaxY());
+                var buttons=info.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast).toList();
+                assertTrue(buttons.stream().anyMatch(b->b.getText().equals("Thu hồi phiên")));
+                assertTrue(buttons.stream().anyMatch(b->b.getText().equals("Khóa tài khoản")));
+                assertTrue(buttons.stream().noneMatch(b->b.getText().equals("Lưu ghi chú")||b.getText().contains("response / recovery")));
+                assertTrue(info.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)
+                    .anyMatch(box->box.getItems().equals(List.of("TRUE_POSITIVE","FALSE_POSITIVE"))));
                 assertNull(info.lookup("#incident-handling-history")); assertEquals(0, api.historyRequests.get());
                 snapshot(root, "incident-information-requested-layout-1366x768");
-                tabs.getSelectionModel().select(1); root.applyCss(); root.layout();
-                Parent timeline = (Parent) tabs.getTabs().get(1).getContent();
-                TableView<?> table = (TableView<?>) timeline.lookup(".table-view"); assertEquals(1, table.getItems().size());
-                assertTrue(table.getItems().stream().allMatch(row -> row instanceof SiemModels.TimelineEntry entry && "ELK".equals(entry.kind())));
-                assertEquals(List.of("ELK"), api.timelineTypes); assertTrue(timeline.lookupAll(".combo-box").isEmpty());
-                snapshot(root, "incident-log-timeline-requested-layout-1366x768");
+                assertTrue(api.timelineTypes.isEmpty());
                 assertTrue(detail.isResizable()); assertEquals(javafx.stage.StageStyle.DECORATED, detail.getStyle());
                 ((Button) root.lookup("#incident-fullscreen")).fire(); assertTrue(detail.isFullScreen());
                 root.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.F11, false, false, false, false)); assertFalse(detail.isFullScreen());

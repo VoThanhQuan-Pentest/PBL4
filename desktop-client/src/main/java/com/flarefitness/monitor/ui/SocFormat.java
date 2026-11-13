@@ -24,7 +24,7 @@ public final class SocFormat {
     public static String label(String value) {
         if (value == null || value.isBlank()) return "—";
         return switch(value) {
-            case "URGENT" -> "Khẩn cấp"; case "HIGH" -> "Cao"; case "MEDIUM" -> "Trung bình"; case "LOW" -> "Thấp";
+            case "URGENT", "HIGH", "MEDIUM", "LOW" -> value;
             case "NEW" -> "Mới"; case "IN_PROGRESS" -> "Đang xử lý"; case "CLOSED" -> "Đã đóng";
             case "ELASTIC" -> "Cảnh báo ELK"; case "PREVENTION" -> "Gateway"; case "CORRELATION" -> "Tương quan sự kiện";
             case "MANUAL" -> "Thủ công"; case "SIGNATURE" -> "Signature"; case "SCAN" -> "Quét đường dẫn";

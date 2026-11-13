@@ -78,9 +78,14 @@ paths exercise the 403/404 rule; allow two rule/sync cycles before inspecting th
 Use a separate test source when exercising manual IP blocking so management access remains available.
 
 Queue and Dashboard order incidents by latest source/detection time, then incident identity,
-before pagination. The desktop labels all incident and claim times as UTC+7. Receiving servers
-carry direct-log, related-log, or configured-service provenance; configured addresses are not
-observed request evidence. GeoIP coordinates use four decimal places; unknown values remain `—`.
+before pagination. Queue and Dashboard show only the first retained log time (or the first
+incident detection when logs are unavailable), English severity, and the website domain.
+Detailed timestamps and provenance remain in incident details; anonymous account cells show
+`Chưa đăng nhập`. Incident details have no log timeline tab. The analyst confirms either True
+or False-positive; confirmation saves the investigation note and conclusion atomically.
+Account response buttons require an assigned case and a verified customer target; backend
+permission and evidence checks apply. True confirmation checks actual pending gateway/account
+actions automatically. Configured addresses are not observed request evidence. GeoIP coordinates use four decimal places; unknown values remain `—`.
 
 Provider lookups run in a background worker, never in the request path. Cache
 durations are 24 hours for IPinfo and 6 hours for AbuseIPDB; timeouts are two

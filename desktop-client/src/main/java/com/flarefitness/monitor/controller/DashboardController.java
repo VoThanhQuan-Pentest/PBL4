@@ -951,13 +951,13 @@ public class DashboardController {
         table.getColumns().add(column("Tình huống",200,item->{var view=queueSummaries.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         table.getColumns().add(column("Nguồn",150,item->queueValue(item,"source.ip",item.sourceIp()==null?"Không ghi nhận":item.sourceIp())));
         table.getColumns().add(column("Đích / server",245,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.target(view==null?null:view.targetContext());}));
-        table.getColumns().add(column("Tài khoản",140,item->queueValue(item,"user.name",item.targetUserId())));
+        table.getColumns().add(column("Tài khoản",140,item->queueValue(item,"user.name",queueValue(item,"user.id",item.targetUserId()==null?"Chưa đăng nhập":item.targetUserId()))));
         table.getColumns().add(column("Trạng thái",115,item->switch(item.status()){case "NEW"->"Mới";case "IN_PROGRESS"->"Đang xử lý";case "CLOSED"->"Đã đóng";default->item.status();}));
-        table.getColumns().add(column("Người nhận · giờ nhận",195,IncidentPresentation::assignment));
-        table.getColumns().add(2,column("Thời gian · UTC+7",220,IncidentPresentation::times));
+        table.getColumns().add(column("Người nhận",195,IncidentPresentation::assignee));
+        table.getColumns().add(2,column("Thời gian · UTC+7",220,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
         double[] minimumWidths={85,180,220,150,245,110,105,195};
         for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
-        table.setFixedCellSize(100);
+        table.setFixedCellSize(52);
         table.setRowFactory(t->{
             javafx.scene.control.TableRow<SiemModels.Incident> row=new javafx.scene.control.TableRow<>();
             row.setOnMouseClicked(event->{if(event.getClickCount()==2&&!row.isEmpty())openIncident(row.getItem().id());});return row;
@@ -1077,14 +1077,14 @@ public class DashboardController {
         VBox summary=new VBox(8,title,identity,facts,evidenceState);summary.getStyleClass().add("investigation-header");
         for(Label label:List.of(title,identity,network,accounts,signal,evidenceState)){label.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);label.setMaxWidth(Double.MAX_VALUE);}
         summary.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);facts.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
-        detailTimeline=new InvestigationTimelinePane(api,incident.id());
+
         long summaryGeneration=detailGeneration;
         api.investigationSummary(incident.id()).whenComplete((view,error)->Platform.runLater(()->{
             if(signingOut||summaryGeneration!=detailGeneration||!Objects.equals(openIncidentId,incident.id()))return;
             if(error!=null){evidenceState.setText("Chưa tải được ELK summary; giữ thông tin workflow.");return;}
             title.setText(IncidentPresentation.scenario(incident,view.observed(),view.sourceStatus()));
-            var observedAt="AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null;
-            identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n"+IncidentPresentation.times(incident)+" (UTC+7) · "+incident.id());
+            var observedAt=view.firstObservedAt();
+            identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n" +IncidentPresentation.times(incident)+"\nLog đầu tiên: "+SocFormat.time(observedAt)+" (UTC+7) · "+incident.id());
             identity.setTooltip(new javafx.scene.control.Tooltip("Mốc ca: "+localBusinessTime(incident.firstSeen())+" (VN). Thời gian log là log trực tiếp sớm nhất còn lưu trong phạm vi bằng chứng."));
             String observedSource=observedValues(view,"source.ip");
             boolean sourceMissing="Không ghi nhận".equals(observedSource);
@@ -1121,50 +1121,46 @@ public class DashboardController {
                 "Hiển thị "+bundle.securityEvents.size()+" / "+bundle.totalSecurityEvents+" sự kiện; mở timeline để kiểm tra bằng chứng ELK bổ sung.","muted"));
         for(var intel:bundle.ipIntelligence)analysis.getChildren().add(stateLabel(intel.ipAddress()+" · "+intel.provider()+" · "+intel.status()+" · "+safe(intel.dataProvenance()),"note-card"));
         draftNote=new TextArea();draftNote.setPromptText("Ghi chú điều tra · tối đa 2000 ký tự");draftNote.setPrefRowCount(4);
-        TextArea actionReason=new TextArea();actionReason.setPromptText("Lý do xử lý / cô lập / kiểm tra — tách khỏi ghi chú");actionReason.setPrefRowCount(3);
+        TextArea actionReason=new TextArea();actionReason.setPromptText("Lý do xử lý / khóa tài khoản");actionReason.setPrefRowCount(3);
         draftError=stateLabel("","error-text");
-        Button save=actionButton("Lưu ghi chú",()->saveDraft(()->loadIncidentDetail(incident.id())));
-        ComboBox<String> conclusion=new ComboBox<>();if(canRespond())conclusion.getItems().add("TRUE_POSITIVE");conclusion.getItems().addAll("FALSE_POSITIVE","BENIGN_ACTIVITY");conclusion.setPromptText("Chọn kết luận sau điều tra");conclusion.getSelectionModel().clearSelection();
+        ComboBox<String> conclusion=new ComboBox<>();conclusion.getItems().addAll("TRUE_POSITIVE","FALSE_POSITIVE");
+        conclusion.setConverter(new javafx.util.StringConverter<>() {
+            public String toString(String value){return value==null?"":value.equals("TRUE_POSITIVE")?"True":"False-positive";}
+            public String fromString(String value){return value.equals("True")?"TRUE_POSITIVE":"FALSE_POSITIVE";}
+        });conclusion.setPromptText("Chọn kết luận sau điều tra");conclusion.getSelectionModel().clearSelection();
         FlowPaneActions actions=new FlowPaneActions();boolean responder=canRespond();
         boolean assigned=signedInUser!=null&&signedInUser.id().equals(incident.assigneeUserId());
         if("NEW".equals(incident.status()))actions.add(actionButton("Claim",()->transition(incident,"CLAIM",null,null,draftError)));
         if(assigned&&"IN_PROGRESS".equals(incident.status())){
             actions.add(actionButton("Bỏ nhận ca",()->transition(incident,"UNCLAIM",actionReason.getText(),null,draftError)));
-            if(responder&&incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin()))
-                actions.add(actionButton("Thu hồi phiên khách hàng",()->confirmSessionRevocation(incident,draftError)));
             if(responder||(!incident.missingData()&&List.of("LOW","MEDIUM").contains(incident.severity())))
-                actions.add(actionButton("Close",()->{if(conclusion.getValue()==null){draftError.setText("Chọn kết luận trước khi đóng ca.");return;}transition(incident,"CLOSE",actionReason.getText(),conclusion.getValue(),draftError);}));
+                actions.add(actionButton("Xác nhận",()->{if(conclusion.getValue()==null){draftError.setText("Chọn kết luận trước khi đóng ca.");return;}transition(incident,"CLOSE",actionReason.getText(),conclusion.getValue(),draftError);}));
         }
         if(isAdminUser()&&!assigned&&"IN_PROGRESS".equals(incident.status()))
             actions.add(actionButton("Bỏ nhận ca",()->transition(incident,"UNCLAIM",actionReason.getText(),null,draftError)));
         if("CLOSED".equals(incident.status()))actions.add(actionButton("Reopen",()->transition(incident,"REOPEN",actionReason.getText(),null,draftError)));
-        ComboBox<String> responseCheck=filterBox("PASSED","NOT_REQUIRED"),recoveryCheck=filterBox("PASSED","NOT_REQUIRED");
-        Button verify=actionButton("Ghi nhận kiểm tra response / recovery",()->{
-            String reason=actionReason.getText().trim();if(reason.length()<10||reason.length()>500){draftError.setText("Lý do kiểm tra: 10–500 ký tự.");return;}
-            String key="verify:"+incident.id()+":"+incident.version()+":"+reason+":"+responseCheck.getValue()+":"+recoveryCheck.getValue();
-            api.verifyResponse(incident,reason,responseCheck.getValue(),recoveryCheck.getValue(),pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString()))
-                .whenComplete((value,error)->Platform.runLater(()->{if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;if(error!=null)draftError.setText(message(error));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}}));
-        });verify.setDisable(!responder);
         VBox noteInput=new VBox(8,new Label("Ghi chú điều tra"),draftNote),reasonInput=new VBox(8,new Label("Lý do thao tác"),actionReason);
         noteInput.setMinWidth(0);reasonInput.setMinWidth(0);noteInput.setPrefWidth(500);reasonInput.setPrefWidth(500);
         HBox inputs=new HBox(12,noteInput,reasonInput);HBox.setHgrow(noteInput,Priority.ALWAYS);HBox.setHgrow(reasonInput,Priority.ALWAYS);
         VBox treatment=new VBox(10,new Label("Kết luận"),conclusion,inputs);
         VBox responseOptions=new VBox(10);
-        if(responder)responseOptions.getChildren().addAll(stateLabel("Kiểm tra phản ứng và phục hồi","section-title"),
-                stateLabel("ACK gateway được server xác nhận; kết quả kiểm tra do analyst ghi nhận.","muted"),
-                new javafx.scene.layout.FlowPane(8,8,responseCheck,recoveryCheck,verify));
-        if(responder && incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin())){
-            ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");
-            Button isolate=actionButton("Cô lập tài khoản",()->{
-                String reason=actionReason.getText().trim();if(reason.length()<10){draftError.setText("Nhập lý do ít nhất 10 ký tự.");return;}
-                String key=incident.id()+":"+incident.version()+":"+reason+":"+duration.getValue();
-                String request=pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString());
-                api.isolate(incident,reason,duration.getValue(),request).whenComplete((result,failure)->Platform.runLater(()->{
-                    if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;
-                    if(failure!=null)draftError.setText(message(failure));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}
-                }));
-            });responseOptions.getChildren().add(new javafx.scene.layout.FlowPane(8,8,duration,isolate));
-        }
+        boolean verifiedTarget=incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL").contains(incident.origin());
+        boolean accountActionsEnabled=responder && assigned && "IN_PROGRESS".equals(incident.status()) && verifiedTarget;
+        Button revokeSessions=actionButton("Thu hồi phiên",()->confirmSessionRevocation(incident,draftError));
+        revokeSessions.setDisable(!accountActionsEnabled);
+        ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");
+        Button isolate=actionButton("Khóa tài khoản",()->{
+            String reason=actionReason.getText().trim();if(reason.length()<10||reason.length()>2000){draftError.setText("Nhập lý do 10–2000 ký tự.");return;}
+            String key=incident.id()+":"+incident.version()+":"+reason+":"+duration.getValue();
+            String request=pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString());
+            api.isolate(incident,reason,duration.getValue(),request).whenComplete((result,failure)->Platform.runLater(()->{
+                if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;
+                if(failure!=null)draftError.setText(message(failure));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}
+            }));
+        });isolate.setDisable(!accountActionsEnabled);duration.setDisable(!accountActionsEnabled);
+        responseOptions.getChildren().add(new javafx.scene.layout.FlowPane(8,8,revokeSessions,duration,isolate));
+        if(!verifiedTarget)responseOptions.getChildren().add(stateLabel("Chưa đăng nhập hoặc chưa có tài khoản được xác minh từ log; chưa thể thu hồi phiên hay khóa tài khoản.","muted"));
+        else if(!accountActionsEnabled)responseOptions.getChildren().add(stateLabel("Nhận ca trước khi thao tác tài khoản. Backend kiểm tra bằng chứng trực tiếp và chỉ cho phép xử lý tài khoản khách hàng.","muted"));
         VBox containment=new VBox(8,stateLabel("Đang tải trạng thái cô lập…","muted"));responseOptions.getChildren().add(containment);
         long actionGeneration=detailGeneration;
         api.containment(incident.id()).whenComplete((items,failure)->Platform.runLater(()->{
@@ -1186,7 +1182,7 @@ public class DashboardController {
         VBox savedNotes=new VBox(8);
         if(!bundle.detail.notes().isEmpty())savedNotes.getChildren().add(stateLabel("Ghi chú đã lưu","section-title"));
         bundle.detail.notes().forEach(n->savedNotes.getChildren().add(stateLabel(n.authorUserId()+" · "+localBusinessTime(n.createdAt())+"\n"+n.content(),"note-card")));
-        VBox handling=new VBox(10,stateLabel("Xử lý", "section-title"),response,treatment,save,actions,draftError,responseOptions,savedNotes);
+        VBox handling=new VBox(10,stateLabel("Xử lý", "section-title"),response,treatment,actions,draftError,responseOptions,savedNotes);
         handling.setId("incident-treatment");handling.getStyleClass().add("response-panel");
         VBox information=new VBox(16,summary);
         if(!bundle.securityEvents.isEmpty()||!bundle.ipIntelligence.isEmpty())information.getChildren().add(section("Phân tích liên quan",analysis,false));
@@ -1198,9 +1194,9 @@ public class DashboardController {
             information.getChildren().add(history);
         }
         ScrollPane informationScroll=new ScrollPane(information);informationScroll.setFitToWidth(true);informationScroll.setMinWidth(0);informationScroll.setId("incident-information-scroll");
-        Tab details=new Tab("Thông tin log",informationScroll),timeline=new Tab("Dòng thời gian log",detailTimeline);
-        details.setId("incident-information-tab");timeline.setId("incident-log-timeline-tab");details.setClosable(false);timeline.setClosable(false);
-        TabPane body=new TabPane(details,timeline);body.setId("incident-tabs");body.setMinWidth(0);body.setMinHeight(0);VBox.setVgrow(body,Priority.ALWAYS);
+        Tab details=new Tab("Thông tin log",informationScroll);
+        details.setId("incident-information-tab");details.setClosable(false);
+        TabPane body=new TabPane(details);body.setId("incident-tabs");body.setMinWidth(0);body.setMinHeight(0);VBox.setVgrow(body,Priority.ALWAYS);
         Button refresh=secondaryButton("↻ Làm mới ca",()->loadIncidentDetail(incident.id()));
         Button copy=secondaryButton("Copy ID",()->{var data=new javafx.scene.input.ClipboardContent();data.putString(incident.id());javafx.scene.input.Clipboard.getSystemClipboard().setContent(data);});
         Button fullscreen=secondaryButton("Toàn màn hình",()->{if(incidentStage!=null)incidentStage.setFullScreen(!incidentStage.isFullScreen());});
@@ -1257,15 +1253,22 @@ public class DashboardController {
 
     private void transition(SiemModels.Incident incident, String action, String reason,
                             String conclusion, Label error) {
+        if(noteSaving)return;
         error.setText("");
-        api.transitionIncident(incident, action, reason, conclusion)
-                .whenComplete((updated, failure) -> Platform.runLater(() -> {
+        String note="CLOSE".equals(action)&&draftNote!=null?draftNote.getText():null;
+        String effectiveReason="CLOSE".equals(action)&&(reason==null||reason.isBlank())?note:reason;
+        boolean closing="CLOSE".equals(action);
+        if(closing){noteSaving=true;if(draftNote!=null)draftNote.setDisable(true);}
+        var request="CLOSE".equals(action)?api.transitionIncident(incident,action,effectiveReason,conclusion,note)
+                :api.transitionIncident(incident,action,reason,conclusion);
+        request.whenComplete((updated, failure) -> Platform.runLater(() -> {
+                    if(closing){noteSaving=false;if(draftNote!=null)draftNote.setDisable(false);}
                     if(signingOut || !Objects.equals(openIncidentId,incident.id()))return;
                     if (failure != null) {
                         error.setText(message(failure));
-                        if (isConflict(failure)) loadIncidentDetail(incident.id());
+                        if (isConflict(failure) && (draftNote==null||draftNote.getText().isBlank())) loadIncidentDetail(incident.id());
                     } else {
-                        if(draftNote!=null && Objects.equals(draftNote.getText(),reason))draftNote.clear();
+                        if(draftNote!=null && "CLOSE".equals(action))draftNote.clear();
                         refreshIncidents();
                         loadIncidentDetail(updated.id());
                     }

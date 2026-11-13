@@ -46,8 +46,8 @@ public class IncidentPresentationTest {
                 new SiemModels.AssignedAnalyst("James", "SOC"), "IN_PROGRESS")));
         assertEquals("Chưa rõ tên người nhận", IncidentPresentation.assignee(incident("rule", "Case", "", "opaque-id", null, "IN_PROGRESS")));
     }
-    @Test void queueUsesLatestEventAndVietnamTime() {
-        assertEquals("24/10/2026 12:02:03", IncidentPresentation.occurredAt(incident("rule", "Case", "", null, null, "NEW")));
+    @Test void queueUsesFirstEventAndVietnamTime() {
+        assertEquals("24/10/2026 08:02:03", IncidentPresentation.occurredAt(incident("rule", "Case", "", null, null, "NEW")));
     }
     @Test void incompleteEvidenceCannotChooseOneHeuristicAttackOrEndpoint() {
         var item=incident("flare-lab-high-web-heuristic","Flare Lab: web heuristic","",null,null,"NEW");
@@ -56,11 +56,11 @@ public class IncidentPresentationTest {
         var signature=incident("FLARE_PREVENTION_SIGNATURE","Confirmed SQLi attack signature blocked","",null,null,"NEW");
         assertEquals("SQL injection",IncidentPresentation.scenario(signature,observed,"PARTIAL"));
     }
-    @Test void queueShowsLatestDetectionTimeEvenWithoutOriginalLogs() {
+    @Test void queueUsesObservedFirstLogWithDetectionFallback() {
         var item=incident("flare-lab-auth-bruteforce","Flare Lab: auth brute force","",null,null,"NEW","ELASTIC");
-        assertEquals("24/10/2026 12:02:03",IncidentPresentation.occurredAt(item));
-        assertEquals("24/10/2026 12:02:03",IncidentPresentation.occurredAt(item,item.firstSeen().minusMinutes(2)));
+        assertEquals("24/10/2026 08:02:03",IncidentPresentation.occurredAt(item));
+        assertEquals("24/10/2026 08:00:03",IncidentPresentation.occurredAt(item,item.firstSeen().minusMinutes(2)));
         var manual=incident("MANUAL_REVIEW","Account activity review","",null,null,"NEW","MANUAL");
-        assertEquals("24/10/2026 12:02:03",IncidentPresentation.occurredAt(manual));
+        assertEquals("24/10/2026 08:02:03",IncidentPresentation.occurredAt(manual));
     }
 }
