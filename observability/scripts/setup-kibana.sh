@@ -53,10 +53,10 @@ printf '%s' "$rules" | jq -e '
   [.data[] | select(.rule_id | startswith("flare-lab-"))] |
   def rule($id): first(.[] | select(.rule_id==$id));
   length==6 and all(.[]; .enabled==true and .interval=="1m") and
-  (rule("flare-lab-high-request-rate") | .from=="now-2m" and .threshold.value==100) and
-  (rule("flare-lab-web-scan-404") | .from=="now-3m" and .threshold.value==20) and
-  (rule("flare-lab-auth-bruteforce") | .from=="now-6m" and .threshold.value==5) and
-  (rule("flare-lab-server-errors") | .from=="now-6m" and .threshold.value==5) and
+  (rule("flare-lab-high-request-rate") | .from=="now-2m" and .threshold.value==30 and .threshold.field==["service.id.keyword","source.ip"]) and
+  (rule("flare-lab-web-scan-404") | .from=="now-2m" and .threshold.value==5 and .threshold.field==["service.id.keyword","source.ip"]) and
+  (rule("flare-lab-auth-bruteforce") | .from=="now-5m" and .threshold.value==3 and .threshold.field==["service.id.keyword","source.ip"]) and
+  (rule("flare-lab-server-errors") | .from=="now-3m" and .threshold.value==2 and .threshold.field==["service.id.keyword"]) and
   (rule("flare-lab-high-web-heuristic") | .from=="now-2m" and .type=="query") and
   (rule("flare-lab-scanner-user-agent") | .from=="now-2m" and .type=="query")
 ' >/dev/null

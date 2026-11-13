@@ -8,17 +8,22 @@ public final class SiemModels {
     public record GeoSummary(String sourceStatus,long events,long geolocated,long publicWithoutGeo,Map<String,Long> scopes,List<GeoBucket> locations) { }
     public record BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy) { }
     public record AuthCorrelationPolicy(String mode,String definitionVersion,long version) { }
-    public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt) {
-        public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus){this(incident,observed,sourceStatus,null);}
+    public record TargetReference(String index,String id) { }
+    public record TargetContext(String displayName,List<String> addresses,String provenance,List<TargetReference> evidenceRefs) { }
+    public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt,TargetContext targetContext) {
+        public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt){this(incident,observed,sourceStatus,firstObservedAt,null);}
+        public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus){this(incident,observed,sourceStatus,null,null);}
     }
     public record InvestigationTrend(String hour,long count) { }
     public record InvestigationMetrics(long open,long highOpen,long unassignedOpen,long responsePendingFailed,List<InvestigationTrend> trend) { }
     public record ObservedValue(String value,String index,String id) { }
     public record ObservedGroup(List<ObservedValue> values,boolean hasMore) { }
     public record InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,
-            Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt) {
+            Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt,TargetContext targetContext) {
         public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,
-                String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment){this(incident,observed,workflowContext,sourceStatus,from,to,containment,null);}
+                String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt){this(incident,observed,workflowContext,sourceStatus,from,to,containment,firstObservedAt,null);}
+        public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,
+                String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment){this(incident,observed,workflowContext,sourceStatus,from,to,containment,null,null);}
     }
     public record TimelineEntry(String id,String kind,LocalDateTime occurredAt,com.fasterxml.jackson.databind.JsonNode elkHit,
             EvidenceAssociation association,com.fasterxml.jackson.databind.JsonNode details) { }
@@ -100,7 +105,7 @@ public final class SiemModels {
         }
         public static IncidentQuery openPriority() {
             return new IncidentQuery(0, 50, null, null, null, null,
-                    "OPEN", "PRIORITY", null, null);
+                    "OPEN", "LATEST", null, null);
         }
     }
 
@@ -113,17 +118,32 @@ public final class SiemModels {
             String status, String conclusion, String assigneeUserId,
             boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
             LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
-            String origin, String targetUserId, String nature, AssignedAnalyst assignedAnalyst
+            String origin, String targetUserId, String nature, AssignedAnalyst assignedAnalyst, LocalDateTime assignedAt
     ) {
+        public Incident(
+            String id, String title, String serviceId, String ruleId, String sourceIp,
+            LocalDateTime bucketStart, String sourceSeverity, int score, String severity,
+            String classification, String classificationReason, boolean missingData,
+            String status, String conclusion, String assigneeUserId,
+            boolean manualInvestigateOverride, int alertCount, int distinctRuleCount,
+            LocalDateTime firstSeen, LocalDateTime lastSeen, LocalDateTime updatedAt, long version,
+            String origin, String targetUserId, String nature, AssignedAnalyst assignedAnalyst
+
+        ) {
+            this(id,title,serviceId,ruleId,sourceIp,bucketStart,sourceSeverity,score,severity,classification,classificationReason,missingData,status,conclusion,assigneeUserId,manualInvestigateOverride,alertCount,distinctRuleCount,firstSeen,lastSeen,updatedAt,version,origin,targetUserId,nature,assignedAnalyst,null);
+        }
         public Incident {
             nature = nature == null || nature.isBlank() ? "UNKNOWN" : nature;
         }
 
+        public Incident withAssignedAt(LocalDateTime at) {
+            return new Incident(id,title,serviceId,ruleId,sourceIp,bucketStart,sourceSeverity,score,severity,classification,classificationReason,missingData,status,conclusion,assigneeUserId,manualInvestigateOverride,alertCount,distinctRuleCount,firstSeen,lastSeen,updatedAt,version,origin,targetUserId,nature,assignedAnalyst,at);
+        }
         public Incident withAssignedAnalyst(AssignedAnalyst analyst) {
             return new Incident(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score, severity,
                     classification, classificationReason, missingData, status, conclusion, assigneeUserId,
                     manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen, lastSeen, updatedAt,
-                    version, origin, targetUserId, nature, analyst);
+                    version, origin, targetUserId, nature, analyst, assignedAt);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,
@@ -213,7 +233,7 @@ public final class SiemModels {
     public record ElasticDocument(String id, String index, Map<String, Object> source) {
     }
 
-    public record GeoBucket(String countryCode, String countryName, double latitude, double longitude, long count) {
+    public record GeoBucket(String countryCode, String countryName, Double latitude, Double longitude, long count) {
     }
 
     public record History(String id, String incidentId, String actorUserId, String action,

@@ -19,14 +19,14 @@ class SiemInvestigationServiceTest {
     final SiemEvidenceService evidence=mock(SiemEvidenceService.class);
     final SiemContainmentService containment=mock(SiemContainmentService.class);
     final JdbcTemplate jdbc=mock(JdbcTemplate.class);
-    final SiemInvestigationService service=new SiemInvestigationService(workspace,evidence,containment,jdbc,new ObjectMapper());
+    final SiemInvestigationService service=new SiemInvestigationService(workspace,evidence,containment,jdbc,new ObjectMapper(),new SiemTargetContextService(""));
     @BeforeEach void scope(){when(workspace.scope(anyString(),eq(100))).thenAnswer(call->new SiemWorkspaceService.EvidenceScope(mock(SiemDtos.Incident.class),new SiemEvidenceService.Filter(LocalDateTime.now().minusDays(1),LocalDateTime.now(),null,null,null,null,100),Set.of("logs-flare.security-lab\nref"),Set.of(),false));}
     @AfterEach void cleanup(){SecurityContextHolder.clearContext();}
     @Test void fixtureKeepsWorkflowSourceWithoutInventingAnElkDocument(){
         var incident=mock(SiemDtos.Incident.class);when(incident.sourceIp()).thenReturn("192.0.2.25");when(incident.targetUserId()).thenReturn("practice-customer");
         var scope=new SiemWorkspaceService.EvidenceScope(incident,new SiemEvidenceService.Filter(LocalDateTime.now().minusHours(1),LocalDateTime.now(),null,null,"192.0.2.25",null,50),Set.of(),Set.of(),true);
         when(workspace.scope("fixture",50)).thenReturn(scope);when(containment.list("fixture")).thenReturn(List.of());
-        var result=service.summary("fixture");assertThat(result.workflowContext()).containsEntry("source_ip","192.0.2.25");assertThat(result.observed()).isEmpty();assertThat(result.sourceStatus()).isEqualTo("NO_DETECTION_LOG");verifyNoInteractions(evidence);
+        var result=service.summary("fixture");assertThat(result.workflowContext()).containsEntry("source_ip","192.0.2.25");assertThat(result.observed()).isEmpty();assertThat(result.sourceStatus()).isEqualTo("NO_DETECTION_LOG");verify(evidence).aggregateRelatedBatch(anyMap());
     }
     @Test void sourceTimestampIsOptInSoExistingEvidenceClientsKeepTheirOriginalContract(){
         var incident=mock(SiemDtos.Incident.class);when(incident.id()).thenReturn("case");

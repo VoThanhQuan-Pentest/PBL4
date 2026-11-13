@@ -9,6 +9,7 @@ services:
     environment:
       FLARE_ENVIRONMENT: aws-lab
       SIEM_ENABLED: "true"
+      SIEM_SERVICE_PUBLIC_ORIGIN: "${SIEM_SERVICE_PUBLIC_ORIGIN:-}"
       SIEM_SECURITY_EVENTS_ENABLED: "true"
       SIEM_ELASTICSEARCH_URL: https://10.20.10.20:9200
       SIEM_ELASTICSEARCH_USERNAME: flare_siem_reader

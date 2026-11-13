@@ -29,12 +29,14 @@ public class OverviewPane extends VBox {
         range.getItems().addAll(new RangeOption("1 giờ",1),new RangeOption("24 giờ",24),new RangeOption("7 ngày",168));range.getSelectionModel().select(1);range.setOnAction(e->onRangeChanged.run());
         staleLabel.getStyleClass().add("stale-banner");staleLabel.setManaged(false);staleLabel.setVisible(false);
         HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("CHƯA CÓ NGƯỜI NHẬN",unassigned),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
-        Label heading=new Label("Cần xử lý trước");heading.getStyleClass().add("section-title");
-        priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(44);
-        priorityTable.getColumns().add(column("Mức độ",90,SiemModels.Incident::severity));priorityTable.getColumns().add(column("Tình huống",320,item->{var view=evidence.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
-        priorityTable.getColumns().add(column("IP nguồn",140,SiemModels.Incident::sourceIp));priorityTable.getColumns().add(column("Trạng thái",130,SiemModels.Incident::status));
-        priorityTable.getColumns().add(column("Người nhận",180,IncidentPresentation::assignee));
-        priorityTable.getColumns().add(column("Thời gian xảy ra",150,item->{var view=evidence.get(item.id());return IncidentPresentation.occurredAt(item,view!=null&&"AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null);}));
+        Label heading=new Label("10 ca đang mở mới nhất");heading.getStyleClass().add("section-title");
+        priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(70);
+        priorityTable.getColumns().add(column("Mức độ",90,item->SocFormat.label(item.severity())));priorityTable.getColumns().add(column("Tình huống",320,item->{var view=evidence.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
+        priorityTable.getColumns().add(column("IP nguồn",140,SiemModels.Incident::sourceIp));priorityTable.getColumns().add(column("Trạng thái",130,item->SocFormat.label(item.status())));
+        priorityTable.getColumns().add(column("Người nhận · giờ nhận",195,IncidentPresentation::assignment));
+        priorityTable.getColumns().add(column("Thời gian · UTC+7",220,IncidentPresentation::times));
+        double[] minimumWidths={90,180,140,115,190,220};
+        for(int i=0;i<minimumWidths.length;i++)priorityTable.getColumns().get(i).setMinWidth(minimumWidths[i]);
         priorityTable.setPlaceholder(new Label("Không có ca mở trong hàng đợi này."));
         priorityTable.setRowFactory(t->{TableRow<SiemModels.Incident> row=new TableRow<>();row.setOnMouseClicked(e->{if(e.getClickCount()==2&&!row.isEmpty())onIncident.accept(row.getItem());});return row;});
         priorityTable.setOnKeyPressed(e->{if(e.getCode()==KeyCode.ENTER&&priorityTable.getSelectionModel().getSelectedItem()!=null){onIncident.accept(priorityTable.getSelectionModel().getSelectedItem());e.consume();}});
@@ -46,14 +48,14 @@ public class OverviewPane extends VBox {
     public void setLoading(boolean loading){range.setDisable(loading);}
     public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority){update(summary,priority,null);}
     public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority,SiemModels.PreventionStatus prevention){
-        open.setText(Long.toString(summary.byStatus().entrySet().stream().filter(e->!e.getKey().equals("CLOSED")).mapToLong(Map.Entry::getValue).sum()));
+        open.setText(SocFormat.count(summary.byStatus().entrySet().stream().filter(e->!e.getKey().equals("CLOSED")).mapToLong(Map.Entry::getValue).sum()));
         high.setText("—");unassigned.setText("—");pending.setText("—");
         distribution(severity,summary.bySeverity(),"severity");distribution(origin,summary.byOrigin()==null?Map.of():summary.byOrigin(),"origin");
         evidence.clear();priorityTable.getItems().setAll(priority.stream().filter(i->!"CLOSED".equals(i.status())).limit(10).toList());staleLabel.setVisible(false);staleLabel.setManaged(false);
     }
     public void updateEvidence(List<SiemModels.InvestigationQueueEntry> page){evidence.clear();page.forEach(item->evidence.put(item.incident().id(),item));priorityTable.refresh();}
     public void updateMetrics(SiemModels.InvestigationMetrics metrics){
-        open.setText(Long.toString(metrics.open()));high.setText(Long.toString(metrics.highOpen()));unassigned.setText(Long.toString(metrics.unassignedOpen()));pending.setText(Long.toString(metrics.responsePendingFailed()));
+        open.setText(SocFormat.count(metrics.open()));high.setText(SocFormat.count(metrics.highOpen()));unassigned.setText(SocFormat.count(metrics.unassignedOpen()));pending.setText(SocFormat.count(metrics.responsePendingFailed()));
         XYChart.Series<String,Number> series=new XYChart.Series<>();
         for(var point:metrics.trend()){
             String label=LocalDateTime.parse(point.hour()).atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"));
@@ -65,7 +67,7 @@ public class OverviewPane extends VBox {
     private void distribution(VBox target,Map<String,Long> counts,String dimension){
         target.getChildren().clear();long total=counts.values().stream().mapToLong(Long::longValue).sum();
         counts.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e->{
-            Button name=new Button(e.getKey()+" · "+e.getValue());name.getStyleClass().add("distribution-label");name.setOnAction(event->onFilter.accept(new ChartFilter(dimension,e.getKey())));
+            Button name=new Button(SocFormat.label(e.getKey())+" · "+SocFormat.count(e.getValue()));name.getStyleClass().add("distribution-label");name.setOnAction(event->onFilter.accept(new ChartFilter(dimension,e.getKey())));
             ProgressBar bar=new ProgressBar(total==0?0:(double)e.getValue()/total);bar.setMaxWidth(Double.MAX_VALUE);HBox.setHgrow(bar,Priority.ALWAYS);
             HBox line=new HBox(12,name,bar);line.setAlignment(Pos.CENTER_LEFT);target.getChildren().add(line);
         });
@@ -74,7 +76,11 @@ public class OverviewPane extends VBox {
     private static Label value(){Label label=new Label("—");label.getStyleClass().add("metric-value");return label;}
     private static VBox card(String title,Label value){Label caption=new Label(title);caption.getStyleClass().add("metric-label");VBox box=new VBox(8,caption,value);box.setMaxWidth(Double.MAX_VALUE);box.getStyleClass().add("metric-card");return box;}
     private static VBox panel(String title,VBox content){Label label=new Label(title);label.getStyleClass().add("section-title");VBox box=new VBox(12,label,content);box.getStyleClass().add("panel");box.setMaxWidth(Double.MAX_VALUE);return box;}
-    private static <T,R> TableColumn<T,R> column(String title,double width,java.util.function.Function<T,R> getter){TableColumn<T,R> c=new TableColumn<>(title);c.setPrefWidth(width);c.setCellValueFactory(v->new ReadOnlyObjectWrapper<>(getter.apply(v.getValue())));return c;}
+    private static <T,R> TableColumn<T,R> column(String title,double width,java.util.function.Function<T,R> getter){TableColumn<T,R> c=new TableColumn<>(title);c.setPrefWidth(width);c.setMinWidth(width);c.setSortable(false);c.setCellValueFactory(v->new ReadOnlyObjectWrapper<>(getter.apply(v.getValue())));c.setCellFactory(ignored -> new TableCell<T,R>() {
+        private final Label label=new Label();
+        {label.setWrapText(true);label.maxWidthProperty().bind(c.widthProperty().subtract(16));}
+        @Override protected void updateItem(R item,boolean empty){super.updateItem(item,empty);setText(null);if(empty||item==null){setGraphic(null);setTooltip(null);}else{label.setText(String.valueOf(item));setGraphic(label);setTooltip(new Tooltip(String.valueOf(item)));}}
+    });return c;}
     public record ChartFilter(String dimension,String value) { }
     private record RangeOption(String label,int hours){@Override public String toString(){return label;}}
 }

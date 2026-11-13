@@ -94,7 +94,7 @@ class AwsJavaFxLiveTest {
                         Label connection = (Label) root.lookup("#connectionLabel");
                         if (connection != null && "ELASTIC ONLINE".equals(connection.getText())
                                 && root.lookupAll(".metric-value").stream().filter(Label.class::isInstance)
-                                    .map(Label.class::cast).allMatch(label -> label.getText().matches("\\d+"))) {
+                                    .map(Label.class::cast).allMatch(label -> label.getText().matches("\\d+(?:\\.\\d{3})*"))) {
                             root.applyCss();
                             root.layout();
                             assertEquals(4, root.lookupAll(".metric-card").size());
@@ -122,6 +122,62 @@ class AwsJavaFxLiveTest {
                 if (!rendered) Thread.sleep(500);
             }
             assertTrue(rendered, "Dashboard must render successful responses from AWS, not fixture data");
+            for (String page : new String[]{"Incident queue", "GeoIP & IP intelligence", "Block IP"}) {
+                CountDownLatch navigated = new CountDownLatch(1);
+                Platform.runLater(() -> {
+                    try {
+                        rootRef.get().lookupAll(".nav-button").stream()
+                                .filter(javafx.scene.control.Button.class::isInstance)
+                                .map(javafx.scene.control.Button.class::cast)
+                                .filter(button -> page.equals(button.getText())).findFirst().orElseThrow().fire();
+                    } catch (Throwable error) { failure.set(error); }
+                    finally { navigated.countDown(); }
+                });
+                assertTrue(navigated.await(10, TimeUnit.SECONDS));
+                if (failure.get() != null) throw new AssertionError("Navigation failed", failure.get());
+                boolean populated = false;
+                for (int attempt = 0; attempt < 40 && !populated; attempt++) {
+                    CountDownLatch inspected = new CountDownLatch(1);
+                    AtomicReference<Boolean> ready = new AtomicReference<>(false);
+                    Platform.runLater(() -> {
+                        ready.set(rootRef.get().lookupAll(".table-view").stream()
+                                .filter(javafx.scene.control.TableView.class::isInstance)
+                                .map(javafx.scene.control.TableView.class::cast)
+                                .anyMatch(table -> !table.getItems().isEmpty()));
+                        inspected.countDown();
+                    });
+                    assertTrue(inspected.await(10, TimeUnit.SECONDS));
+                    populated = ready.get();
+                    if (!populated) Thread.sleep(500);
+                }
+                assertTrue(populated, "Live table must load: " + page);
+                for (int width : new int[]{1366, 1920}) {
+                    CountDownLatch resized = new CountDownLatch(1);
+                    Platform.runLater(() -> { stageRef.get().setWidth(width); stageRef.get().setHeight(1000); resized.countDown(); });
+                    assertTrue(resized.await(10,TimeUnit.SECONDS));
+                    Thread.sleep(300);
+                    CountDownLatch captured = new CountDownLatch(1);
+                    Platform.runLater(() -> {
+                        try {
+                            BorderPane root = rootRef.get(); root.applyCss(); root.layout();
+                            if (page.equals("Incident queue")) {
+                                var table = root.lookupAll(".table-view").stream()
+                                        .filter(javafx.scene.control.TableView.class::isInstance)
+                                        .map(javafx.scene.control.TableView.class::cast).findFirst().orElseThrow();
+                                assertTrue(table.getColumns().stream().noneMatch(c -> ((javafx.scene.control.TableColumn<?,?>) c).isSortable()));
+                            }
+                            WritableImage snapshot = root.snapshot(null, null);
+                            BufferedImage image = new BufferedImage((int) snapshot.getWidth(), (int) snapshot.getHeight(), BufferedImage.TYPE_INT_ARGB);
+                            for (int y=0;y<image.getHeight();y++) for (int x=0;x<image.getWidth();x++)
+                                image.setRGB(x,y,snapshot.getPixelReader().getArgb(x,y));
+                            ImageIO.write(image,"png",output.resolve(page.replaceAll("[^A-Za-z]+","-")+"-"+width+".png").toFile());
+                        } catch (Throwable error) { failure.set(error); }
+                        finally { captured.countDown(); }
+                    });
+                    assertTrue(captured.await(15,TimeUnit.SECONDS));
+                    if(failure.get()!=null)throw new AssertionError("Live page snapshot failed",failure.get());
+                }
+            }
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("passed", true);
             result.put("environment", "AWS");

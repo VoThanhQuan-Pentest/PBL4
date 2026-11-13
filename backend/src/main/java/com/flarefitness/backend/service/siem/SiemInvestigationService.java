@@ -21,16 +21,17 @@ public class SiemInvestigationService {
     private final SiemContainmentService containment;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final SiemTargetContextService targets;
     private final Map<String,State> cursors=new ConcurrentHashMap<>();
 
     public SiemInvestigationService(SiemWorkspaceService workspace,SiemEvidenceService evidence,
-            SiemContainmentService containment,JdbcTemplate jdbc,ObjectMapper json) {
-        this.workspace=workspace;this.evidence=evidence;this.containment=containment;this.jdbc=jdbc;this.json=json;
+            SiemContainmentService containment,JdbcTemplate jdbc,ObjectMapper json,SiemTargetContextService targets) {
+        this.workspace=workspace;this.evidence=evidence;this.containment=containment;this.jdbc=jdbc;this.json=json;this.targets=targets;
     }
     public record Summary(SiemDtos.Incident incident,Map<String,SiemEvidenceService.ValueGroup> observed,
             Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,
             List<SiemContainmentService.Action> containment,
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt) { }
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext) { }
     public record Entry(String id,String kind,LocalDateTime occurredAt,JsonNode elkHit,
             SiemEvidenceService.Association association,JsonNode details) { }
     public record Timeline(List<Entry> content,String nextCursor,String sourceStatus,LocalDateTime asOf) { }
@@ -58,7 +59,7 @@ public class SiemInvestigationService {
         return new Metrics(((Number)counts.get("open_count")).longValue(),((Number)counts.get("high_count")).longValue(),((Number)counts.get("unassigned_count")).longValue(),(pending==null?0:pending)+(policies==null?0:policies),trend);
     }
     public record QueueEntry(SiemDtos.Incident incident,Map<String,SiemEvidenceService.ValueGroup> observed,String sourceStatus,
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt) { }
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext) { }
     public List<QueueEntry> queue(List<SiemDtos.Incident> incidents){
         return queue(incidents,false);
     }
@@ -67,7 +68,8 @@ public class SiemInvestigationService {
         Map<String,SiemWorkspaceService.EvidenceScope> scopes=new LinkedHashMap<>();
         for(var incident:incidents)scopes.put(incident.id(),workspace.scope(incident.id(),50));
         var summaries=evidence.aggregateBatch(scopes);
-        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?group.firstObservedAt():null);}).toList();
+        var related=evidence.aggregateRelatedBatch(scopes);
+        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?group.firstObservedAt():null,targets.resolve(incident,group,related.get(incident.id())));}).toList();
     }
     public Summary summary(String incident) {
         return summary(incident,false);
@@ -81,7 +83,8 @@ public class SiemInvestigationService {
         var aggregate=scope.fixture()||noDirect?new SiemEvidenceService.Aggregate(Map.of(),"NO_DETECTION_LOG")
                 :evidence.aggregate(scope.filter(),scope.references(),scope.eventIds());
         return new Summary(scope.incident(),aggregate.groups(),Map.copyOf(context),aggregate.sourceStatus(),
-                scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?aggregate.firstObservedAt():null);
+                scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?aggregate.firstObservedAt():null,
+                targets.resolve(scope.incident(),aggregate,evidence.aggregateRelatedBatch(Map.of(incident,scope)).get(incident)));
     }
     /** Snapshot workflow references only (bounded), never all native log documents. */
     public Timeline timeline(String incident,String token,String requestedTypes,boolean related,int size) {

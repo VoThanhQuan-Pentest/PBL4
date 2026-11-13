@@ -491,16 +491,28 @@ public class SiemIncidentService {
     public PageResponse<SiemDtos.Incident> includeAssignedAnalysts(PageResponse<SiemDtos.Incident> page) {
         var assignees = assignedAnalysts(page.content().stream().map(SiemDtos.Incident::assigneeUserId)
                 .filter(java.util.Objects::nonNull).distinct().toList());
+        var claims = claimTimes(page.content());
         return new PageResponse<>(page.content().stream().map(value -> value.withAssignedAnalyst(
-                value.assigneeUserId()==null ? null : assignees.get(value.assigneeUserId()))).toList(), page.page(), page.size(), page.totalElements(),
+                value.assigneeUserId()==null ? null : assignees.get(value.assigneeUserId()))
+                .withAssignedAt(claims.get(value.id()))).toList(), page.page(), page.size(), page.totalElements(),
                 page.totalPages(), page.hasNext());
     }
 
     @Transactional(readOnly = true)
     public SiemDtos.IncidentDetail includeAssignedAnalyst(SiemDtos.IncidentDetail detail) {
-        String id = detail.incident().assigneeUserId();
-        return id == null ? detail : new SiemDtos.IncidentDetail(
-                detail.incident().withAssignedAnalyst(assignedAnalysts(List.of(id)).get(id)), detail.notes());
+        var page = new PageResponse<>(List.of(detail.incident()),0,1,1,1,false);
+        return new SiemDtos.IncidentDetail(includeAssignedAnalysts(page).content().getFirst(), detail.notes());
+    }
+
+    private Map<String,LocalDateTime> claimTimes(List<SiemDtos.Incident> incidents) {
+        var assigned = incidents.stream().filter(i -> i.status()==IncidentStatus.IN_PROGRESS && i.assigneeUserId()!=null)
+                .collect(java.util.stream.Collectors.toMap(SiemDtos.Incident::id, SiemDtos.Incident::assigneeUserId));
+        if (assigned.isEmpty()) return Map.of();
+        Map<String,LocalDateTime> result = new HashMap<>();
+        for (var claim : historyRepository.currentClaims(new ArrayList<>(assigned.keySet())))
+            if (claim.getActorUserId().equals(assigned.get(claim.getIncidentId())))
+                result.put(claim.getIncidentId(), claim.getClaimedAt());
+        return result;
     }
 
     private Map<String, SiemDtos.AssignedAnalyst> assignedAnalysts(List<String> ids) {

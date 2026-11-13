@@ -67,6 +67,15 @@ class SiemElasticGatewayTest {
     }
 
     @Test
+    void parsesServiceKeywordThresholdGrouping() throws Exception {
+        var hit=objectMapper.readTree("""
+                {"_id":"threshold-alert","_source":{"service.id.keyword":["checkout"],"source.ip":["203.0.113.10"]}}
+                """);
+        assertThat(gateway.parseAlert(hit).serviceId()).isEqualTo("checkout");
+        assertThat(gateway.parseAlert(hit).sourceIps()).containsExactly("203.0.113.10");
+    }
+
+    @Test
     void accountSecurityQueryRequiresIdentityAndReturnsOnlyAllowlistedGeoFields() throws Exception {
         var query = objectMapper.readTree(gateway.securityQuery("customer-1", "203.0.113.55",
                 LocalDateTime.of(2026, 9, 26, 9, 0), LocalDateTime.of(2026, 9, 26, 10, 0), 100));

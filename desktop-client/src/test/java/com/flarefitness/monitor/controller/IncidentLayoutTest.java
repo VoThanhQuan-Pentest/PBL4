@@ -77,9 +77,11 @@ class IncidentLayoutTest {
                 Map<String, TableColumn<?, ?>> columns = new LinkedHashMap<>(); table.getColumns().forEach(c -> columns.put(c.getText(), c));
                 assertEquals("Sign in brute force", columns.get("Tình huống").getCellData(0));
                 assertEquals("192.0.2.25", columns.get("Nguồn").getCellData(0));
-                assertEquals("Chưa có người nhận", columns.get("Người nhận").getCellData(0));
-                assertEquals("James-SOC", columns.get("Người nhận").getCellData(1));
-                assertEquals("24/10 08:02:03", columns.get("Thời gian xảy ra").getCellData(0));
+                assertEquals("Chưa có người nhận", columns.get("Người nhận · giờ nhận").getCellData(0));
+                assertEquals("James-SOC\nNhận: —", columns.get("Người nhận · giờ nhận").getCellData(1));
+                assertEquals("Mới: 24/10/2026 12:02:03\nĐầu: 24/10/2026 08:02:03", columns.get("Thời gian · UTC+7").getCellData(0));
+                assertSame(TableView.UNCONSTRAINED_RESIZE_POLICY, table.getColumnResizePolicy());
+                assertEquals("Thời gian · UTC+7", table.getColumns().get(2).getText());
                 assertFalse(columns.containsKey("Lần cuối")); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
             });
         }

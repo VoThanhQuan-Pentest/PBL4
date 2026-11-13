@@ -140,7 +140,7 @@ public class SiemEvidenceService {
     /** Controlled runtime fields support both historical text and new ECS mappings, without rewriting either. */
     public Aggregate aggregate(Filter filter,Set<String> refs,Set<String> ids) {
         validate(filter);if(!elastic.isEnabled())return new Aggregate(Map.of(),"DISABLED");
-        var fields=List.of("source.ip","source.port","destination.ip","destination.port","server.ip","server.port","user.id","user.name","target.user.id","session.pseudonym","observer.type","event.action","event.outcome","http.response.status_code","event.reason","error.message","message","flare.detection.type","url.path");
+        var fields=List.of("source.ip","source.port","destination.ip","destination.port","server.ip","server.port","server.address","service.name","user.id","user.name","target.user.id","session.pseudonym","observer.type","event.action","event.outcome","http.response.status_code","event.reason","error.message","message","flare.detection.type","url.path");
         var runtime=new LinkedHashMap<String,Object>();var aggs=new LinkedHashMap<String,Object>();
         for(int i=0;i<fields.size();i++){
             String key="investigation_"+i;String field=fields.get(i);
@@ -165,15 +165,24 @@ public class SiemEvidenceService {
     }
     /** One bounded Elasticsearch query enriches an entire queue page, not one request per incident. */
     public Map<String,Aggregate> aggregateBatch(Map<String,SiemWorkspaceService.EvidenceScope> scopes) {
+        return aggregateBatch(scopes,false);
+    }
+    public Map<String,Aggregate> aggregateRelatedBatch(Map<String,SiemWorkspaceService.EvidenceScope> scopes) {
+        return aggregateBatch(scopes,true);
+    }
+    private Map<String,Aggregate> aggregateBatch(Map<String,SiemWorkspaceService.EvidenceScope> scopes,boolean related) {
         if(scopes.size()>100)throw new BadRequestException("At most100 queue summaries allowed.");
         var result=new LinkedHashMap<String,Aggregate>();var filters=new LinkedHashMap<String,Object>();
         scopes.forEach((id,scope)->{
-            if(scope.fixture()||scope.references().isEmpty()&&scope.eventIds().isEmpty())result.put(id,new Aggregate(Map.of(),"NO_DETECTION_LOG"));
-            else {validate(scope.filter());filters.put(id,query(scope.filter(),scope.references(),scope.eventIds(),false));}
+            if(scope.fixture() || !related && scope.references().isEmpty()&&scope.eventIds().isEmpty())result.put(id,new Aggregate(Map.of(),"NO_DETECTION_LOG"));
+            else {validate(scope.filter());
+                Object q=related ? relatedQuery(scope) : query(scope.filter(),scope.references(),scope.eventIds(),false);
+                if(q!=null)filters.put(id,q);
+            }
         });
         if(filters.isEmpty())return result;
         if(!elastic.isEnabled()){filters.keySet().forEach(id->result.put(id,new Aggregate(Map.of(),"DISABLED")));return result;}
-        var fields=List.of("source.ip","destination.ip","server.ip","user.id","user.name","target.user.id","flare.detection.type","url.path");
+        var fields=List.of("source.ip","destination.ip","server.ip","server.address","server.port","destination.port","service.name","user.id","user.name","target.user.id","flare.detection.type","url.path");
         var runtime=new LinkedHashMap<String,Object>();var aggs=new LinkedHashMap<String,Object>();
         for(int i=0;i<fields.size();i++){
             String key="queue_"+i,field=fields.get(i);
@@ -198,6 +207,44 @@ public class SiemEvidenceService {
         }catch(com.fasterxml.jackson.core.JsonProcessingException impossible){throw new IllegalStateException(impossible);}
         catch(ServiceUnavailableException unavailable){filters.keySet().forEach(id->result.put(id,new Aggregate(Map.of(),"UNAVAILABLE")));}
         return Map.copyOf(result);
+    }
+    static Object relatedQuery(SiemWorkspaceService.EvidenceScope scope) {
+        var incident=scope.incident();
+        if(incident.origin()!=com.flarefitness.backend.entity.siem.IncidentOrigin.ELASTIC || incident.serviceId()==null) return null;
+        String rule=incident.ruleId();
+        int minutes=switch(rule==null?"":rule) {
+            case "flare-lab-high-request-rate","flare-lab-web-scan-404","flare-lab-high-web-heuristic","flare-lab-scanner-user-agent" -> 2;
+            case "flare-lab-auth-bruteforce" -> 5;
+            case "flare-lab-server-errors" -> 3;
+            default -> 0;
+        };
+        if(minutes==0)return null;
+        var from=incident.firstSeen().minusMinutes(minutes);var to=incident.lastSeen();
+        if(Duration.between(from,to).compareTo(Duration.ofMinutes(30))>0)from=to.minusMinutes(30);
+        var filter=new Filter(from,to,"nginx.access",null,incident.sourceIp(),null,1);
+        List<Object> conditions=new ArrayList<>();
+        conditions.add(query(filter,Set.of(),Set.of(),true));
+        conditions.add(Map.of("term",Map.of("service.id.keyword",incident.serviceId())));
+        conditions.add(Map.of("term",Map.of("event.dataset","nginx.access")));
+        switch(rule) {
+            case "flare-lab-web-scan-404" -> conditions.add(Map.of("terms",Map.of("http.response.status_code",List.of(403,404))));
+            case "flare-lab-auth-bruteforce" -> {
+                conditions.add(Map.of("term",Map.of("url.path","/api/auth/login")));
+                conditions.add(Map.of("term",Map.of("http.request.method","POST")));
+                conditions.add(Map.of("terms",Map.of("http.response.status_code",List.of(401,429))));
+            }
+            case "flare-lab-server-errors" -> conditions.add(Map.of("range",Map.of("http.response.status_code",Map.of("gte",500,"lte",599))));
+            case "flare-lab-high-web-heuristic" -> conditions.add(Map.of("terms",Map.of("flare.detection.type",List.of("sql_injection_signal","xss_signal","path_traversal_signal"))));
+            case "flare-lab-scanner-user-agent" -> conditions.add(Map.of("term",Map.of("flare.detection.type","scanner_user_agent")));
+            default -> conditions.add(rateTrafficQuery());
+        }
+        return Map.of("bool",Map.of("filter",conditions));
+    }
+    static Object rateTrafficQuery() {
+        return Map.of("bool",Map.of("must_not",List.of(
+                Map.of("terms",Map.of("url.path",List.of("/healthz","/api/health","/actuator/health"))),
+                Map.of("bool",Map.of("filter",List.of(Map.of("prefix",Map.of("url.path","/assets/")),
+                    Map.of("range",Map.of("http.response.status_code",Map.of("lt",400)))))))));
     }
     /** Earliest retained direct evidence in this bounded query; partial searches cannot establish the minimum. */
     private static LocalDateTime firstObserved(JsonNode aggregations,String status) {

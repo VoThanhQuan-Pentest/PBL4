@@ -14,7 +14,8 @@
       "dynamic": true,
       "properties": {
         "@timestamp": { "type": "date" },
-        "server": { "properties": { "ip": {"type":"ip"}, "port": {"type":"integer"} } },
+        "service": { "properties": { "id": {"type":"keyword", "fields":{"keyword":{"type":"keyword", "ignore_above":256}}} } },
+        "server": { "properties": { "ip": {"type":"ip"}, "port": {"type":"integer"}, "address": {"type":"keyword", "ignore_above":253} } },
         "observer": { "properties": { "type": {"type":"keyword"} } },
         "trace": { "properties": { "id": { "type": "keyword" } } },
         "source": {

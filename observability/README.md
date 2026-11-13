@@ -61,6 +61,27 @@ of two completed minute windows, then blocks for 10 minutes. Five failed
 logins in five minutes trigger IP lookups but do not alone block the whole IP.
 These are lab defaults and should be tuned from measured traffic.
 
+SOC detection rules run every minute and alert at these thresholds for all traffic:
+
+| Signal | Threshold | Group |
+| --- | --- | --- |
+| Request rate | 30 requests / 2 minutes | Service + source IP |
+| HTTP 403/404 | 5 responses / 2 minutes | Service + source IP |
+| Failed login (401/429) | 3 requests / 5 minutes | Service + source IP |
+| HTTP 5xx | 2 responses / 3 minutes | Service |
+| URL heuristic / scanner User-Agent | 1 event / 2 minutes | Matching event |
+
+The request-rate rule excludes health endpoints and successful `/assets/` requests.
+These rules have no automatic response actions. Gateway enforcement above is configured separately.
+For an owned deployment, five slow requests to distinct nonexistent `/soc-check-<unique-id>/<number>.png`
+paths exercise the 403/404 rule; allow two rule/sync cycles before inspecting the queue.
+Use a separate test source when exercising manual IP blocking so management access remains available.
+
+Queue and Dashboard order incidents by latest source/detection time, then incident identity,
+before pagination. The desktop labels all incident and claim times as UTC+7. Receiving servers
+carry direct-log, related-log, or configured-service provenance; configured addresses are not
+observed request evidence. GeoIP coordinates use four decimal places; unknown values remain `—`.
+
 Provider lookups run in a background worker, never in the request path. Cache
 durations are 24 hours for IPinfo and 6 hours for AbuseIPDB; timeouts are two
 seconds, concurrency is one job and the local budget is 100 attempts/provider/day.

@@ -493,7 +493,7 @@ public class SiemElasticGateway {
     ElasticAlert parseAlert(JsonNode hit) {
         JsonNode source = hit.path("_source");
         List<String> sourceIps = textValues(field(source, "/source/ip"));
-        String serviceId = firstText(source, "/service/id", "/service/name");
+        String serviceId = firstText(source, "/service/id/keyword", "/service/id", "/service/name");
         if (serviceId == null || serviceId.isBlank()) {
             serviceId = "flare-web";
         }

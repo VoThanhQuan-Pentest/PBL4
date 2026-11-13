@@ -122,17 +122,52 @@ public final class SiemDtos {
             String targetUserId,
             IncidentNature nature,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-            AssignedAnalyst assignedAnalyst
+            AssignedAnalyst assignedAnalyst,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime assignedAt
     ) {
+        public Incident(
+            String id,
+            String title,
+            String serviceId,
+            String ruleId,
+            String sourceIp,
+            LocalDateTime bucketStart,
+            String sourceSeverity,
+            int score,
+            IncidentSeverity severity,
+            IncidentClassification classification,
+            String classificationReason,
+            boolean missingData,
+            IncidentStatus status,
+            IncidentConclusion conclusion,
+            String assigneeUserId,
+            boolean manualInvestigateOverride,
+            int alertCount,
+            int distinctRuleCount,
+            LocalDateTime firstSeen,
+            LocalDateTime lastSeen,
+            LocalDateTime updatedAt,
+            long version,
+            IncidentOrigin origin,
+            String targetUserId,
+            IncidentNature nature,
+            AssignedAnalyst assignedAnalyst
+
+        ) {
+            this(id,title,serviceId,ruleId,sourceIp,bucketStart,sourceSeverity,score,severity,classification,classificationReason,missingData,status,conclusion,assigneeUserId,manualInvestigateOverride,alertCount,distinctRuleCount,firstSeen,lastSeen,updatedAt,version,origin,targetUserId,nature,assignedAnalyst,null);
+        }
         public Incident {
             if (nature == null) nature = IncidentNature.UNKNOWN;
         }
 
+        public Incident withAssignedAt(LocalDateTime at) {
+            return new Incident(id,title,serviceId,ruleId,sourceIp,bucketStart,sourceSeverity,score,severity,classification,classificationReason,missingData,status,conclusion,assigneeUserId,manualInvestigateOverride,alertCount,distinctRuleCount,firstSeen,lastSeen,updatedAt,version,origin,targetUserId,nature,assignedAnalyst,at);
+        }
         public Incident withAssignedAnalyst(AssignedAnalyst analyst) {
             return new Incident(id, title, serviceId, ruleId, sourceIp, bucketStart, sourceSeverity, score,
                     severity, classification, classificationReason, missingData, status, conclusion,
                     assigneeUserId, manualInvestigateOverride, alertCount, distinctRuleCount, firstSeen,
-                    lastSeen, updatedAt, version, origin, targetUserId, nature, analyst);
+                    lastSeen, updatedAt, version, origin, targetUserId, nature, analyst, assignedAt);
         }
 
         public Incident(String id, String title, String serviceId, String ruleId, String sourceIp,

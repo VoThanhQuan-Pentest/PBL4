@@ -3,13 +3,11 @@ package com.flarefitness.monitor.ui;
 import com.flarefitness.monitor.model.SiemModels;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
 /** Concise labels from detector identities and observed fields, never an inferred attack verdict. */
 public final class IncidentPresentation {
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("dd/MM HH:mm:ss");
     private IncidentPresentation() { }
 
     public static String scenario(SiemModels.Incident incident) { return scenario(incident, Map.of()); }
@@ -85,10 +83,22 @@ public final class IncidentPresentation {
     }
 
     public static String occurredAt(SiemModels.Incident incident, java.time.LocalDateTime firstObservedAt) {
-        boolean sourceTime = List.of("MANUAL", "CORRELATION", "PREVENTION").contains(incident.origin() == null ? "" : incident.origin())
-                || incident.classificationReason() != null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE");
-        var at = sourceTime && incident.firstSeen() != null ? incident.firstSeen() : firstObservedAt;
-        return at == null ? "Chưa có trong log" : TIME.format(at.atOffset(ZoneOffset.UTC)
-                .atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")));
+        return SocFormat.time(incident.lastSeen());
+    }
+    public static String times(SiemModels.Incident incident) {
+        return "Mới: " + SocFormat.time(incident.lastSeen()) + "\nĐầu: " + SocFormat.time(incident.firstSeen());
+    }
+    public static String assignment(SiemModels.Incident incident) {
+        return assignee(incident) + (incident.assigneeUserId()==null ? "" : "\nNhận: " + SocFormat.time(incident.assignedAt()));
+    }
+    public static String target(SiemModels.TargetContext target) {
+        if(target==null)return "Đang tải đích / server…";
+        String source=switch(target.provenance()==null?"":target.provenance()) {
+            case "DIRECT" -> "log trực tiếp"; case "RELATED" -> "log liên quan";
+            case "CONFIGURED" -> "cấu hình dịch vụ"; default -> "chưa có địa chỉ quan sát";
+        };
+        return (target.displayName()==null?"Chưa xác định dịch vụ":target.displayName())
+                + "\n" + (target.addresses()==null||target.addresses().isEmpty()?"—":String.join(", ",target.addresses()))
+                + " ("+source+")";
     }
 }

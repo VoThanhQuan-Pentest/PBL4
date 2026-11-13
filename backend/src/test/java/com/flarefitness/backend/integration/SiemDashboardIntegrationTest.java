@@ -71,6 +71,36 @@ class SiemDashboardIntegrationTest extends ContainerizedIntegrationTest {
                         marker + " noise-new");
     }
 
+    @Autowired private com.flarefitness.backend.repository.siem.SiemIncidentHistoryRepository history;
+
+    @Test void latestOrderIsGlobalAcrossPagesAndDoesNotFollowSeverityOrUpdates() {
+        String marker="latest-fixture-"+UUID.randomUUID();
+        LocalDateTime base=LocalDateTime.of(2036,1,1,0,0);
+        for(int i=0;i<105;i++) save(marker,"row-"+i,50,i%2==0?IncidentSeverity.HIGH:IncidentSeverity.LOW,
+                IncidentClassification.INVESTIGATE,IncidentStatus.NEW,base.plusMinutes(i));
+        List<SiemDtos.Incident> all=new ArrayList<>();
+        for(int page=0;page<3;page++) all.addAll(incidentService.findIncidents(page,50,null,null,null,
+                SiemDtos.IncidentScope.OPEN,SiemDtos.IncidentSort.LATEST,marker,null,null).content());
+        assertThat(all).hasSize(105);assertThat(all.stream().map(SiemDtos.Incident::id).distinct()).hasSize(105);
+        for(int i=0;i<105;i++) assertThat(all.get(i).lastSeen()).isEqualTo(base.plusMinutes(104-i));
+        var oldest=incidentRepository.findById(all.getLast().id()).orElseThrow();
+        oldest.setUpdatedAt(base.plusYears(1));incidentRepository.saveAndFlush(oldest);
+        assertThat(incidentService.findIncidents(0,50,null,null,null,SiemDtos.IncidentScope.OPEN,
+                SiemDtos.IncidentSort.LATEST,marker,null,null).content().getFirst().id()).isEqualTo(all.getFirst().id());
+    }
+
+    @Test void assignmentTimeComesFromCurrentClaimAndNeverFromLaterNotes() {
+        String marker="claim-fixture-"+UUID.randomUUID();var at=LocalDateTime.of(2036,2,1,0,0);
+        save(marker,"assigned",50,IncidentSeverity.HIGH,IncidentClassification.INVESTIGATE,IncidentStatus.IN_PROGRESS,at);
+        var incident=incidentRepository.findById(fixtureIds.getLast()).orElseThrow();incident.setAssigneeUserId("owned-actor");incidentRepository.saveAndFlush(incident);
+        var claim=new com.flarefitness.backend.entity.siem.SiemIncidentHistory();claim.setId("claim-"+UUID.randomUUID());
+        claim.setIncidentId(incident.getId());claim.setActorUserId("owned-actor");claim.setAction("CLAIM");claim.setCreatedAt(at.plusSeconds(1));history.saveAndFlush(claim);
+        var page=incidentService.findIncidents(0,50,null,null,null,SiemDtos.IncidentScope.OPEN,SiemDtos.IncidentSort.LATEST,marker,null,null);
+        assertThat(incidentService.includeAssignedAnalysts(page).content().getFirst().assignedAt()).isEqualTo(at.plusSeconds(1));
+        var reset=new com.flarefitness.backend.entity.siem.SiemIncidentHistory();reset.setId("reset-"+UUID.randomUUID());reset.setIncidentId(incident.getId());reset.setAction("UNCLAIM");reset.setCreatedAt(at.plusSeconds(2));history.saveAndFlush(reset);
+        assertThat(incidentService.includeAssignedAnalysts(page).content().getFirst().assignedAt()).isNull();
+    }
+
     private void save(
             String marker,
             String suffix,
