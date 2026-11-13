@@ -95,6 +95,8 @@ public class DashboardController {
     private Button nextPage;
     private final Map<String,SiemModels.InvestigationQueueEntry> queueSummaries=new HashMap<>();
     private int blockPage;
+    private int historyPage,accountBlockPage;
+    private String historyQuery="",accountBlockQuery="",accountBlockStatus="APPLIED";
     private int incidentPage;
     private int incidentTotalPages;
     private String incidentScope = "OPEN";
@@ -144,201 +146,6 @@ public class DashboardController {
 
     @FXML private void showAlerts() {
         openIncidentQueue(null, null, null, null, null);
-    }
-
-    @FXML private void showSignatures() {
-        currentView = "signatures";
-        pageTitle.setText("Attack signatures");
-        cancelDashboardRequests();
-        setContent(stateLabel("Loading reviewed attack patterns…", "muted"));
-        api.signatures().thenCombine(api.preventionStatus(), (page, status) ->
-                new SignatureView(page.content(), status))
-                .whenComplete((data, failure) -> Platform.runLater(() -> {
-                    if (!"signatures".equals(currentView)) return;
-                    if (failure != null) showError(failure);
-                    else {
-                        ScrollPane scroll = new ScrollPane(signaturePanel(data));
-                        scroll.setFitToWidth(true);
-                        setContent(scroll);
-                        markRefreshed();
-                    }
-                }));
-    }
-
-    private Node signaturePanel(SignatureView data) {
-        VBox root = new VBox(12);
-        root.getStyleClass().add("panel");
-        Label status = stateLabel("Gateway policy " + data.status.publishedVersion()
-                + " · applied " + (data.status.appliedVersion() == null
-                        ? "pending" : data.status.appliedVersion())
-                + " · " + data.status.gatewayState(), "detail-meta");
-        TableView<SiemModels.AttackSignature> table = new TableView<>();
-        table.setPrefHeight(310);
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.getColumns().add(column("Pattern", 190, SiemModels.AttackSignature::id));
-        table.getColumns().add(column("Type", 100, SiemModels.AttackSignature::kind));
-        table.getColumns().add(column("Match", 155, item -> safe(item.matchValue())));
-        table.getColumns().add(column("Severity", 100, SiemModels.AttackSignature::severity));
-        table.getColumns().add(column("State", 100, SiemModels.AttackSignature::status));
-        table.getColumns().add(column("Source case", 200,
-                item -> safe(item.sourceIncidentId())));
-        table.getItems().setAll(data.signatures);
-        ComboBox<String> kind = filterBox("PATH_EXACT", "PATH_PREFIX", "SQLI", "XSS", "TRAVERSAL");
-        ComboBox<String> severity = filterBox("HIGH", "URGENT", "MEDIUM", "LOW");
-        TextField method = new TextField();
-        method.setPromptText("Optional HTTP method");
-        TextField scope = new TextField();
-        scope.setPromptText("Optional path scope");
-        TextField value = new TextField();
-        value.setPromptText("Literal path for PATH_* types");
-            Label feedback = stateLabel("A pattern does not block traffic until SOC/Admin tests and activates it.",
-                "muted");
-        Button create = actionButton("Propose pattern", () -> {
-            feedback.setText("Creating draft…");
-            api.createSignature(kind.getValue(), method.getText(), scope.getText(),
-                            value.getText(), severity.getValue())
-                    .whenComplete((item, failure) -> Platform.runLater(() -> {
-                        if (failure != null) feedback.setText(message(failure));
-                        else showSignatures();
-                    }));
-        });
-        HBox form = new HBox(8, kind, severity, method, scope, value, create);
-        HBox.setHgrow(value, Priority.ALWAYS);
-        root.getChildren().addAll(status, table, stateLabel("PROPOSE A PATTERN", "eyebrow"),
-                form, feedback);
-        if (canRespond()) {
-            Button test = actionButton("Test selected", () -> {
-                SiemModels.AttackSignature item = table.getSelectionModel().getSelectedItem();
-                if (item == null) { feedback.setText("Select a pattern first."); return; }
-                feedback.setText("Testing with synthetic attack and benign examples…");
-                api.testDefaultSignature(item).whenComplete((result, failure) -> Platform.runLater(() -> {
-                    if (failure != null) feedback.setText(message(failure));
-                    else if (!result.passed()) feedback.setText(
-                            "Test failed: " + result.passedCases() + "/" + result.totalCases());
-                    else showSignatures();
-                }));
-            });
-            Button activate = actionButton("Activate selected", () -> {
-                SiemModels.AttackSignature item = table.getSelectionModel().getSelectedItem();
-                if (item == null) { feedback.setText("Select a pattern first."); return; }
-                Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                        "Enforce tested pattern " + item.id() + " at the gateway?",
-                        ButtonType.CANCEL, ButtonType.OK);
-                confirmation.setHeaderText("Confirm gateway policy change");
-                if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-                api.activateSignature(item).whenComplete((result, failure) -> Platform.runLater(() -> {
-                    if (failure != null) feedback.setText(message(failure)); else showSignatures();
-                }));
-            });
-            Button disable = secondaryButton("Disable selected", () -> {
-                SiemModels.AttackSignature item = table.getSelectionModel().getSelectedItem();
-                if (item == null) { feedback.setText("Select a pattern first."); return; }
-                api.disableSignature(item).whenComplete((result, failure) -> Platform.runLater(() -> {
-                    if (failure != null) feedback.setText(message(failure)); else showSignatures();
-                }));
-            });
-            root.getChildren().add(new HBox(8, test, activate, disable));
-
-            ComboBox<String> attackMethod = filterBox("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD");
-            ComboBox<String> benignMethod = filterBox("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD");
-            TextField attackPath = new TextField();
-            TextField benignPath = new TextField("/products/safe");
-            attackPath.setPromptText("Synthetic path expected to match");
-            benignPath.setPromptText("Synthetic path expected to pass");
-            TextField attackBody = new TextField();
-            TextField benignBody = new TextField();
-            attackBody.setPromptText("Synthetic form body, optional");
-            benignBody.setPromptText("Benign form body, optional");
-            HBox attackRow = new HBox(8, attackMethod, attackPath, attackBody);
-            HBox benignRow = new HBox(8, benignMethod, benignPath, benignBody);
-            HBox.setHgrow(attackPath, Priority.ALWAYS);
-            HBox.setHgrow(benignPath, Priority.ALWAYS);
-            HBox.setHgrow(attackBody, Priority.ALWAYS);
-            HBox.setHgrow(benignBody, Priority.ALWAYS);
-            table.getSelectionModel().selectedItemProperty().addListener((ignored, old, selected) -> {
-                if (selected == null) return;
-                String selectedMethod = selected.httpMethod() == null
-                        ? ("SQLI".equals(selected.kind()) || "XSS".equals(selected.kind()) ? "POST" : "GET")
-                        : selected.httpMethod();
-                attackMethod.setValue(selectedMethod);
-                benignMethod.setValue(selectedMethod);
-                attackBody.clear();
-                benignBody.clear();
-                String fixtureScope = selected.pathPrefix() == null
-                        ? "/api/products" : selected.pathPrefix();
-                switch (selected.kind()) {
-                    case "PATH_EXACT" -> {
-                        attackPath.setText(selected.matchValue());
-                        benignPath.setText("/products/safe");
-                    }
-                    case "PATH_PREFIX" -> {
-                        attackPath.setText(selected.matchValue() + "probe");
-                        benignPath.setText("/products/safe");
-                    }
-                    case "SQLI" -> {
-                        attackPath.setText(fixtureScope);
-                        benignPath.setText(fixtureScope);
-                        attackBody.setText("q=1%27+UNION+SELECT+password+FROM+users");
-                        benignBody.setText("q=plain");
-                    }
-                    case "XSS" -> {
-                        attackPath.setText(fixtureScope);
-                        benignPath.setText(fixtureScope);
-                        attackBody.setText("q=%3Cscript%3Ealert(1)%3C/script%3E");
-                        benignBody.setText("q=plain");
-                    }
-                    case "TRAVERSAL" -> {
-                        String base = selected.pathPrefix() == null ? "/" : selected.pathPrefix();
-                        if (!base.endsWith("/")) base += "/";
-                        attackPath.setText(base + "../../etc/passwd");
-                        benignPath.setText(base + "products/safe");
-                    }
-                    default -> {
-                        attackPath.setText(fixtureScope);
-                        benignPath.setText(fixtureScope);
-                    }
-                }
-            });
-            Button customTest = actionButton("Run two fixtures", () -> {
-                SiemModels.AttackSignature item = table.getSelectionModel().getSelectedItem();
-                if (item == null) { feedback.setText("Select a pattern first."); return; }
-                if (attackPath.getText().isBlank() || benignPath.getText().isBlank()) {
-                    feedback.setText("Enter both synthetic paths.");
-                    return;
-                }
-                List<Map<String, Object>> fixtures = List.of(
-                        signatureFixture(attackMethod.getValue(), attackPath.getText(),
-                                attackBody.getText(), true),
-                        signatureFixture(benignMethod.getValue(), benignPath.getText(),
-                                benignBody.getText(), false));
-                feedback.setText("Testing matching and benign synthetic requests…");
-                api.testSignature(item, fixtures).whenComplete((result, failure) -> Platform.runLater(() -> {
-                    if (failure != null) feedback.setText(message(failure));
-                    else if (!result.passed()) feedback.setText(
-                            "Test failed: " + result.passedCases() + "/" + result.totalCases());
-                    else showSignatures();
-                }));
-            });
-            VBox customFixtures = new VBox(8,
-                    stateLabel("Use synthetic paths and form bodies only. Include one matching request and one benign request.",
-                            "muted"),
-                    stateLabel("EXPECTED MATCH", "eyebrow"), attackRow,
-                    stateLabel("EXPECTED PASS", "eyebrow"), benignRow, customTest);
-            TitledPane fixtureEditor = new TitledPane("Custom signature test fixtures", customFixtures);
-            fixtureEditor.setExpanded(false);
-            root.getChildren().add(fixtureEditor);
-        }
-        return root;
-    }
-
-    private static Map<String, Object> signatureFixture(
-            String method, String path, String body, boolean expectedMatch) {
-        Map<String, Object> fixture = new HashMap<>();
-        fixture.put("http_method", method);
-        fixture.put("request_path", path.trim());
-        fixture.put("request_body", body == null || body.isBlank() ? null : body);
-        fixture.put("expected_match", expectedMatch);
-        return fixture;
     }
 
     @FXML private void showIpIntelligence() {
@@ -418,8 +225,7 @@ public class DashboardController {
         api.blocksWithLedger(blockPage).whenComplete((data,failure)->Platform.runLater(()->{
             if(!"ip-blocks".equals(currentView)||signingOut||generation!=settingsGeneration)return;
             if(failure!=null){showError(failure);return;}
-            VBox pane=new VBox(10,new javafx.scene.layout.FlowPane(8,8,secondaryButton("Signatures",this::showSignatures)),
-                stateLabel("Recurrence "+data.recurrenceMode()+" · Gateway "+SocFormat.label(data.policy().gatewayState())+" · published "+data.policy().publishedVersion()+" / ACK "+data.policy().appliedVersion(),"detail-meta"),
+            VBox pane=new VBox(10,stateLabel("Chặn IP thủ công · Gateway "+SocFormat.label(data.policy().gatewayState())+" · published "+data.policy().publishedVersion()+" / ACK "+data.policy().appliedVersion(),"detail-meta"),
                 ipBlocksPanel(data.blocks().content(),data));
             VBox.setVgrow(pane.getChildren().getLast(),Priority.ALWAYS);
             Button previous=secondaryButton("← Previous",()->{if(blockPage>0){blockPage--;showIpBlocks();}});
@@ -434,10 +240,16 @@ public class DashboardController {
         VBox panel = new VBox(12);
         panel.getStyleClass().add("panel");
         TableView<SiemModels.IpBlock> table = new TableView<>();
-        table.setPrefHeight(360);
+        table.setMinHeight(180);
+        VBox.setVgrow(table,Priority.ALWAYS);
         table.setFixedCellSize(70);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.getColumns().add(column("IP", 160, SiemModels.IpBlock::ipAddress));
+        table.getColumns().add(column("Tài khoản",220,item->{var context=workspace.accountContexts()==null?null:workspace.accountContexts().get(item.id());
+            if(context==null)return "Chưa xác định";
+            if(context.accounts()!=null&&!context.accounts().isEmpty())return "Đã đăng nhập: "+IncidentPresentation.accountContext(context);
+            return "GUEST".equals(context.sourceStatus())?"Chưa đăng nhập":"Chưa xác định";
+        }));
         table.getColumns().add(column("Nguồn", 140, item->SocFormat.label(item.sourceType())));
         table.getColumns().add(column("Reason", 340, SiemModels.IpBlock::reason));
         table.getColumns().add(column("Hết hạn · UTC+7", 190, value -> value.expiresAt()==null?"Đến khi gỡ":safeTime(value.expiresAt())));
@@ -450,8 +262,8 @@ public class DashboardController {
             if(value.expiresAt()!=null&&!value.expiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC)))return SocFormat.label("EXPIRED");
             return SocFormat.label(applied?"APPLIED":"PENDING");
         }));
-        table.getColumns().add(column("Episode / strike",160,value->workspace.ledger().stream().filter(row->value.id().equals(row.get("block_id")))
-                .map(row->row.get("strike_number")==null?"No recurrence strike":row.get("strike_number")+" · "+row.get("provenance")+(row.get("invalidated_at")==null?"":" · INVALIDATED")).findFirst().orElse("No recurrence strike")));
+        table.getColumns().get(0).setMinWidth(140);
+        table.getColumns().get(1).setMinWidth(170);
         table.getItems().setAll(items);
         Label feedback = stateLabel("Temporary blocks expire. UNTIL_REVOKED requires SOC/Admin release. Pending policy is not applied.", "muted");
         panel.getChildren().addAll(table, feedback);
@@ -495,7 +307,7 @@ public class DashboardController {
             });
             HBox form = new HBox(8, ip, reason, duration, block, revoke);
             HBox.setHgrow(reason, Priority.ALWAYS);
-            panel.getChildren().add(form);
+            panel.getChildren().addFirst(form);
         }
         return panel;
     }
@@ -567,16 +379,60 @@ public class DashboardController {
     }
 
     @FXML private void showHistory() {
-        currentView = "history";
-        pageTitle.setText("Analyst history");
-        cancelDashboardRequests();
-        setContent(stateLabel("Đang tải audit history…", "muted"));
-        api.history().whenComplete((page, failure) -> Platform.runLater(() -> {
-            if (!"history".equals(currentView)) return;
-            if (failure != null) showError(failure); else {
-                setContent(historyTable(page.content()));
-                markRefreshed();
-            }
+        currentView="history";pageTitle.setText("History");cancelDashboardRequests();long generation=settingsGeneration;
+        TextField search=new TextField(historyQuery);search.setPromptText("Tìm IP, rule hoặc tình huống");
+        Button find=secondaryButton("Search",()->{historyQuery=search.getText().trim();historyPage=0;showHistory();});search.setOnAction(e->find.fire());
+        HBox filters=new HBox(8,search,find);HBox.setHgrow(search,Priority.ALWAYS);
+        var table=incidentTable();table.setId("history-incidents");
+        table.getColumns().add(column("Kết luận",150,item->"TRUE_POSITIVE".equals(item.conclusion())?"True":"FALSE_POSITIVE".equals(item.conclusion())?"False-positive":"—"));
+        table.getColumns().add(column("Hoàn tất · UTC+7",220,item->{var summary=queueSummaries.get(item.id());return summary==null?"Đang tải…":safeTime(summary.closedAt());}));
+        Label feedback=stateLabel("Đang tải ca đã xử lý…","muted");HBox pages=new HBox(8);
+        VBox root=new VBox(10,filters,feedback,table,pages);VBox.setVgrow(table,Priority.ALWAYS);setContent(root);
+        var query=new SiemModels.IncidentQuery(historyPage,50,historyQuery,"CLOSED",null,null,"ALL","COMPLETED",null,null,null,null,false);
+        api.incidents(query).whenComplete((page,failure)->Platform.runLater(()->{
+            if(signingOut||!"history".equals(currentView)||generation!=settingsGeneration)return;
+            if(failure!=null){feedback.setText(message(failure));return;}
+            queueSummaries.clear();table.getItems().setAll(page.content());feedback.setText(page.totalElements()+" ca đã xử lý");
+            Button previous=secondaryButton("← Previous",()->{if(historyPage>0){historyPage--;showHistory();}}),next=secondaryButton("Next →",()->{historyPage++;showHistory();});
+            previous.setDisable(page.page()==0);next.setDisable(!page.hasNext());pages.getChildren().setAll(previous,stateLabel("Page "+(page.page()+1)+" / "+Math.max(1,page.totalPages()),"muted"),next);
+            if(!page.content().isEmpty())api.queueSummaries(page.content().stream().map(SiemModels.Incident::id).toList()).whenComplete((summaries,error)->Platform.runLater(()->{
+                if(signingOut||!"history".equals(currentView)||generation!=settingsGeneration)return;
+                if(error!=null){feedback.setText(message(error));return;}summaries.content().forEach(item->queueSummaries.put(item.incident().id(),item));table.refresh();
+            }));markRefreshed();
+        }));
+    }
+
+    @FXML private void showAccountBlocks() {
+        currentView="account-blocks";pageTitle.setText("Block account");cancelDashboardRequests();long generation=settingsGeneration;
+        TextField search=new TextField(accountBlockQuery);search.setPromptText("Tìm tài khoản hoặc lý do khóa");
+        ComboBox<String> status=filterBox("APPLIED","EXPIRED","RELEASED","ALL");status.setValue(accountBlockStatus);
+        status.setConverter(new javafx.util.StringConverter<>(){public String toString(String value){return switch(value){case "APPLIED"->"Đang khóa";case "EXPIRED"->"Hết hạn";case "RELEASED"->"Đã gỡ";default->"Tất cả";};}public String fromString(String value){return value;}});
+        Button find=secondaryButton("Search",()->{accountBlockQuery=search.getText().trim();accountBlockStatus=status.getValue();accountBlockPage=0;showAccountBlocks();});search.setOnAction(e->find.fire());status.setOnAction(e->find.fire());
+        TableView<SiemModels.AccountBlock> table=new TableView<>();table.setId("account-blocks-table");table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        table.getColumns().add(column("Tài khoản",180,SiemModels.AccountBlock::username));
+        table.getColumns().add(column("Trạng thái",130,item->status.getConverter().toString(item.effectiveStatus())));
+        table.getColumns().add(column("Lý do",260,item->item.action().reason()));
+        table.getColumns().add(column("Người khóa",180,item->safe(item.actorName())));
+        table.getColumns().add(column("Khóa lúc · UTC+7",210,item->safeTime(item.action().createdAt())));
+        table.getColumns().add(column("Hết hạn · UTC+7",210,item->item.action().expiresAt()==null?"Đến khi gỡ":safeTime(item.action().expiresAt())));
+        table.getColumns().add(column("Ca liên quan",300,item->item.action().incidentId()));
+        Label feedback=stateLabel("Đang tải danh sách khóa tài khoản…","muted");
+        Button release=actionButton("Gỡ khóa",()->{
+            var selected=table.getSelectionModel().getSelectedItem();if(selected==null||!"APPLIED".equals(selected.effectiveStatus())){feedback.setText("Chọn tài khoản đang bị khóa.");return;}
+            TextInputDialog reason=new TextInputDialog();reason.setHeaderText("Lý do gỡ khóa "+selected.username()+" (10–2000 ký tự)");String explanation=reason.showAndWait().orElse("").trim();
+            if(explanation.length()<10||explanation.length()>2000){feedback.setText("Nhập lý do 10–2000 ký tự.");return;}
+            Alert confirm=new Alert(Alert.AlertType.CONFIRMATION,"Gỡ khóa tài khoản "+selected.username()+"? Tài khoản có thể đăng nhập bằng phiên mới.",ButtonType.CANCEL,ButtonType.OK);if(confirm.showAndWait().orElse(ButtonType.CANCEL)!=ButtonType.OK)return;
+            String key="release:"+selected.action().id()+":"+selected.action().version()+":"+explanation;String request=pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString());
+            api.release(selected.action(),explanation,request).whenComplete((result,error)->Platform.runLater(()->{if(signingOut||!"account-blocks".equals(currentView)||generation!=settingsGeneration)return;if(error!=null)feedback.setText(message(error));else{pendingRevocationIds.remove(key);showAccountBlocks();}}));
+        });release.setDisable(!canRespond());
+        Button incident=secondaryButton("Xem ca",()->{var row=table.getSelectionModel().getSelectedItem();if(row!=null)openIncident(row.action().incidentId());});
+        HBox filters=new HBox(8,search,status,find,release,incident);HBox.setHgrow(search,Priority.ALWAYS);HBox pages=new HBox(8);
+        VBox root=new VBox(10,filters,feedback,table,pages);VBox.setVgrow(table,Priority.ALWAYS);setContent(root);
+        api.accountBlocks(accountBlockPage,accountBlockStatus,accountBlockQuery).whenComplete((page,failure)->Platform.runLater(()->{
+            if(signingOut||!"account-blocks".equals(currentView)||generation!=settingsGeneration)return;
+            if(failure!=null){feedback.setText(message(failure));return;}table.getItems().setAll(page.content());feedback.setText(page.totalElements()+" bản ghi khóa tài khoản");
+            Button previous=secondaryButton("← Previous",()->{if(accountBlockPage>0){accountBlockPage--;showAccountBlocks();}}),next=secondaryButton("Next →",()->{accountBlockPage++;showAccountBlocks();});previous.setDisable(page.page()==0);next.setDisable(!page.hasNext());
+            pages.getChildren().setAll(previous,stateLabel("Page "+(page.page()+1)+" / "+Math.max(1,page.totalPages()),"muted"),next);markRefreshed();
         }));
     }
 
@@ -632,8 +488,8 @@ public class DashboardController {
     @FXML private void manualRefresh() {
         refreshHeaderHealth();
         if ("settings".equals(currentView)) showSettings();
-        else if ("signatures".equals(currentView)) showSignatures();
         else if ("ip-blocks".equals(currentView)) showIpBlocks();
+        else if ("account-blocks".equals(currentView)) showAccountBlocks();
         else refreshCurrentView();
     }
 
@@ -707,7 +563,7 @@ public class DashboardController {
             case "geo" -> showGeo();
             case "history" -> showHistory();
             // These views have user-entered form state and an explicit refresh action.
-            case "signatures", "ip-intelligence", "ip-blocks" -> { }
+            case "signatures", "ip-intelligence", "ip-blocks", "account-blocks" -> { }
             // Do not discard an Admin's in-progress test-window form.
             // Settings has explicit refresh controls and the top-bar refresh.
             case "settings" -> { }
@@ -848,11 +704,6 @@ public class DashboardController {
         incidentError.setManaged(false);
 
         incidentTable = incidentTable();
-        Button open=secondaryButton("Mở xử lý",()->{
-            var selected=incidentTable.getSelectionModel().getSelectedItem();if(selected!=null)openIncident(selected.id());
-        });
-        Button discover=secondaryButton("ELK Discover",this::showLogs);
-        ownershipFilters.getChildren().addAll(open,discover);
 
         previousPage = secondaryButton("← Previous", () -> { if (incidentPage > 0) { incidentPage--; refreshIncidents(); } });
         nextPage = secondaryButton("Next →", () -> {
@@ -863,7 +714,7 @@ public class DashboardController {
         HBox pagination = new HBox(9, previousPage, pageLabel, nextPage);
         pagination.setAlignment(Pos.CENTER_RIGHT);
 
-        VBox root = new VBox(10, searchRow, filters, advanced, ownershipFilters, incidentError, incidentTable, pagination);
+        VBox root = new VBox(10, searchRow, filters, advanced, incidentError, incidentTable, pagination);
         VBox.setVgrow(incidentTable, Priority.ALWAYS);
         setContent(root);
     }
@@ -1079,7 +930,8 @@ public class DashboardController {
         summary.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);facts.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
 
         long summaryGeneration=detailGeneration;
-        api.investigationSummary(incident.id()).whenComplete((view,error)->Platform.runLater(()->{
+        var summaryRequest=api.investigationSummary(incident.id());
+        summaryRequest.whenComplete((view,error)->Platform.runLater(()->{
             if(signingOut||summaryGeneration!=detailGeneration||!Objects.equals(openIncidentId,incident.id()))return;
             if(error!=null){evidenceState.setText("Chưa tải được ELK summary; giữ thông tin workflow.");return;}
             title.setText(IncidentPresentation.scenario(incident,view.observed(),view.sourceStatus()));
@@ -1108,7 +960,7 @@ public class DashboardController {
             }
             if(view.accountContext()!=null && view.accountContext().accounts()!=null && !view.accountContext().accounts().isEmpty())
                 accounts.setText(accounts.getText()+"\nTài khoản đã xác thực cùng IP / khoảng thời gian: "+IncidentPresentation.accountContext(view.accountContext())
-                    +"\nThông tin liên quan; không xác định chủ thể của từng request 404 hoặc làm mục tiêu xử lý tài khoản.");
+                    +"");
             network.setText(sourceText+"\nĐích / server: "+IncidentPresentation.target(view.targetContext()));
             network.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));accounts.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));
             evidenceState.setText(switch(view.sourceStatus()){case "NO_DETECTION_LOG"->"Không có log liên kết trực tiếp; thời gian phía trên là mốc phát hiện của ca.";case "AVAILABLE"->"Bằng chứng ELK trực tiếp · summary toàn phạm vi ca";default->"Trạng thái bằng chứng: "+view.sourceStatus();});
@@ -1147,26 +999,38 @@ public class DashboardController {
         HBox inputs=new HBox(12,noteInput,reasonInput);HBox.setHgrow(noteInput,Priority.ALWAYS);HBox.setHgrow(reasonInput,Priority.ALWAYS);
         VBox treatment=new VBox(10,new Label("Kết luận"),conclusion,inputs);
         VBox responseOptions=new VBox(10);
-        boolean verifiedTarget=incident.targetUserId()!=null&&List.of("CORRELATION","MANUAL","ELASTIC","PREVENTION").contains(incident.origin());
-        boolean accountActionsEnabled=responder && assigned && "IN_PROGRESS".equals(incident.status()) && verifiedTarget;
-        Button revokeSessions=actionButton("Thu hồi phiên",()->confirmSessionRevocation(incident,draftError));
-        revokeSessions.setDisable(!accountActionsEnabled);
-        ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");
+        ComboBox<SiemModels.ResponseAccount> accountChoice=new ComboBox<>();accountChoice.setPromptText("Chọn tài khoản");accountChoice.setId("response-account-choice");
+        Label targetState=stateLabel("Đang xác định tài khoản…","muted");
+        boolean accountPermission=responder && assigned && "IN_PROGRESS".equals(incident.status()) && !fixture;
+        Button revokeSessions=actionButton("Thu hồi phiên",()->{var target=accountChoice.getValue();if(target!=null)confirmSessionRevocation(incident,draftError,target);});
+        revokeSessions.setId("revoke-customer-sessions");revokeSessions.setDisable(true);
+        ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");duration.setDisable(true);
         Button isolate=actionButton("Khóa tài khoản",()->{
+            var target=accountChoice.getValue();if(target==null)return;
             String reason=actionReason.getText().trim();if(reason.length()<10||reason.length()>2000){draftError.setText("Nhập lý do 10–2000 ký tự.");return;}
-            String key=incident.id()+":"+incident.version()+":"+reason+":"+duration.getValue();
+            Alert confirm=new Alert(Alert.AlertType.CONFIRMATION,"Khóa tài khoản "+target.username()+"? Mọi phiên sẽ bị thu hồi và tài khoản không thể đăng nhập trong thời hạn khóa.",ButtonType.CANCEL,ButtonType.OK);
+            if(confirm.showAndWait().orElse(ButtonType.CANCEL)!=ButtonType.OK)return;
+            String key=incident.id()+":"+incident.version()+":"+target.id()+":"+reason+":"+duration.getValue();
             String request=pendingRevocationIds.computeIfAbsent(key,k->UUID.randomUUID().toString());
-            api.isolate(incident,reason,duration.getValue(),request).whenComplete((result,failure)->Platform.runLater(()->{
+            api.isolate(incident,reason,duration.getValue(),request,target.id()).whenComplete((result,failure)->Platform.runLater(()->{
                 if(!Objects.equals(openIncidentId,incident.id())||signingOut)return;
                 if(failure!=null)draftError.setText(message(failure));else{pendingRevocationIds.remove(key);loadIncidentDetail(incident.id());}
             }));
-        });isolate.setDisable(!accountActionsEnabled);duration.setDisable(!accountActionsEnabled);
-        responseOptions.getChildren().add(new javafx.scene.layout.FlowPane(8,8,revokeSessions,duration,isolate));
-        if(!verifiedTarget){
-            responseOptions.getChildren().add(stateLabel("Chọn tài khoản từ log xác thực để thu hồi phiên hoặc khóa ngay trong ca này.","muted"));
-            if(responder && assigned && "IN_PROGRESS".equals(incident.status()) && incident.sourceIp()!=null && !fixture && List.of("ELASTIC","PREVENTION").contains(incident.origin()))responseOptions.getChildren().add(secondaryButton("Chọn tài khoản cho ca này",()->openAccountEvidence(incident)));
-        }
-        else if(!accountActionsEnabled)responseOptions.getChildren().add(stateLabel("Nhận ca trước khi thao tác tài khoản. Backend kiểm tra bằng chứng trực tiếp và chỉ cho phép xử lý tài khoản khách hàng.","muted"));
+        });isolate.setId("isolate-customer-account");isolate.setDisable(true);
+        Runnable updateAccountButtons=()->{boolean enabled=accountPermission && accountChoice.getValue()!=null;revokeSessions.setDisable(!enabled);isolate.setDisable(!enabled);duration.setDisable(!enabled);};
+        accountChoice.valueProperty().addListener((observable,old,value)->updateAccountButtons.run());
+        responseOptions.getChildren().addAll(targetState,accountChoice,new javafx.scene.layout.FlowPane(8,8,revokeSessions,duration,isolate));
+        long targetsGeneration=detailGeneration;
+        summaryRequest.whenComplete((view,failure)->Platform.runLater(()->{
+            if(signingOut || targetsGeneration!=detailGeneration || !Objects.equals(openIncidentId,incident.id()))return;
+            if(failure!=null || view.responseTargets()==null){targetState.setText("Không tải được tài khoản xác thực. Hãy làm mới ca.");return;}
+            var targets=view.responseTargets();accountChoice.getItems().setAll(targets.accounts());
+            if(targets.accounts().size()==1&&!targets.hasMore())accountChoice.setValue(targets.accounts().getFirst());
+            accountChoice.setVisible(targets.accounts().size()>1||targets.hasMore());accountChoice.setManaged(accountChoice.isVisible());
+            targetState.setText(targets.accounts().isEmpty()?"Chưa có tài khoản xác thực để xử lý.":targets.accounts().size()==1&&!targets.hasMore()?"Tài khoản: "+targets.accounts().getFirst().username():"Chọn tài khoản cần xử lý ngay trong ca này."+(targets.hasMore()?" Danh sách hiển thị tối đa 100 tài khoản.":""));
+            if(!accountPermission)targetState.setText(targetState.getText()+" Nhận ca đang xử lý trước khi thao tác.");
+            accountChoice.setDisable(!accountPermission);updateAccountButtons.run();
+        }));
         VBox containment=new VBox(8,stateLabel("Đang tải trạng thái cô lập…","muted"));responseOptions.getChildren().add(containment);
         long actionGeneration=detailGeneration;
         api.containment(incident.id()).whenComplete((items,failure)->Platform.runLater(()->{
@@ -1281,35 +1145,10 @@ public class DashboardController {
                 }));
     }
 
-    private void openAccountEvidence(SiemModels.Incident incident) {
-        long request=detailGeneration;
-        api.incident(incident.id()).whenComplete((detail,failure)->Platform.runLater(()->{
-            if(signingOut || request!=detailGeneration || !Objects.equals(openIncidentId,incident.id()))return;
-            if(failure!=null){draftError.setText(message(failure));return;}
-            var fresh=detail.incident();
-            if(!"IN_PROGRESS".equals(fresh.status()) || signedInUser==null || !signedInUser.id().equals(fresh.assigneeUserId())){
-                draftError.setText("Nhận ca đang xử lý trước khi chọn tài khoản.");return;
-            }
-            showAccountEvidence(fresh);
-        }));
-    }
-    private void showAccountEvidence(SiemModels.Incident incident) {
-        LocalDateTime to=incident.lastSeen(),from=incident.firstSeen().minusMinutes(5);
-        if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
-        var preset=new EvidenceBrowserPane.SearchPreset(from,to,incident.sourceIp(),"Xử lý tài khoản · "+incident.id());
-        var browser=new EvidenceBrowserPane(api,null,preset,incident);
-        Stage window=new Stage();if(incidentStage!=null)window.initOwner(incidentStage);
-        window.setTitle("Chọn log tài khoản · "+incident.sourceIp());
-        VBox root=new VBox(10,stateLabel("Chọn một log có đúng tài khoản cần xử lý. Backend xác minh log và gắn tài khoản vào ca hiện tại.","detail-meta"),browser);
-        root.setPadding(new javafx.geometry.Insets(16));VBox.setVgrow(browser,Priority.ALWAYS);
-        Scene scene=new Scene(root,1180,760);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());window.setScene(scene);
-        window.setOnHidden(event->browser.dispose());browser.onIncident(id->{window.close();loadIncidentDetail(id);refreshIncidents();});window.show();
-    }
-
-    private void confirmSessionRevocation(SiemModels.Incident incident, Label error) {
+    private void confirmSessionRevocation(SiemModels.Incident incident, Label error,SiemModels.ResponseAccount target) {
         TextInputDialog reasonDialog = new TextInputDialog();
         reasonDialog.setTitle("Revoke customer sessions");
-        reasonDialog.setHeaderText("Account " + safe(incident.targetUserId()));
+        reasonDialog.setHeaderText("Tài khoản " + target.username());
         reasonDialog.setContentText("Investigation reason (at least 10 characters):");
         String reason = reasonDialog.showAndWait().orElse("").trim();
         if (reason.isBlank()) return;
@@ -1318,16 +1157,16 @@ public class DashboardController {
             return;
         }
         Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                "Invalidate all current sessions for customer " + incident.targetUserId()
+                "Thu hồi mọi phiên của tài khoản " + target.username()
                         + "? The customer can sign in again afterward.", ButtonType.CANCEL, ButtonType.OK);
         confirmation.setTitle("Confirm SOC response");
         confirmation.setHeaderText("Manual customer-session revocation");
         if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-        String retryKey = incident.id() + ":" + incident.version() + ":" + reason;
+        String retryKey = incident.id() + ":" + incident.version() + ":" + target.id() + ":" + reason;
         String requestId = pendingRevocationIds.computeIfAbsent(retryKey,
                 ignored -> UUID.randomUUID().toString());
         error.setText("Revoking customer sessions…");
-        api.revokeCustomerSessions(incident, reason, requestId)
+        api.revokeCustomerSessions(incident, reason, requestId,target.id())
                 .whenComplete((result, failure) -> Platform.runLater(() -> {
                     if (failure != null) {
                         error.setText(message(failure));
@@ -1542,7 +1381,7 @@ public class DashboardController {
 
     public static String message(Throwable failure) {
         Throwable value = failure;
-        while ((value instanceof CompletionException || value.getCause() != null) && value.getCause() != null) {
+        while ((value instanceof CompletionException || value instanceof java.util.concurrent.ExecutionException) && value.getCause() != null) {
             value = value.getCause();
         }
         return value.getMessage() == null ? value.getClass().getSimpleName() : value.getMessage();
@@ -1562,8 +1401,6 @@ public class DashboardController {
                                 SiemModels.Status status,
                                 SiemModels.PreventionStatus prevention) { }
     private record SettingsData(SiemModels.Status status, List<SiemModels.TestWindow> windows) { }
-    private record SignatureView(List<SiemModels.AttackSignature> signatures,
-                                 SiemModels.PreventionStatus status) { }
     private record IncidentBundle(
             SiemModels.IncidentDetail detail,
             List<SiemModels.AlertRef> alerts,

@@ -24,52 +24,6 @@ public class PreventionController {
         this.service = service;
     }
 
-    @GetMapping("/signatures")
-    public PageResponse<PreventionDtos.Signature> signatures(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size,
-            Authentication authentication) {
-        return service.signatures(page, size, authentication);
-    }
-
-    @PostMapping("/signatures")
-    public PreventionDtos.Signature create(@Valid @RequestBody PreventionDtos.CreateSignature input,
-                                            Authentication authentication) {
-        return service.create(input, authentication);
-    }
-
-    @PutMapping("/signatures/{id}")
-    public PreventionDtos.Signature revise(@PathVariable String id, @RequestParam long version,
-                                            @Valid @RequestBody PreventionDtos.CreateSignature input,
-                                            Authentication authentication) {
-        return service.revise(id, version, input, authentication);
-    }
-
-    @PostMapping("/signatures/{id}/test")
-    public PreventionDtos.TestResult test(@PathVariable String id, @RequestParam long version,
-                                          @Valid @RequestBody PreventionDtos.TestSignature input,
-                                          Authentication authentication) {
-        return service.test(id, version, input, authentication);
-    }
-
-    @PostMapping("/signatures/{id}/test-default")
-    public PreventionDtos.TestResult testDefault(@PathVariable String id, @RequestParam long version,
-                                                  Authentication authentication) {
-        return service.testDefault(id, version, authentication);
-    }
-
-    @PostMapping("/signatures/{id}/activate")
-    public PreventionDtos.Signature activate(@PathVariable String id, @RequestParam long version,
-                                              Authentication authentication) {
-        return service.activate(id, version, authentication);
-    }
-
-    @PostMapping("/signatures/{id}/disable")
-    public PreventionDtos.Signature disable(@PathVariable String id, @RequestParam long version,
-                                             Authentication authentication) {
-        return service.disable(id, version, authentication);
-    }
-
     @GetMapping("/prevention/status")
     public PreventionDtos.PreventionStatus status(Authentication authentication) {
         return service.status(authentication);

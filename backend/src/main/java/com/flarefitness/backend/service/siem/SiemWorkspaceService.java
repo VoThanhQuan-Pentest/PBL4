@@ -69,6 +69,53 @@ public class SiemWorkspaceService {
         }
         return false;
     }
+    public record ResponseAccount(String id,String username,String eventId) { }
+    public record ResponseTargets(List<ResponseAccount> accounts,String sourceStatus,boolean hasMore) { }
+    public record ResolvedAccount(String id,String eventId) { }
+    @Transactional(readOnly=true)
+    public ResponseTargets responseTargets(String id) {
+        var incident=workflow.incidentProjection(id);
+        if(incident.classificationReason()!=null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))
+            return new ResponseTargets(List.of(),"NO_AUTHENTICATED_EVENT",false);
+        if(incident.targetUserId()!=null && incident.origin()!=IncidentOrigin.ELASTIC && incident.origin()!=IncidentOrigin.PREVENTION) {
+            var user=users.findById(incident.targetUserId()).filter(u->!Boolean.TRUE.equals(u.getDeleted()) && "ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(u.getRole())));
+            if(user.isPresent() && evidenceConfirmsCustomerTarget(id,user.get().getId()))
+                return new ResponseTargets(List.of(new ResponseAccount(user.get().getId(),user.get().getUsername(),null)),"AVAILABLE",false);
+            return new ResponseTargets(List.of(),"NO_AUTHENTICATED_EVENT",false);
+        }
+        var accounts=authenticatedAccounts(incident,null);
+        boolean more=accounts.size()>100;
+        return new ResponseTargets(accounts.stream().limit(100).toList(),more?"PARTIAL":accounts.isEmpty()?"NO_AUTHENTICATED_EVENT":"AVAILABLE",more);
+    }
+    private List<ResponseAccount> authenticatedAccounts(SiemDtos.Incident incident,String selected) {
+        if(!"flare-web".equals(incident.serviceId()) || incident.sourceIp()==null || incident.firstSeen()==null || incident.lastSeen()==null
+                || incident.classificationReason()!=null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))return List.of();
+        LocalDateTime to=incident.lastSeen(),from=incident.firstSeen().minusMinutes(5);if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
+        List<Object> params=new ArrayList<>(List.of(incident.sourceIp(),from,to));
+        if(selected!=null)params.add(selected);
+        return jdbc.query("""
+            SELECT e.actor_user_id,u.username,MAX(e.id) AS event_id FROM siem_security_events e
+            JOIN tbl_nguoi_dung u ON BINARY u.id=BINARY e.actor_user_id
+            WHERE e.source_ip=? AND e.event_timestamp>=? AND e.event_timestamp<=? AND e.demo_label IS NULL
+              AND u.is_deleted=FALSE AND LOWER(u.role) IN ('customer','role_customer','khach hang','khách hàng')
+              AND (e.event_type='HTTP_REQUEST' OR (e.event_type='AUTH' AND e.action='LOGIN' AND e.outcome='SUCCESS'))
+            """+(selected==null?"":" AND e.actor_user_id=? ")+" GROUP BY e.actor_user_id,u.username ORDER BY u.username,e.actor_user_id LIMIT 101",
+            (r,n)->new ResponseAccount(r.getString(1),r.getString(2),r.getString(3)),params.toArray());
+    }
+    /** Explicit SOC response to a server-authenticated account, never inferred from a supplied username. */
+    public ResolvedAccount resolveResponseAccount(String id,String selected) {
+        var incident=workflow.incidentProjection(id);
+        if(incident.origin()!=IncidentOrigin.ELASTIC && incident.origin()!=IncidentOrigin.PREVENTION) {
+            var targets=responseTargets(id);
+            if(targets.accounts().size()!=1 || selected!=null && !selected.equals(targets.accounts().getFirst().id()))
+                throw new AccessDeniedException("No verified customer account for this incident.");
+            return new ResolvedAccount(targets.accounts().getFirst().id(),null);
+        }
+        var targets=authenticatedAccounts(incident,selected);
+        if(selected==null && targets.size()!=1)throw new BadRequestException(targets.isEmpty()?"No authenticated customer in this incident.":"Select the customer account in this incident.");
+        if(targets.isEmpty())throw new AccessDeniedException("Selected customer is not authenticated in this incident's IP/time window.");
+        return new ResolvedAccount(targets.getFirst().id(),targets.getFirst().eventId());
+    }
     public record LinkAccountTarget(@NotNull @Min(0) Long expectedVersion,@NotNull @Valid Reference event,
                                     @NotBlank @Size(min=10,max=2000) String reason) { }
     @Transactional

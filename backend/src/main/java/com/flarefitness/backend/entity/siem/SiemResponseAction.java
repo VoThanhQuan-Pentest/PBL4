@@ -29,6 +29,11 @@ public class SiemResponseAction extends BaseEntity {
     @Column(name = "new_auth_version", nullable = false)
     private Long newAuthVersion;
 
+    @Column(name="verified_event_id",length=64)
+    private String verifiedEventId;
+    public String getVerifiedEventId(){return verifiedEventId;}
+    public void setVerifiedEventId(String value){verifiedEventId=value;}
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getRequestId() { return requestId; }

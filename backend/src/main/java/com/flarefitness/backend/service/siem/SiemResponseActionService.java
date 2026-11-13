@@ -70,7 +70,8 @@ public class SiemResponseActionService {
         if (prior != null) {
             if (!prior.getActorUserId().equals(actor.getId())
                     || !prior.getIncidentId().equals(incidentId)
-                    || !prior.getReason().equals(request.reason().trim())) {
+                    || !prior.getReason().equals(request.reason().trim())
+                    || request.targetUserId()!=null && !request.targetUserId().equals(prior.getTargetUserId())) {
                 throw new ConflictException("Request ID da duoc dung cho thao tac khac.");
             }
             return toResponse(prior);
@@ -83,12 +84,11 @@ public class SiemResponseActionService {
         }
         if (incident.getStatus() != IncidentStatus.IN_PROGRESS
                 || !actor.getId().equals(incident.getAssigneeUserId())
-                || !Set.of(IncidentOrigin.CORRELATION,IncidentOrigin.MANUAL,IncidentOrigin.ELASTIC,IncidentOrigin.PREVENTION).contains(incident.getOrigin())
-                || incident.getTargetUserId() == null
-                || !workspace.evidenceConfirmsCustomerTarget(incidentId,incident.getTargetUserId())) {
+                || !Set.of(IncidentOrigin.CORRELATION,IncidentOrigin.MANUAL,IncidentOrigin.ELASTIC,IncidentOrigin.PREVENTION).contains(incident.getOrigin())) {
             throw new AccessDeniedException("Incident khong du dieu kien thu hoi phien.");
         }
-        User target = userRepository.findActiveByIdForUpdate(incident.getTargetUserId())
+        var resolved=workspace.resolveResponseAccount(incidentId,request.targetUserId());
+        User target = userRepository.findActiveByIdForUpdate(resolved.id())
                 .orElseThrow(() -> new ResourceNotFoundException("Khong tim thay tai khoan khach hang."));
         if (!"ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(target.getRole()))) {
             throw new AccessDeniedException("Chi duoc thu hoi phien tai khoan khach hang.");
@@ -104,6 +104,7 @@ public class SiemResponseActionService {
         action.setRequestId(request.requestId());
         action.setIncidentId(incidentId);
         action.setTargetUserId(target.getId());
+        action.setVerifiedEventId(resolved.eventId());
         action.setActorUserId(actor.getId());
         action.setActionType("REVOKE_SESSIONS");
         action.setReason(request.reason().trim());
@@ -123,12 +124,13 @@ public class SiemResponseActionService {
         history.setAction("CUSTOMER_SESSIONS_REVOKED");
         history.setPreviousValue(Long.toString(previousVersion));
         history.setNewValue(Long.toString(nextVersion));
-        history.setDetail(request.reason().trim());
+        history.setDetail(request.reason().trim()+" · account "+target.getUsername());
         history.setCreatedAt(now);
         historyRepository.save(history);
         auditLogService.success("SOC_CUSTOMER_SESSIONS_REVOKED", actor.getId(), target.getId(),
                 "SIEM_INCIDENT", incidentId);
 
+        incident.setUpdatedAt(now);incidentRepository.saveAndFlush(incident);
         String username = target.getUsername();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override

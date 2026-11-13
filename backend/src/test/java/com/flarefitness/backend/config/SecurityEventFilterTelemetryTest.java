@@ -51,13 +51,19 @@ class SecurityEventFilterTelemetryTest {
     }
 
     @Test
-    void anonymousHeadersCannotCreateSecurityTelemetry() throws Exception {
+    void guestObservationsCannotForgeAnAuthenticatedAccountOrSession() throws Exception {
         SiemSecurityEventRepository repository = mock(SiemSecurityEventRepository.class);
         var request = new MockHttpServletRequest("GET", "/api/products");
         request.addHeader("X-Actor-User-Id", "customer-1");
         request.addHeader("X-Session-Pseudonym", "a".repeat(64));
         new SecurityEventFilter(new SecurityEventService(repository, true), new IpAddressResolver(""))
                 .doFilter(request, new MockHttpServletResponse(), (req, res) -> { });
+        var captured=ArgumentCaptor.forClass(SiemSecurityEvent.class);verify(repository).save(captured.capture());
+        assertThat(captured.getValue().getActorUserId()).isNull();assertThat(captured.getValue().getSessionPseudonym()).isNull();assertThat(captured.getValue().getRouteGroup()).isEqualTo("products");
+    }
+    @Test void guestsDoNotRecordHealthAuthOrUnknownPaths()throws Exception {
+        var repository=mock(SiemSecurityEventRepository.class);
+        for(String path:java.util.List.of("/api/auth/me","/api/health","/api/unknown"))new SecurityEventFilter(new SecurityEventService(repository,true),new IpAddressResolver("")).doFilter(new MockHttpServletRequest("GET",path),new MockHttpServletResponse(),(req,res)->{});
         verifyNoInteractions(repository);
     }
 

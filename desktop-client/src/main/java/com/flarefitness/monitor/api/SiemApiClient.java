@@ -101,8 +101,14 @@ public class SiemApiClient {
     public CompletableFuture<List<SiemModels.ContainmentAction>> containment(String id) {
         return get("/api/siem/incidents/"+encode(id)+"/containment-actions",new TypeReference<>(){});
     }
-    public CompletableFuture<SiemModels.ContainmentAction> isolate(SiemModels.Incident incident,String reason,String duration,String requestId) {
-        return post("/api/siem/incidents/"+encode(incident.id())+"/containment-actions",Map.of("request_id",requestId,"expected_version",incident.version(),"reason",reason,"duration",duration),SiemModels.ContainmentAction.class);
+    public CompletableFuture<SiemModels.Page<SiemModels.AccountBlock>> accountBlocks(int page,String status,String query) {
+        return get("/api/siem/containment-actions?page="+page+"&size=50&status="+encode(status)+"&q="+encode(query),new TypeReference<>(){});
+    }
+    public CompletableFuture<SiemModels.ContainmentAction> isolate(SiemModels.Incident incident,String reason,String duration,String requestId) {return isolate(incident,reason,duration,requestId,null);}
+    public CompletableFuture<SiemModels.ContainmentAction> isolate(SiemModels.Incident incident,String reason,String duration,String requestId,String targetUserId) {
+        Map<String,Object> body=new LinkedHashMap<>(Map.of("request_id",requestId,"expected_version",incident.version(),"reason",reason,"duration",duration));
+        if(targetUserId!=null)body.put("target_user_id",targetUserId);
+        return post("/api/siem/incidents/"+encode(incident.id())+"/containment-actions",body,SiemModels.ContainmentAction.class);
     }
     public CompletableFuture<SiemModels.ContainmentAction> release(SiemModels.ContainmentAction action,String reason,String requestId) {
         return post("/api/siem/containment-actions/"+encode(action.id())+"/release",Map.of("request_id",requestId,"expected_version",action.version(),"reason",reason),SiemModels.ContainmentAction.class);
@@ -263,10 +269,13 @@ public class SiemApiClient {
 
     public CompletableFuture<SiemModels.SessionRevocationResult> revokeCustomerSessions(
             SiemModels.Incident incident, String reason, String requestId) {
+        return revokeCustomerSessions(incident,reason,requestId,null);
+    }
+    public CompletableFuture<SiemModels.SessionRevocationResult> revokeCustomerSessions(SiemModels.Incident incident,String reason,String requestId,String targetUserId) {
         String idempotencyKey = requestId == null ? UUID.randomUUID().toString() : requestId;
-        return post("/api/siem/incidents/" + encode(incident.id()) + "/response-actions",
-                Map.of("expected_version", incident.version(), "request_id", idempotencyKey,
-                        "reason", reason.trim()), SiemModels.SessionRevocationResult.class);
+        Map<String,Object> body=new LinkedHashMap<>(Map.of("expected_version",incident.version(),"request_id",idempotencyKey,"reason",reason.trim()));
+        if(targetUserId!=null)body.put("target_user_id",targetUserId);
+        return post("/api/siem/incidents/"+encode(incident.id())+"/response-actions",body,SiemModels.SessionRevocationResult.class);
     }
 
     public CompletableFuture<SiemModels.Page<SiemModels.Incident>> incidents(String query) {
@@ -427,7 +436,8 @@ public class SiemApiClient {
             builder.header("Content-Type", "application/json")
                     .method(method, HttpRequest.BodyPublishers.ofString(body));
         }
-        return httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString())
+        HttpRequest request=builder.build();
+        return send(request,"GET".equals(method))
                 .thenApply(response -> {
                     if (response.statusCode() < 200 || response.statusCode() >= 300) {
                         if(response.statusCode()==401) { clearSession();onSessionExpired.run(); }
@@ -437,6 +447,14 @@ public class SiemApiClient {
                 });
     }
 
+    private CompletableFuture<HttpResponse<String>> send(HttpRequest request,boolean retry) {
+        return httpClient.sendAsync(request,HttpResponse.BodyHandlers.ofString()).handle((response,failure)->{
+            if(retry && (failure!=null || response.statusCode()==502 || response.statusCode()==503 || response.statusCode()==504))
+                return CompletableFuture.supplyAsync(()->true,CompletableFuture.delayedExecutor(1,java.util.concurrent.TimeUnit.SECONDS)).thenCompose(ignored->send(request,false));
+            if(failure!=null)return CompletableFuture.<HttpResponse<String>>failedFuture(new IllegalStateException("Mất kết nối backend. Đang giữ dữ liệu lần tải thành công gần nhất; hãy nhấn Refresh.",failure));
+            return CompletableFuture.completedFuture(response);
+        }).thenCompose(result->result);
+    }
     private SiemApiException apiError(int status, String body) {
         try {
             JsonNode error = objectMapper.readTree(body);

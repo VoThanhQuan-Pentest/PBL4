@@ -32,7 +32,7 @@ func testPolicy(t *testing.T, signatures []signature, blocks []block) *activePol
 	return active
 }
 
-func TestGatewayBlocksApprovedPathBeforeUpstream(t *testing.T) {
+func TestRetiredSignaturesDoNotBlockRequests(t *testing.T) {
 	var upstreamHits int
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		upstreamHits++
@@ -59,7 +59,7 @@ func TestGatewayBlocksApprovedPathBeforeUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	if response.StatusCode != http.StatusForbidden || upstreamHits != 0 {
+	if response.StatusCode != http.StatusOK || upstreamHits != 1 {
 		t.Fatalf("attack status=%d upstream=%d", response.StatusCode, upstreamHits)
 	}
 	if strings.Contains(events.String(), "NeverLogThis") {
@@ -75,15 +75,15 @@ func TestGatewayBlocksApprovedPathBeforeUpstream(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("approved signature decision missing from gateway events")
+	if found {
+		t.Fatal("retired signature still blocked a request")
 	}
 	benign, err := http.Get(proxy.URL + "/product/123")
 	if err != nil {
 		t.Fatal(err)
 	}
 	benign.Body.Close()
-	if benign.StatusCode != http.StatusOK || upstreamHits != 1 {
+	if benign.StatusCode != http.StatusOK || upstreamHits != 2 {
 		t.Fatalf("benign status=%d upstream=%d", benign.StatusCode, upstreamHits)
 	}
 }
@@ -121,7 +121,7 @@ func TestGatewayIPBlockExpiresWithoutPolicyRefresh(t *testing.T) {
 	}
 }
 
-func TestPolicyRejectsUntrustedRuleText(t *testing.T) {
+func TestRetiredRuleTextIsIgnored(t *testing.T) {
 	injected := "/admin\"\nSecRuleEngine Off"
 	payload, _ := json.Marshal(policyPayload{Signatures: []signature{{
 		ID: "sig-12345678", Kind: "PATH_EXACT", MatchValue: &injected, Action: "BLOCK",
@@ -130,8 +130,8 @@ func TestPolicyRejectsUntrustedRuleText(t *testing.T) {
 	_, err := compilePolicy(policyEnvelope{
 		Version: 1, Checksum: hex.EncodeToString(sum[:]), PolicyJSON: string(payload),
 	})
-	if err == nil {
-		t.Fatal("SecLang injection must be rejected")
+	if err != nil {
+		t.Fatal("retired signature text must be ignored")
 	}
 }
 
@@ -164,7 +164,7 @@ func TestGatewayBuiltInDetectors(t *testing.T) {
 				t.Fatal(err)
 			}
 			response.Body.Close()
-			if response.StatusCode != http.StatusForbidden {
+			if response.StatusCode != http.StatusOK {
 				t.Fatalf("target %s returned HTTP %d", test.name, response.StatusCode)
 			}
 			benign, err := http.Get(proxy.URL + "/api/products?q=O%27Reilly")
@@ -201,7 +201,7 @@ func TestPathSignatureScopesMethodAndPathPrefix(t *testing.T) {
 	for _, sample := range []struct {
 		method, path string
 		want         int
-	}{{"POST", "/api/products/shoes", http.StatusForbidden},
+	}{{"POST", "/api/products/shoes", http.StatusOK},
 		{"GET", "/api/products/shoes", http.StatusOK},
 		{"POST", "/products/shoes", http.StatusOK}} {
 		request, _ := http.NewRequest(sample.method, proxy.URL+sample.path, nil)
@@ -241,53 +241,24 @@ func TestScopedSQLiSignatureRequiresMatchingMethodPathAndPayload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sample.blocked != (rule == "sig-12345678" && status == http.StatusForbidden) {
+		if rule != "" || status != 0 {
 			t.Fatalf("%s %s body=%q: rule=%q status=%d", sample.method, sample.path,
 				sample.body, rule, status)
 		}
 	}
 }
 
-func TestCandidateFixtureEndpointRequiresServiceToken(t *testing.T) {
-	tokenPath := filepath.Join(t.TempDir(), "service.token")
-	token := strings.Repeat("a", 64)
-	if err := os.WriteFile(tokenPath, []byte(token), 0600); err != nil {
-		t.Fatal(err)
-	}
-	gateway, err := newServer("http://nginx:80", "", tokenPath, io.Discard)
+func TestRetiredFixtureEndpointIsNotExposed(t *testing.T) {
+	gateway, err := newServer("http://127.0.0.1:1", "", "", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpServer := httptest.NewServer(gateway)
-	defer httpServer.Close()
-	payload := `{"signature":{"id":"sig-12345678","kind":"SQLI","action":"BLOCK"},
-		"fixtures":[
-		{"http_method":"POST","request_path":"/api/products",
-		 "request_body":"q=1%27+UNION+SELECT+password+FROM+users","expected_match":true},
-		{"http_method":"POST","request_path":"/api/products",
-		 "request_body":"q=O%27Reilly","expected_match":false}]}`
-	url := httpServer.URL + "/internal/v1/prevention/test"
-	unauthorized, _ := http.Post(url, "application/json", strings.NewReader(payload))
-	unauthorized.Body.Close()
-	if unauthorized.StatusCode != http.StatusForbidden {
-		t.Fatalf("unauthorized test returned %d", unauthorized.StatusCode)
-	}
-	request, _ := http.NewRequest("POST", url, strings.NewReader(payload))
-	request.Header.Set("X-Flare-Service-Token", token)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("candidate test returned %d", response.StatusCode)
-	}
-	var result struct {
-		Passed bool `json:"passed"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil || !result.Passed {
-		t.Fatalf("fixture test did not pass: %v", err)
+	gateway.policy.Store(testPolicy(t, nil, nil))
+	request := httptest.NewRequest("POST", "http://flarefitness.site/internal/v1/prevention/test", strings.NewReader("{}"))
+	result := httptest.NewRecorder()
+	gateway.ServeHTTP(result, request)
+	if result.Code == http.StatusOK {
+		t.Fatal("retired signature fixture endpoint remains available")
 	}
 }
 

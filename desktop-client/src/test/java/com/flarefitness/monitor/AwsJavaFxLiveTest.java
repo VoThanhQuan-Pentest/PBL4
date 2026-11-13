@@ -107,7 +107,7 @@ class AwsJavaFxLiveTest {
                             root.applyCss();
                             root.layout();
                             assertEquals(4, root.lookupAll(".metric-card").size());
-                            assertEquals(5, root.lookupAll(".nav-button").size());
+                            assertEquals(6, root.lookupAll(".nav-button").size());
                             WritableImage snapshot = root.snapshot(null, null);
                             BufferedImage image = new BufferedImage((int) snapshot.getWidth(),
                                     (int) snapshot.getHeight(), BufferedImage.TYPE_INT_ARGB);
@@ -131,7 +131,7 @@ class AwsJavaFxLiveTest {
                 if (!rendered) Thread.sleep(500);
             }
             assertTrue(rendered, "Dashboard must render successful responses from AWS, not fixture data");
-            for (String page : new String[]{"Incident queue", "GeoIP & IP intelligence", "Block IP"}) {
+            for (String page : new String[]{"Incident queue", "GeoIP & IP intelligence", "Block IP", "Block account", "History"}) {
                 CountDownLatch navigated = new CountDownLatch(1);
                 Platform.runLater(() -> {
                     try {
@@ -154,6 +154,10 @@ class AwsJavaFxLiveTest {
                     CountDownLatch inspected = new CountDownLatch(1);
                     AtomicReference<Boolean> ready = new AtomicReference<>(false);
                     Platform.runLater(() -> {
+                        if("Block account".equals(page)){
+                            ready.set(rootRef.get().lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast).anyMatch(label->label.getText().matches("[0-9]+ bản ghi khóa tài khoản")));
+                            inspected.countDown();return;
+                        }
                         ready.set(rootRef.get().lookupAll(".table-view").stream()
                                 .filter(javafx.scene.control.TableView.class::isInstance)
                                 .map(javafx.scene.control.TableView.class::cast)
@@ -174,6 +178,7 @@ class AwsJavaFxLiveTest {
                     Platform.runLater(() -> {
                         try {
                             BorderPane root = rootRef.get(); root.applyCss(); root.layout();
+                            assertTrue(root.lookupAll(".button").stream().filter(javafx.scene.control.Button.class::isInstance).map(javafx.scene.control.Button.class::cast).noneMatch(button->java.util.Set.of("Admin / Health","Signatures","Mở xử lý","ELK Discover").contains(button.getText())));
                             if (page.equals("Incident queue")) {
                                 var table = root.lookupAll(".table-view").stream()
                                         .filter(javafx.scene.control.TableView.class::isInstance)
@@ -192,7 +197,7 @@ class AwsJavaFxLiveTest {
                     if(failure.get()!=null)throw new AssertionError("Live page snapshot failed",failure.get());
                 }
             }
-            var sample=incidents.content().stream().filter(i->"flare-lab-web-scan-404".equals(i.ruleId())).findFirst().orElseThrow();
+            var sample=incidents.content().stream().findFirst().orElseThrow();
             CountDownLatch opened=new CountDownLatch(1);
             Platform.runLater(()->{try{var method=DashboardController.class.getDeclaredMethod("openIncident",String.class);method.setAccessible(true);method.invoke(controllerRef.get(),sample.id());}
                 catch(Throwable error){failure.set(error);}finally{opened.countDown();}});

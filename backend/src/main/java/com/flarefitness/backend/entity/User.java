@@ -44,6 +44,7 @@ public class User extends BaseEntity {
     @Column(name = "soc_isolated", nullable = false)
     private Boolean socIsolated = false;
 
+    @com.flarefitness.backend.entity.siem.UtcDateTime
     @Column(name = "soc_isolated_until")
     private java.time.LocalDateTime socIsolatedUntil;
 

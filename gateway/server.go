@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,7 +12,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
@@ -133,6 +130,13 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		proxied.Out.Header.Del("X-Request-ID")
 		proxied.Out.Header.Set("X-Forwarded-For", ip.String())
 		proxied.Out.Header.Set("X-Real-IP", ip.String())
+		scheme := "http"
+		if proxied.In.TLS != nil {
+			scheme = "https"
+		}
+		proxied.Out.Header.Set("X-Forwarded-Proto", scheme)
+		proxied.Out.Header.Del("X-Forwarded-Port")
+		proxied.Out.Header.Del("X-Forwarded-Host")
 		proxied.Out.Header.Set("X-Request-ID", proxied.In.Context().Value(traceIDKey{}).(string))
 	}
 	proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
@@ -171,10 +175,7 @@ func randomID() string {
 }
 
 func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if request.URL.Path == "/internal/v1/prevention/test" {
-		s.testCandidate(writer, request)
-		return
-	}
+
 	if request.URL.Path == "/healthz" {
 		policy := s.policy.Load()
 		if policy == nil {
@@ -184,7 +185,7 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"status": "UP", "policy_version": policy.version,
-			"active_signatures": policy.signatures, "redis_state": s.redis.status(),
+			"active_signatures": 0, "redis_state": s.redis.status(),
 			"policy_schema_version": 2, "durable_policy": s.policyCache != "",
 		})
 		return
@@ -209,13 +210,7 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, "Access denied", http.StatusForbidden)
 		return
 	}
-	if s.redis.blocked(ip, policy.revokedIP[ip], now) {
-		s.emitRequest(request, securityEvent{ID: randomID(), TraceID: trace, IP: ip.String(),
-			EventType: "IP_BLOCK", PolicyVersion: policy.version,
-			Action: "DENY", OccurredAt: now})
-		http.Error(writer, "Access denied", http.StatusForbidden)
-		return
-	}
+
 	if !s.limits.allow(ip.String()+":web", 100, 200, now) {
 		s.noteRateLimit(ip)
 		http.Error(writer, "Too many requests", http.StatusTooManyRequests)
@@ -250,17 +245,8 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 				Action: "OBSERVE", OccurredAt: now})
 		}
 	}
-	if ruleID, status, err := policy.inspect(request, ip, body); err != nil {
-		s.logger.Error("WAF inspection failed", "exception_type", fmt.Sprintf("%T", err))
-		http.Error(writer, "Inspection unavailable", http.StatusServiceUnavailable)
-		return
-	} else if status != 0 {
-		s.emitRequest(request, securityEvent{ID: randomID(), TraceID: trace, IP: ip.String(),
-			EventType: "SIGNATURE_MATCH", RuleID: ruleID, PolicyVersion: policy.version,
-			Action: "DENY", OccurredAt: now})
-		http.Error(writer, "Access denied", status)
-		return
-	}
+	// Signature matching and automatic bans have been retired; ELK observes requests.
+
 	request.Header.Del("Forwarded")
 	request.Header.Del("X-Forwarded-For")
 	request.Header.Del("X-Real-IP")
@@ -337,93 +323,11 @@ func (s *server) ServeManagementHTTP(writer http.ResponseWriter, request *http.R
 	request.Header.Del("X-Forwarded-For")
 	request.Header.Del("X-Real-IP")
 	request.Header.Del("X-Request-ID")
+	if host := os.Getenv("PREVENTION_MANAGEMENT_UPSTREAM_HOST"); host != "" {
+		request.Host = host
+	}
 	s.proxy.ServeHTTP(writer, request.WithContext(context.WithValue(
 		context.WithValue(request.Context(), clientIPKey{}, ip), traceIDKey{}, trace)))
-}
-
-type fixture struct {
-	HTTPMethod    string  `json:"http_method"`
-	RequestPath   string  `json:"request_path"`
-	RequestBody   *string `json:"request_body"`
-	ExpectedMatch bool    `json:"expected_match"`
-}
-
-type testCandidateRequest struct {
-	Signature signature `json:"signature"`
-	Fixtures  []fixture `json:"fixtures"`
-}
-
-func (s *server) testCandidate(writer http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodPost {
-		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	expected, err := os.ReadFile(s.tokenFile)
-	actual := []byte(request.Header.Get("X-Flare-Service-Token"))
-	if err != nil || len(expected) < 32 || len(expected) > 257 ||
-		subtle.ConstantTimeCompare(bytes.TrimSpace(expected), actual) != 1 {
-		http.Error(writer, "Forbidden", http.StatusForbidden)
-		return
-	}
-	var input testCandidateRequest
-	decoder := json.NewDecoder(io.LimitReader(request.Body, 16*1024))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil ||
-		len(input.Fixtures) < 2 || len(input.Fixtures) > 20 {
-		http.Error(writer, "Invalid fixtures", http.StatusBadRequest)
-		return
-	}
-	payload, err := json.Marshal(policyPayload{Signatures: []signature{input.Signature}, Blocks: []block{}})
-	if err != nil {
-		http.Error(writer, "Invalid signature", http.StatusBadRequest)
-		return
-	}
-	sum := sha256.Sum256(payload)
-	candidate, err := compilePolicy(policyEnvelope{
-		Version: 0, Checksum: hex.EncodeToString(sum[:]), PolicyJSON: string(payload),
-	})
-	if err != nil {
-		http.Error(writer, "Invalid signature", http.StatusBadRequest)
-		return
-	}
-	passed, positive, negative := 0, false, false
-	for _, sample := range input.Fixtures {
-		if !validMethod(sample.HTTPMethod) || !safePath.MatchString(sample.RequestPath) ||
-			(sample.RequestBody != nil && len(*sample.RequestBody) > 256) {
-			http.Error(writer, "Invalid synthetic fixture", http.StatusBadRequest)
-			return
-		}
-		var body []byte
-		if sample.RequestBody != nil {
-			body = []byte(*sample.RequestBody)
-		}
-		probe := httptest.NewRequest(sample.HTTPMethod, "http://flarefitness.site"+sample.RequestPath,
-			bytes.NewReader(body))
-		probe.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rule, status, err := candidate.inspect(probe, netip.MustParseAddr("203.0.113.55"), body)
-		if err != nil {
-			http.Error(writer, "Fixture inspection unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		matched := rule == input.Signature.ID && status == http.StatusForbidden
-		if matched == sample.ExpectedMatch {
-			passed++
-		}
-		if sample.ExpectedMatch {
-			positive = true
-		} else {
-			negative = true
-		}
-	}
-	if !positive || !negative {
-		http.Error(writer, "Positive and benign fixtures required", http.StatusBadRequest)
-		return
-	}
-	writer.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(writer).Encode(map[string]any{
-		"passed": passed == len(input.Fixtures), "passed_cases": passed,
-		"total_cases": len(input.Fixtures),
-	})
 }
 
 func (policy *activePolicy) inspect(request *http.Request, ip netip.Addr, body []byte) (string, int, error) {
@@ -473,12 +377,7 @@ func (s *server) emit(event securityEvent) {
 		s.logger.Error("Prevention event output failed", "exception_type", fmt.Sprintf("%T", err))
 	}
 	s.eventsMu.Unlock()
-	if event.EventType == "SIGNATURE_MATCH" && s.redis.signatureHit(event) {
-		s.emit(securityEvent{ID: randomID(), TraceID: event.TraceID, IP: event.IP,
-			EventType: "AUTO_BLOCK", RuleID: event.RuleID,
-			PolicyVersion: event.PolicyVersion, Action: "DENY",
-			OccurredAt: time.Now().UTC()})
-	}
+
 }
 
 func (s *server) refresh(ctx context.Context) error {

@@ -23,43 +23,17 @@ LOCAL_LAB_PURGE_CONFIRM=yes observability/scripts/local-lab.sh purge
 
 Local published endpoints default to `127.0.0.1:8088` (Prevention Gateway/Web), `127.0.0.1:8089` (SOC recovery API) and `127.0.0.1:5601` (Kibana); use `LOCAL_LAB_WEB_PORT`, `LOCAL_LAB_RECOVERY_PORT` and `LOCAL_LAB_KIBANA_PORT` instead of stopping an existing user service when a port is occupied. The recovery listener is loopback-only and forwards only authentication/SIEM APIs; Spring Boot still enforces SOC roles. MySQL E2E and Mailpit are also loopback-only. Elasticsearch `9200/9300` and Logstash `5044` are not published. Filebeat and Logstash share the internal `observability-beats` network; mTLS verifies the `logstash` SAN.
 
-### Local WAF, attack signatures and IP intelligence
+### Gateway, manual IP blocks and IP intelligence
 
-The public Web port is served by a Go gateway using Coraza and OWASP CRS, then
-the existing Nginx and Spring Boot application. The gateway enforces only
-approved signatures in `PUBLISHING` or `ACTIVE`; OWASP CRS runs in detection-only mode so its
-generic rules do not unexpectedly block commerce. The public request body is
-bounded to 1 MiB and inspected in memory. The prevention log stores only an
-event ID, trace ID, source IP, matched rule ID, policy version and action. It
-does not store request bodies, cookies, tokens or raw query values.
+The public Go gateway preserves TLS, management isolation, rate limits and manual IP
+block policies. Attack Signatures and automatic IP bans are retired. Legacy signature
+records remain for audit, but policies publish an empty signature list and the gateway
+ignores old signature decisions and Redis signature bans. SQLi/XSS/traversal heuristics
+continue to produce ELK alerts; analysts decide whether to block an IP.
 
-Open **Attack signatures** in JavaFX to propose a pattern, run matching and
-benign fixtures through the same Coraza build used by the gateway, then have
-SOC/Admin activate it. A passing test does not activate a rule. The API
-and JavaFX both support custom positive/benign fixtures; expand **Custom signature
-test fixtures** for a SQLi/XSS/traversal rule scoped to a method or path. Use
-synthetic examples only. The default test button covers unscoped rules.
-The API
-marks an approved rule `PUBLISHING`, and the gateway enforces it as part of the
-approved policy. The UI marks it `ACTIVE` only after the gateway acknowledges
-its checksum. The built-in
-demo pattern `GET /.env` is safe to exercise only on the local lab:
-
-```bash
-curl -i http://127.0.0.1:8088/.env
-```
-
-After activation this returns HTTP 403 before Nginx/application. A normal API
-health request remains HTTP 200. The loopback recovery origin can still reach
-the authenticated SOC API when a public client IP is blocked.
-
-Gateway rate limits start at 100 requests/second with a burst of 200 for all
-HTTP and 30/second with a burst of 60 for API requests. Three active-signature
-matches from one IP in 60 seconds create a 15-minute IP block. Endpoint
-enumeration requires at least 20 distinct paths and 10 error responses in each
-of two completed minute windows, then blocks for 10 minutes. Five failed
-logins in five minutes trigger IP lookups but do not alone block the whole IP.
-These are lab defaults and should be tuned from measured traffic.
+Gateway rate limits remain 100 requests/second (burst 200) for HTTP and 30/second
+(burst 60) for API requests. Throttling is not a timed IP ban. Existing manual blocks
+remain active until their expiry or explicit release.
 
 SOC detection rules run every minute and alert at these thresholds for all traffic:
 
@@ -86,12 +60,14 @@ Detailed timestamps and provenance remain in incident details; anonymous account
 IP and bounded time window; the account column shows their usernames. Multiple accounts remain separate and this
 context never supplies a containment/revocation target. Incident details have no log timeline tab. The analyst confirms either True
 or False-positive; confirmation saves the investigation note and conclusion atomically.
-Account response buttons require an assigned case and a verified customer target; backend
-permission and evidence checks apply. After claiming an IP incident, `Chọn tài khoản cho ca này`
-opens authenticated `flare.security` events prefiltered to that case's IP/time. Select one log
-to link the response account to the existing incident; session revocation and isolation use
-that same case. The backend checks the ELK event against its stored authenticated event,
-customer role, IP/time window, assignee and incident version, and records the selected reference.
+Account response buttons require an assigned case. A unique server-authenticated
+customer is resolved automatically; when several customers share an IP/time window,
+select the account name within the original case. The backend revalidates the stored
+security event, customer role, IP/time, assignee, version and idempotency target in the
+response transaction. Block account lists and releases locks, including after case closure.
+Account isolation invalidates old sessions and prevents new logins; public catalog browsing
+remains available to guests. The web rechecks visible authenticated sessions every five seconds.
+
 True confirmation checks actual pending gateway/account
 actions automatically. Configured addresses are not observed request evidence. GeoIP coordinates use four decimal places; unknown values remain `—`.
 
@@ -117,21 +93,21 @@ in chat. Each file must contain only its raw token/key, not an API URL,
 whose records carry `DEMO_ONLY`; it does not call either provider. The normal
 lookup button only queues a request and displays each provider's status/time.
 
-The WAF uses Redis for the short-window signature counter and rapid temporary
-ban key; an allowlisted gateway event is also durably sent through Filebeat and
-Logstash. Spring projects it into a `PREVENTION` incident and MySQL block
-history. The loopback-only management listener on 8089 permits only auth/SIEM
-routes, and Spring still enforces authorization. If Redis is unavailable, the
-gateway keeps its loaded signature policy and local rate limiter, reports
-`DEGRADED_REDIS`; Redis signature counters cannot create rapid bans, though
-persisted events can still be assessed by the backend after reaching ELK.
+Gateway events are sent through Filebeat and Logstash for investigation. Redis
+remains an application/session dependency, but its old signature counters and ban
+keys no longer control gateway access. The separately bound management listener
+permits only auth/SIEM routes, and Spring enforces SOC/Admin authorization.
+Guest catalog requests record only normalized request metadata with no actor or
+session identity. Block IP shows authenticated names, a confirmed guest observation,
+or an unknown state when historical evidence is unavailable.
 
 ### Local single-queue SOC lab
 
 The SOC client uses one `SOC` role and a single incident queue. Alert evidence comes
 from ELK and deterministic server-auth correlation. OTP and explicit response controls
-remain separate from detection rules. JavaFX Settings contains SIEM health and declared
-test windows; it has no model training, watchlist, or post-login decision screens.
+remain separate from detection rules. The desktop sidebar contains Dashboard,
+Incident queue, Block IP, Block account, History and GeoIP & IP intelligence. Health
+APIs remain available; the Admin / Health and Signatures screens are removed.
 
 Use the existing private database backup before upgrading an already-used local lab.
 On schema 42, `V43` removes AI tables and AI incidents. If the database contains AI

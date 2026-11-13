@@ -122,25 +122,10 @@ class SiemSecurityIntegrationTest extends ContainerizedIntegrationTest {
         String soc = tokenFor("SOC");
         mockMvc.perform(get("/api/siem/signatures").cookie(cookie(customer)))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/siem/signatures").cookie(cookie(soc)))
-                .andExpect(status().isOk());
-        String signatureBody = objectMapper.writeValueAsString(Map.of(
-                "kind", "PATH_EXACT", "http_method", "GET",
-                "match_value", "/.env", "severity", "HIGH"));
-        String csrf = csrfToken();
-        MvcResult proposed = mockMvc.perform(post("/api/siem/signatures")
-                        .cookie(cookie(soc), new MockCookie("XSRF-TOKEN", csrf))
-                        .header("X-XSRF-TOKEN", csrf)
-                        .contentType(MediaType.APPLICATION_JSON).content(signatureBody))
-                .andExpect(status().isOk()).andReturn();
-        String id = objectMapper.readTree(proposed.getResponse().getContentAsString()).path("id").asText();
-        csrf = csrfToken();
-        mockMvc.perform(post("/api/siem/signatures/" + id + "/activate?version=0")
-                        .cookie(cookie(soc), new MockCookie("XSRF-TOKEN", csrf))
-                        .header("X-XSRF-TOKEN", csrf)
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(403));
-        csrf = csrfToken();
+        mockMvc.perform(get("/api/siem/signatures").cookie(cookie(soc))).andExpect(status().isNotFound());
+        String csrf=csrfToken();
+        mockMvc.perform(post("/api/siem/signatures").cookie(cookie(soc),new MockCookie("XSRF-TOKEN",csrf)).header("X-XSRF-TOKEN",csrf).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isNotFound());
+        csrf=csrfToken();
         mockMvc.perform(post("/api/siem/ip-blocks")
                         .cookie(cookie(soc), new MockCookie("XSRF-TOKEN", csrf))
                         .header("X-XSRF-TOKEN", csrf)

@@ -202,7 +202,11 @@ public class SiemIncidentService {
                         builder.like(builder.lower(root.get("ruleId")), term)));
             }
             if (!Long.class.equals(criteriaQuery.getResultType()) && !long.class.equals(criteriaQuery.getResultType())) {
-                if (effectiveSort == SiemDtos.IncidentSort.PRIORITY) {
+                if (effectiveSort == SiemDtos.IncidentSort.COMPLETED) {
+                    var closed=criteriaQuery.subquery(LocalDateTime.class);var h=closed.from(SiemIncidentHistory.class);
+                    closed.select(builder.greatest(h.<LocalDateTime>get("createdAt"))).where(builder.equal(h.get("incidentId"),root.get("id")),builder.equal(h.get("action"),"CLOSE"));
+                    criteriaQuery.orderBy(builder.desc(builder.coalesce(closed,root.get("updatedAt"))),builder.asc(root.get("id")));
+                } else if (effectiveSort == SiemDtos.IncidentSort.PRIORITY) {
                     criteriaQuery.orderBy(
                             builder.asc(builder.selectCase(root.get("classification"))
                                     .when(IncidentClassification.INVESTIGATE, 0).otherwise(1)),

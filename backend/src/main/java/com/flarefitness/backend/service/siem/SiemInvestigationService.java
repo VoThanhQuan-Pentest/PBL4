@@ -32,7 +32,7 @@ public class SiemInvestigationService {
     public record Summary(SiemDtos.Incident incident,Map<String,SiemEvidenceService.ValueGroup> observed,
             Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,
             List<SiemContainmentService.Action> containment,
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) SiemAccountContextService.Context accountContext) { }
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) SiemAccountContextService.Context accountContext,SiemWorkspaceService.ResponseTargets responseTargets) { }
     public record Entry(String id,String kind,LocalDateTime occurredAt,JsonNode elkHit,
             SiemEvidenceService.Association association,JsonNode details) { }
     public record Timeline(List<Entry> content,String nextCursor,String sourceStatus,LocalDateTime asOf) { }
@@ -60,7 +60,7 @@ public class SiemInvestigationService {
         return new Metrics(((Number)counts.get("open_count")).longValue(),((Number)counts.get("high_count")).longValue(),((Number)counts.get("unassigned_count")).longValue(),(pending==null?0:pending)+(policies==null?0:policies),trend);
     }
     public record QueueEntry(SiemDtos.Incident incident,Map<String,SiemEvidenceService.ValueGroup> observed,String sourceStatus,
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) SiemAccountContextService.Context accountContext) { }
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) LocalDateTime firstObservedAt,SiemTargetContextService.Target targetContext,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) SiemAccountContextService.Context accountContext,LocalDateTime closedAt) { }
     public List<QueueEntry> queue(List<SiemDtos.Incident> incidents){
         return queue(incidents,false);
     }
@@ -72,7 +72,11 @@ public class SiemInvestigationService {
         var summaries=evidence.aggregateBatch(scopes);
         var related=evidence.aggregateRelatedBatch(scopes);
         var accountContexts=includeAccountContext?accounts.batch(scopes):Map.<String,SiemAccountContextService.Context>of();
-        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?firstAvailableTime(group,related.get(incident.id())):null,targets.resolve(incident,group,related.get(incident.id())),accountContexts.get(incident.id()));}).toList();
+        return incidents.stream().map(incident->{var group=summaries.get(incident.id());return new QueueEntry(incident,group.groups(),group.sourceStatus(),includeEventTime?firstAvailableTime(group,related.get(incident.id())):null,targets.resolve(incident,group,related.get(incident.id())),accountContexts.get(incident.id()),incident.status()==com.flarefitness.backend.entity.siem.IncidentStatus.CLOSED?workflowClosedAt(incident.id()):null);}).toList();
+    }
+    private LocalDateTime workflowClosedAt(String id) {
+        return jdbc.query("SELECT MAX(ngay_tao) FROM siem_incident_history WHERE incident_id=? AND action='CLOSE'",
+            r->r.next() && r.getTimestamp(1)!=null?r.getTimestamp(1).toLocalDateTime():null,id);
     }
     private static LocalDateTime firstAvailableTime(SiemEvidenceService.Aggregate direct,SiemEvidenceService.Aggregate related) {
         if(direct!=null && "AVAILABLE".equals(direct.sourceStatus()) && direct.firstObservedAt()!=null)return direct.firstObservedAt();
@@ -93,7 +97,7 @@ public class SiemInvestigationService {
         var related=evidence.aggregateRelatedBatch(Map.of(incident,scope)).get(incident);
         return new Summary(scope.incident(),aggregate.groups(),Map.copyOf(context),aggregate.sourceStatus(),
                 scope.filter().from(),scope.filter().to(),containment.list(incident),includeEventTime?firstAvailableTime(aggregate,related):null,
-                targets.resolve(scope.incident(),aggregate,related),includeAccountContext?accounts.batch(Map.of(incident,scope)).get(incident):null);
+                targets.resolve(scope.incident(),aggregate,related),includeAccountContext?accounts.batch(Map.of(incident,scope)).get(incident):null,workspace.responseTargets(incident));
     }
     /** Snapshot workflow references only (bounded), never all native log documents. */
     public Timeline timeline(String incident,String token,String requestedTypes,boolean related,int size) {

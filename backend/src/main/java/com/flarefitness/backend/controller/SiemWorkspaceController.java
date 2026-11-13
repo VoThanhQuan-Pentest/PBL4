@@ -78,6 +78,12 @@ public class SiemWorkspaceController {
     public SiemDtos.Incident verify(@PathVariable String id,@Valid @RequestBody SiemContainmentService.Verification request,Authentication authentication) {
         containment.verify(id,request,authentication);return workflow.getIncident(id).incident();
     }
+    @GetMapping("/containment-actions")
+    public com.flarefitness.backend.dto.common.PageResponse<SiemContainmentService.AccountBlock> accountBlocks(
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
+            @RequestParam(defaultValue="APPLIED") String status,@RequestParam(required=false,name="q") String query,Authentication authentication) {
+        return containment.page(page,size,status,query,authentication);
+    }
     @GetMapping("/incidents/{id}/containment-actions")
     public List<SiemContainmentService.Action> actions(@PathVariable String id) {return containment.list(id);}
     @PostMapping("/incidents/{id}/containment-actions")

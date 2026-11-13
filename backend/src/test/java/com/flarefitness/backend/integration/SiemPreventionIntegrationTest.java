@@ -25,7 +25,7 @@ class SiemPreventionIntegrationTest extends ContainerizedIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
 
     @Test
-    void repeatedApprovedSignatureCreatesOneTimedBlockAndOneSocIncident() {
+    void retiredSignatureEventsAreRecordedWithoutCreatingIncidentsOrBlocks() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         List<SiemElasticGateway.PreventionEvent> events = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
@@ -40,22 +40,12 @@ class SiemPreventionIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM siem_incidents
                 WHERE origin='PREVENTION' AND source_ip='8.8.8.8'
-                """, Long.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("""
-                SELECT incident_nature FROM siem_incidents
-                WHERE origin='PREVENTION' AND source_ip='8.8.8.8'
-                """, String.class)).isEqualTo(IncidentNature.SECURITY_DETECTION.name());
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address='8.8.8.8'
-                  AND source_type='SIGNATURE' AND expires_at>UTC_TIMESTAMP()
-                """, Long.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_ip_lookup_requests WHERE ip_address='8.8.8.8'
-                """, Long.class)).isEqualTo(1);
+                """, Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address='8.8.8.8'",Long.class)).isZero();
     }
 
     @Test
-    void separateCompletedScanWindowsAreRequiredForAutomaticBan() {
+    void scanWindowsRemainAlertsWithoutAutomaticBan() {
         LocalDateTime minute = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MINUTES).minusMinutes(1);
         var candidate = new SiemElasticGateway.IpScanCandidate("8.8.4.4", 22, 12);
@@ -67,11 +57,11 @@ class SiemPreventionIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address='8.8.4.4'
                   AND source_type='SCAN'
-                """, Long.class)).isEqualTo(1);
+                """, Long.class)).isZero();
     }
 
     @Test
-    void repeatedAggregatedRateLimitSignalsCreateTimedFloodBlock() {
+    void rateLimitSignalsCreateAlertsWithoutAutomaticBan() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         String firstId = UUID.randomUUID().toString().replace("-", "");
         String secondId = UUID.randomUUID().toString().replace("-", "");
@@ -94,7 +84,7 @@ class SiemPreventionIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM siem_ip_blocks WHERE ip_address='9.9.9.9'
                   AND source_type='HTTP_FLOOD' AND expires_at>UTC_TIMESTAMP()
-                """, Long.class)).isEqualTo(1);
+                """, Long.class)).isZero();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM siem_incidents WHERE source_ip='9.9.9.9'
                   AND rule_id='FLARE_PREVENTION_HTTP_FLOOD'

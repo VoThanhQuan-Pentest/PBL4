@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SiemAccountContextService {
     public record Account(String id,String username) { }
     public record Context(List<Account> accounts,String provenance,String sourceStatus,boolean hasMore) { }
-    private record Window(String ip,LocalDateTime from,LocalDateTime to) { }
+    public record Window(String ip,LocalDateTime from,LocalDateTime to) { }
     private record Actor(String id,String ip,LocalDateTime at) { }
     private static final java.time.format.DateTimeFormatter SQL_UTC=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS",Locale.ROOT);
     private final JdbcTemplate jdbc;
@@ -32,13 +32,20 @@ public class SiemAccountContextService {
             if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
             windows.put(id,new Window(incident.sourceIp(),from,to));
         });
+        result.putAll(windows(windows));return Map.copyOf(result);
+    }
+    @Transactional(readOnly=true)
+    public Map<String,Context> windows(Map<String,Window> windows) {
+        if(windows.size()>100)throw new BadRequestException("At most 100 account windows allowed.");
+        Map<String,Context> result=new LinkedHashMap<>();
+        windows.keySet().forEach(id->result.put(id,new Context(List.of(),"NONE","NO_AUTHENTICATED_EVENT",false)));
         if(windows.isEmpty())return Map.copyOf(result);
         List<String> clauses=new ArrayList<>();List<Object> parameters=new ArrayList<>();
         windows.values().forEach(window->{clauses.add("(source_ip=? AND event_timestamp>=? AND event_timestamp<=?)");
             // Operational DATETIME values are UTC clocks; avoid the legacy JDBC calendar conversion.
             parameters.add(window.ip());parameters.add(window.from().format(SQL_UTC));parameters.add(window.to().format(SQL_UTC));});
         try {
-            List<Actor> actors=jdbc.query("SELECT actor_user_id,source_ip,event_timestamp FROM siem_security_events WHERE actor_user_id IS NOT NULL AND demo_label IS NULL "
+            List<Actor> actors=jdbc.query("SELECT actor_user_id,source_ip,event_timestamp FROM siem_security_events WHERE demo_label IS NULL "
                     +"AND (event_type='HTTP_REQUEST' OR (event_type='AUTH' AND action='LOGIN' AND outcome='SUCCESS')) AND ("
                     +String.join(" OR ",clauses)+") ORDER BY event_timestamp DESC,id LIMIT 5001",
                     (row,n)->new Actor(row.getString(1),row.getString(2),row.getObject(3,LocalDateTime.class)),parameters.toArray());
@@ -53,7 +60,7 @@ public class SiemAccountContextService {
                     Account identity=identities.get(actor.id());if(identity!=null)matched.put(identity.username(),identity);
                 }
                 result.put(entry.getKey(),new Context(matched.values().stream().limit(5).toList(),matched.isEmpty()?"NONE":"RELATED_IP_TIME",
-                    truncated?"PARTIAL":matched.isEmpty()?"NO_AUTHENTICATED_EVENT":"AVAILABLE",truncated||matched.size()>5));
+                    truncated?"PARTIAL":matched.isEmpty()?(actors.stream().anyMatch(actor->actor.id()==null&&window.ip().equals(actor.ip())&&!actor.at().isBefore(window.from())&&!actor.at().isAfter(window.to()))?"GUEST":"NO_AUTHENTICATED_EVENT"):"AVAILABLE",truncated||matched.size()>5));
             }
         }catch(DataAccessException unavailable){windows.keySet().forEach(id->result.put(id,new Context(List.of(),"NONE","UNAVAILABLE",false)));}
         return Map.copyOf(result);

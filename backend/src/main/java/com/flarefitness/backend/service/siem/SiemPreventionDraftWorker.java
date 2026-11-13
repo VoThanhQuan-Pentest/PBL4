@@ -18,6 +18,6 @@ public class SiemPreventionDraftWorker {
     @Scheduled(initialDelayString = "${siem.prevention.initial-delay-ms:15000}",
             fixedDelayString = "${siem.prevention.draft-interval-ms:60000}")
     public void propose() {
-        if (enabled) service.proposeFromConfirmedIncidents();
+        if (enabled) service.ensureManualPolicy();
     }
 }

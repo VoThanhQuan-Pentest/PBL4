@@ -17132,6 +17132,11 @@ document.addEventListener('DOMContentLoaded', () => {
         void refreshOrderViewsFromApi(true);
     }, 5000);
     window.setInterval(() => {
+        if (!document.hidden && hasAuthenticatedSession()) {
+            void reconcileSessionWithServer();
+        }
+    }, 5000);
+    window.setInterval(() => {
         void refreshVerifiedClientState();
     }, 30000);
     window.addEventListener('focus', () => {

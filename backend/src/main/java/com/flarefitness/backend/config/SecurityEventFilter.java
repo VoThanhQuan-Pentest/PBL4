@@ -47,6 +47,17 @@ public class SecurityEventFilter extends OncePerRequestFilter {
                         LOGGER.warn("Security event persistence failed exceptionType={}",
                                 exception.getClass().getSimpleName());
                     }
+                } else if ((auth==null || !(auth.getPrincipal() instanceof CurrentUserPrincipal))
+                        && "GET".equals(request.getMethod()) && response.getStatus()<400
+                        && (request.getRequestURI().equals("/api/products") || request.getRequestURI().startsWith("/api/products/")
+                            || request.getRequestURI().startsWith("/api/reviews/products/"))) {
+                    // A guest observation never supplies an account or session response target.
+                    try {
+                        events.recordCustomerRequest(null,ipResolver.resolve(request),request.getMethod(),
+                                request.getRequestURI(),response.getStatus(),request.getHeader("User-Agent"));
+                    } catch(RuntimeException exception) {
+                        LOGGER.warn("Guest event persistence failed exceptionType={}",exception.getClass().getSimpleName());
+                    }
                 }
             }
         }

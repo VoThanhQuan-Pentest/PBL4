@@ -74,31 +74,7 @@ public class SiemPreventionEventIngestionService {
             accepted++;
             if (event.occurredAt().isBefore(now.minusMinutes(
                     "AUTO_BLOCK".equals(event.type()) ? 15 : 5))) continue;
-            if ("SIGNATURE_MATCH".equals(event.type()) && "DENY".equals(event.action())) {
-                SiemIncident incident = upsert(event, now, signatureTitle(event.ruleId()),
-                        "FLARE_PREVENTION_SIGNATURE", 85, IncidentSeverity.URGENT);
-                if (prevention.qualifySignatureEpisode(event,incident.getId())) continue;
-                Long matches = jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM siem_prevention_events
-                        WHERE ip_address=? AND event_type='SIGNATURE_MATCH'
-                          AND occurred_at>=?
-                        """, Long.class, event.sourceIp(), now.minusMinutes(1));
-                if (matches != null && matches >= 3) {
-                    prevention.requestLookupForSignal(event.sourceIp(), "REPEATED_SIGNATURE");
-                    prevention.blockForSignal(event.sourceIp(), "SIGNATURE",
-                            "Three or more approved signature matches in one minute",
-                            incident.getId(), 15);
-                }
-            } else if ("AUTO_BLOCK".equals(event.type())) {
-                SiemIncident incident = upsert(event, now, "Repeated approved signature matches",
-                        "FLARE_PREVENTION_SIGNATURE", 90, IncidentSeverity.URGENT);
-                prevention.requestLookupForSignal(event.sourceIp(), "REPEATED_SIGNATURE");
-                int remaining = Math.max(1, 15 - (int) java.time.Duration.between(
-                        event.occurredAt(), now).toMinutes());
-                prevention.blockForSignal(event.sourceIp(), "SIGNATURE",
-                        "Three or more approved signature matches in one minute",
-                        incident.getId(), remaining);
-            } else if ("RATE_LIMIT".equals(event.type())) {
+            if ("RATE_LIMIT".equals(event.type())) {
                 Long current = jdbc.queryForObject("""
                         SELECT COALESCE(SUM(signal_count),0) FROM siem_prevention_events
                         WHERE ip_address=? AND event_type='RATE_LIMIT'
@@ -113,9 +89,6 @@ public class SiemPreventionEventIngestionService {
                     SiemIncident incident = upsert(event, now, "Repeated HTTP flood",
                             "FLARE_PREVENTION_HTTP_FLOOD", 80, IncidentSeverity.HIGH);
                     prevention.requestLookupForSignal(event.sourceIp(), "REPEATED_HTTP_FLOOD");
-                    prevention.blockForSignal(event.sourceIp(), "HTTP_FLOOD",
-                            "At least 100 throttled requests in two consecutive minutes",
-                            incident.getId(), 10);
                 }
             }
         }
@@ -158,16 +131,6 @@ public class SiemPreventionEventIngestionService {
         SiemIncident incident = upsert(signal, observedAt, "Possible endpoint enumeration",
                 "FLARE_PREVENTION_ENDPOINT_SCAN", 70, IncidentSeverity.HIGH);
         prevention.requestLookupForSignal(candidate.sourceIp(), "ENDPOINT_ENUMERATION");
-        Long previous = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM siem_prevention_events
-                WHERE ip_address=? AND event_type='SCAN_SIGNAL'
-                  AND occurred_at>=? AND occurred_at<?
-                """, Long.class, candidate.sourceIp(), minute.minusMinutes(1), minute);
-        if (previous != null && previous > 0) {
-            prevention.blockForSignal(candidate.sourceIp(), "SCAN",
-                    "Endpoint enumeration repeated in separate minute windows",
-                    incident.getId(), 10);
-        }
     }
 
     private static String sha256(String text) {

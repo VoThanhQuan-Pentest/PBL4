@@ -22,7 +22,9 @@ import org.springframework.transaction.support.*;
 public class SiemContainmentService {
     public record Request(@NotBlank @Size(max=64) String requestId, @NotNull @Min(0) Long expectedVersion,
                           @NotBlank @Size(min=10,max=2000) String reason,
-                          @NotBlank String duration) { }
+                          @NotBlank String duration,@Size(max=64) String targetUserId) {
+        public Request(String requestId,Long expectedVersion,String reason,String duration){this(requestId,expectedVersion,reason,duration,null);}
+    }
     public record Release(@NotBlank @Size(max=64) String requestId, @NotNull @Min(0) Long expectedVersion,
                           @NotBlank @Size(min=10,max=2000) String reason) { }
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
@@ -44,6 +46,23 @@ public class SiemContainmentService {
         if (!incidents.existsById(id)) throw new ResourceNotFoundException("Incident not found.");
         return query("SELECT * FROM siem_containment_actions WHERE incident_id=? ORDER BY created_at DESC LIMIT 100", id);
     }
+    public record AccountBlock(Action action,String username,String actorName,String effectiveStatus) { }
+    @Transactional(readOnly=true)
+    public com.flarefitness.backend.dto.common.PageResponse<AccountBlock> page(int page,int size,String status,String query,Authentication authentication) {
+        actor(authentication);
+        if(page<0 || page>10000 || size<1 || size>100)throw new BadRequestException("Invalid account block page.");
+        String effective="CASE WHEN a.status='RELEASED' THEN 'RELEASED' WHEN a.expires_at IS NOT NULL AND a.expires_at<=UTC_TIMESTAMP(6) THEN 'EXPIRED' ELSE a.status END";
+        List<Object> args=new ArrayList<>();String where=" WHERE 1=1";
+        if(status!=null && !status.equals("ALL")){
+            if(!Set.of("APPLIED","EXPIRED","RELEASED").contains(status))throw new BadRequestException("Invalid account block status.");
+            where+=" AND ("+effective+")=?";args.add(status);
+        }
+        if(query!=null && !query.isBlank()){where+=" AND (u.username LIKE ? OR a.reason LIKE ?)";args.add("%"+query.trim()+"%");args.add("%"+query.trim()+"%");}
+        String base=" FROM siem_containment_actions a LEFT JOIN tbl_nguoi_dung u ON BINARY u.id=BINARY a.target_user_id LEFT JOIN tbl_nguoi_dung staff ON BINARY staff.id=BINARY a.actor_user_id";
+        long count=jdbc.queryForObject("SELECT COUNT(*)"+base+where,Long.class,args.toArray());args.add(size);args.add(page*size);
+        var items=jdbc.query("SELECT a.*,u.username,staff.ho_ten AS actor_name,"+effective+" AS effective_status"+base+where+" ORDER BY a.created_at DESC,a.id LIMIT ? OFFSET ?",(r,n)->new AccountBlock(mapAction(r),r.getString("username"),r.getString("actor_name"),r.getString("effective_status")),args.toArray());
+        return new com.flarefitness.backend.dto.common.PageResponse<>(items,page,size,count,(int)((count+size-1)/size),(long)(page+1)*size<count);
+    }
     @Transactional
     public Action isolate(String id, Request request, Authentication authentication) {
         User actor = actor(authentication);
@@ -61,32 +80,31 @@ public class SiemContainmentService {
             boolean sameDuration=action.durationType.equals(durationType) && (minutes == null
                     || Duration.between(action.createdAt,action.expiresAt).toMinutes()==minutes);
             if (!action.actorUserId.equals(actor.getId()) || !action.incidentId.equals(id)
-                    || !action.reason.equals(request.reason().trim()) || !sameDuration)
+                    || !action.reason.equals(request.reason().trim()) || !sameDuration
+                    || request.targetUserId()!=null && !request.targetUserId().equals(action.targetUserId))
                 throw new ConflictException("Request ID already used for another action.");
             return action;
         }
         SiemIncident incident = assigned(id, request.expectedVersion(), actor);
-        if (incident.getTargetUserId()==null) throw new BadRequestException("No verified customer target in incident.");
-        if (!workspace.evidenceConfirmsCustomerTarget(id,incident.getTargetUserId()))
-            throw new AccessDeniedException("A direct server or ELK reference to the customer is required.");
-        User target = users.findActiveByIdForUpdate(incident.getTargetUserId())
+        var resolved=workspace.resolveResponseAccount(id,request.targetUserId());
+        User target = users.findActiveByIdForUpdate(resolved.id())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer not found."));
         if (target.getId().equals(actor.getId()) || !"ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(target.getRole())))
             throw new AccessDeniedException("Only customer accounts may be isolated.");
         if (target.isSocIsolationActive()) throw new ConflictException("Customer already isolated.");
-        LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC), until=minutes==null ? null : now.plusMinutes(minutes);
+        LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS), until=minutes==null ? null : now.plusMinutes(minutes);
         target.setSocIsolated(true); target.setSocIsolatedUntil(until);
         target.setAuthVersion((target.getAuthVersion()==null ? 0 : target.getAuthVersion()) + 1);
         users.saveAndFlush(target);
         String actionId="contain-"+UUID.randomUUID();
         jdbc.update("""
             INSERT INTO siem_containment_actions
-              (id,request_id,incident_id,target_user_id,actor_user_id,reason,duration_type,expires_at,status,created_at)
-            VALUES (?,?,?,?,?,?,?,?,'APPLIED',?)
+              (id,request_id,incident_id,target_user_id,actor_user_id,reason,duration_type,expires_at,status,created_at,verified_event_id)
+            VALUES (?,?,?,?,?,?,?,?,'APPLIED',?,?)
             """,actionId,request.requestId(),id,target.getId(),actor.getId(),request.reason().trim(),
-                minutes==null ? "UNTIL_REVOKED" : "TEMPORARY",until,now);
+                minutes==null ? "UNTIL_REVOKED" : "TEMPORARY",until,now,resolved.eventId());
         incident.setUpdatedAt(now); incidents.saveAndFlush(incident);
-        history(id,actor,"ACCOUNT_ISOLATED",request.reason(),"APPLIED");
+        history(id,actor,"ACCOUNT_ISOLATED",request.reason()+" · account "+target.getUsername(),"APPLIED");
         // DB auth_version invalidates old tokens even if Redis is unavailable after commit.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() { try { tokens.revokeAll(target.getUsername()); }
@@ -109,7 +127,7 @@ public class SiemContainmentService {
             return action;
         }
         if (action.version!=request.expectedVersion()) throw new ConflictException("Action changed; refresh first.");
-        SiemIncident incident=assigned(action.incidentId,null,actor);
+        SiemIncident incident=incidents.findById(action.incidentId).orElseThrow(()->new ResourceNotFoundException("Incident not found."));
         if (!action.status.equals("APPLIED")) throw new ConflictException("Action already released.");
         User target=users.findActiveByIdForUpdate(action.targetUserId).orElseThrow(() -> new ResourceNotFoundException("Customer not found."));
         // An expired action cannot release a newer isolation for this customer.
@@ -156,9 +174,8 @@ public class SiemContainmentService {
     private SiemIncident assigned(String id, Long version, User actor) {
         SiemIncident i=incidents.findById(id).orElseThrow(() -> new ResourceNotFoundException("Incident not found."));
         if (version!=null && !version.equals(i.getVersion())) throw new ConflictException("Incident changed; refresh first.");
-        boolean admin="ROLE_ADMIN".equals(CurrentUserPrincipal.toAuthority(actor.getRole()));
-        if (!admin && (i.getStatus()!=IncidentStatus.IN_PROGRESS
-                || !actor.getId().equals(i.getAssigneeUserId()))) throw new AccessDeniedException("An assigned incident in progress is required.");
+        if (i.getStatus()!=IncidentStatus.IN_PROGRESS
+                || !actor.getId().equals(i.getAssigneeUserId())) throw new AccessDeniedException("An assigned incident in progress is required.");
         return i;
     }
     private User actor(Authentication authentication) {
@@ -177,9 +194,12 @@ public class SiemContainmentService {
         audit.success(action,actor.getId(),null,"SIEM_INCIDENT",incident);
     }
     private List<Action> query(String sql,Object... args) {
-        return jdbc.query(sql,(r,n)->new Action(r.getString("id"),r.getString("incident_id"),r.getString("target_user_id"),
+        return jdbc.query(sql,(r,n)->mapAction(r),args);
+    }
+    private Action mapAction(java.sql.ResultSet r)throws java.sql.SQLException {
+        return new Action(r.getString("id"),r.getString("incident_id"),r.getString("target_user_id"),
                 r.getString("actor_user_id"),r.getString("reason"),r.getString("duration_type"),
                 r.getObject("expires_at",LocalDateTime.class),r.getString("status"),r.getObject("created_at",LocalDateTime.class),
-                r.getObject("released_at",LocalDateTime.class),r.getLong("version")),args);
+                r.getObject("released_at",LocalDateTime.class),r.getLong("version"));
     }
 }

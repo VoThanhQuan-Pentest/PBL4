@@ -129,6 +129,22 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
             assertThat(workflow.getIncident(incident.getId()).notes()).extracting(com.flarefitness.backend.dto.siem.SiemDtos.Note::content).doesNotContain("Must not be saved on failure");
         }
     }
+    @Test void expiredLocksAllowNewLoginAndReleasingAnOldActionCannotUnlockANewerOne() {
+        User actor=user("SOC"),customer=user("CUSTOMER");var caseRecord=incident(actor,customer);var principal=principal(actor);
+        var old=containment.isolate(caseRecord.getId(),new SiemContainmentService.Request(UUID.randomUUID().toString(),caseRecord.getVersion(),"Expiry and overlapping action acceptance","15_MINUTES"),principal);
+        var past=LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1).withNano(0);
+        var target=users.findById(customer.getId()).orElseThrow();target.setSocIsolatedUntil(past);users.saveAndFlush(target);
+        jdbc.update("UPDATE siem_containment_actions SET expires_at=? WHERE id=?",past,old.id());
+        assertThat(users.findById(customer.getId()).orElseThrow().isSocIsolationActive()).isFalse();
+        assertThat(auth.login(new LoginRequest(customer.getUsername(),"Practice#1234"),"127.0.0.1","expiry-check").user().id()).isEqualTo(customer.getId());
+        var current=workflow.getIncident(caseRecord.getId()).incident();
+        var newer=containment.isolate(caseRecord.getId(),new SiemContainmentService.Request(UUID.randomUUID().toString(),current.version(),"New independent lock after previous expiry","UNTIL_REVOKED"),principal);
+        containment.release(old.id(),new SiemContainmentService.Release(UUID.randomUUID().toString(),old.version(),"Release expired historical lock for audit"),principal);
+        assertThat(users.findById(customer.getId()).orElseThrow().isSocIsolationActive()).isTrue();
+        containment.release(newer.id(),new SiemContainmentService.Release(UUID.randomUUID().toString(),newer.version(),"Release current acceptance lock after verification"),principal);
+        assertThat(users.findById(customer.getId()).orElseThrow().isSocIsolationActive()).isFalse();
+    }
+
     @Autowired com.flarefitness.backend.service.siem.SiemAccountContextService accountContexts;
     @Test void accountContextUsesAuthenticatedActorsAndNeverTurnsSharedIpIntoAResponseTarget() {
         User soc=user("SOC"),one=user("CUSTOMER"),two=user("CUSTOMER");var incident=incident(soc,one);

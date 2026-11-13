@@ -37,6 +37,7 @@ public final class SiemDtos {
 
     public enum IncidentSort {
         PRIORITY,
+        COMPLETED,
         LATEST
     }
 
@@ -66,8 +67,10 @@ public final class SiemDtos {
     public record RevokeSessions(
             @NotNull Long expectedVersion,
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,64}") String requestId,
-            @NotBlank @Size(min = 10, max = 2000) String reason
+            @NotBlank @Size(min = 10, max = 2000) String reason,
+            @Size(max=64) String targetUserId
     ) {
+        public RevokeSessions(Long expectedVersion,String requestId,String reason){this(expectedVersion,requestId,reason,null);}
     }
 
     public record SessionRevocationResult(String id, String incidentId, String targetUserId,
