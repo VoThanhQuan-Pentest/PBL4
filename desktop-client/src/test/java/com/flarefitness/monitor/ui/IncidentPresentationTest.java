@@ -26,7 +26,7 @@ public class IncidentPresentationTest {
     }
     @Test void accountContextKeepsNatIdentitySeparateFromDirectEvidence() {
         var context=new SiemModels.AccountContext(List.of(new SiemModels.AccountIdentity("one","ai_demo01"),new SiemModels.AccountIdentity("two","ai_demo02")),"RELATED_IP_TIME","AVAILABLE",false);
-        assertEquals("ai_demo01, ai_demo02 (cùng IP)",IncidentPresentation.accountContext(context));
+        assertEquals("ai_demo01, ai_demo02",IncidentPresentation.accountContext(context));
         assertEquals("Chưa xác định từ log",IncidentPresentation.accountContext(null));
         assertEquals("Chưa ghi nhận đăng nhập",IncidentPresentation.accountContext(new SiemModels.AccountContext(List.of(),"NONE","NO_AUTHENTICATED_EVENT",false)));
     }

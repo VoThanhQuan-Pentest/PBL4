@@ -95,7 +95,7 @@ public final class IncidentPresentation {
         if(context==null)return "Chưa xác định từ log";
         if(context.accounts()==null||context.accounts().isEmpty())return "NO_AUTHENTICATED_EVENT".equals(context.sourceStatus())?"Chưa ghi nhận đăng nhập":"Chưa xác định từ log";
         return context.accounts().stream().map(SiemModels.AccountIdentity::username).collect(java.util.stream.Collectors.joining(", "))
-                +(context.hasMore()?" …":"")+" (cùng IP)";
+                +(context.hasMore()?" …":"");
     }
     public static String target(SiemModels.TargetContext target) {
         if(target==null)return "Đang tải…";
