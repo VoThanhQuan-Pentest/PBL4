@@ -91,6 +91,12 @@ public final class IncidentPresentation {
     public static String assignment(SiemModels.Incident incident) {
         return assignee(incident) + (incident.assigneeUserId()==null ? "" : "\nNhận: " + SocFormat.time(incident.assignedAt()));
     }
+    public static String accountContext(SiemModels.AccountContext context) {
+        if(context==null)return "Chưa xác định từ log";
+        if(context.accounts()==null||context.accounts().isEmpty())return "NO_AUTHENTICATED_EVENT".equals(context.sourceStatus())?"Chưa ghi nhận đăng nhập":"Chưa xác định từ log";
+        return context.accounts().stream().map(SiemModels.AccountIdentity::username).collect(java.util.stream.Collectors.joining(", "))
+                +(context.hasMore()?" …":"")+" (cùng IP)";
+    }
     public static String target(SiemModels.TargetContext target) {
         if(target==null)return "Đang tải…";
         if(target.displayName()!=null && target.displayName().matches("(?i)[a-z0-9-]+(?:\\.[a-z0-9-]+)+") && !target.displayName().matches("[0-9.]+"))return target.displayName();

@@ -24,6 +24,12 @@ public class IncidentPresentationTest {
         return new SiemModels.ObservedGroup(java.util.Arrays.stream(values)
                 .map(value -> new SiemModels.ObservedValue(value, "logs-nginx.access-lab", "source")).toList(), false);
     }
+    @Test void accountContextKeepsNatIdentitySeparateFromDirectEvidence() {
+        var context=new SiemModels.AccountContext(List.of(new SiemModels.AccountIdentity("one","ai_demo01"),new SiemModels.AccountIdentity("two","ai_demo02")),"RELATED_IP_TIME","AVAILABLE",false);
+        assertEquals("ai_demo01, ai_demo02 (cùng IP)",IncidentPresentation.accountContext(context));
+        assertEquals("Chưa xác định từ log",IncidentPresentation.accountContext(null));
+        assertEquals("Chưa ghi nhận đăng nhập",IncidentPresentation.accountContext(new SiemModels.AccountContext(List.of(),"NONE","NO_AUTHENTICATED_EVENT",false)));
+    }
     @Test void detectorIdentitySuppliesConciseNameWithoutCaseIdsOrPolicyDetails() {
         var incident = incident("AUTH_BRUTE_TARGET", "Điều tra tài khoản · AUTH_BRUTE_TARGET", "", null, null, "NEW");
         assertEquals("Sign in brute force", IncidentPresentation.scenario(incident));

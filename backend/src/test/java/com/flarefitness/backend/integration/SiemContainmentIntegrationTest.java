@@ -129,4 +129,21 @@ class SiemContainmentIntegrationTest extends ContainerizedIntegrationTest {
             assertThat(workflow.getIncident(incident.getId()).notes()).extracting(com.flarefitness.backend.dto.siem.SiemDtos.Note::content).doesNotContain("Must not be saved on failure");
         }
     }
+    @Autowired com.flarefitness.backend.service.siem.SiemAccountContextService accountContexts;
+    @Test void accountContextUsesAuthenticatedActorsAndNeverTurnsSharedIpIntoAResponseTarget() {
+        User soc=user("SOC"),one=user("CUSTOMER"),two=user("CUSTOMER");var incident=incident(soc,one);
+        var at=LocalDateTime.now(ZoneOffset.UTC);incident.setServiceId("flare-web");incident.setSourceIp("203.0.113.62");incident.setTargetUserId(null);incident.setLastSeen(at);incidents.saveAndFlush(incident);
+        var projected=workflow.incidentProjection(incident.getId());
+        var scope=new com.flarefitness.backend.service.siem.SiemWorkspaceService.EvidenceScope(projected,
+            new com.flarefitness.backend.service.siem.SiemEvidenceService.Filter(at.minusMinutes(5),at,null,null,incident.getSourceIp(),null,50),java.util.Set.of(),java.util.Set.of(),false);
+        var failed=new SiemSecurityEvent();failed.setId(UUID.randomUUID().toString());failed.setEventType("AUTH");failed.setAction("LOGIN");failed.setOutcome("FAILURE");failed.setTargetUserId(one.getId());failed.setSourceIp(incident.getSourceIp());failed.setEventTimestamp(at.minusSeconds(1));failed.setCreatedAt(at);events.saveAndFlush(failed);
+        assertThat(accountContexts.batch(java.util.Map.of(incident.getId(),scope)).get(incident.getId()).accounts()).isEmpty();
+        for(User customer:List.of(one,two)){
+            var event=new SiemSecurityEvent();event.setId(UUID.randomUUID().toString());event.setEventType("HTTP_REQUEST");event.setAction("API_REQUEST");event.setOutcome("SUCCESS");event.setActorUserId(customer.getId());event.setSourceIp(incident.getSourceIp());event.setEventTimestamp(at.minusSeconds(1));event.setCreatedAt(at);events.saveAndFlush(event);
+        }
+        var result=accountContexts.batch(java.util.Map.of(incident.getId(),scope)).get(incident.getId());
+        assertThat(result.accounts()).extracting(com.flarefitness.backend.service.siem.SiemAccountContextService.Account::username).containsExactlyInAnyOrder(one.getUsername(),two.getUsername());
+        assertThat(result.provenance()).isEqualTo("RELATED_IP_TIME");assertThat(incidents.findById(incident.getId()).orElseThrow().getTargetUserId()).isNull();
+    }
+
 }

@@ -1,0 +1,59 @@
+package com.flarefitness.backend.service.siem;
+
+import com.flarefitness.backend.repository.UserRepository;
+import com.flarefitness.backend.exception.BadRequestException;
+import java.time.LocalDateTime;
+import java.util.*;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Authenticated actors sharing an incident's IP/time window are context, never a response target. */
+@Service
+public class SiemAccountContextService {
+    public record Account(String id,String username) { }
+    public record Context(List<Account> accounts,String provenance,String sourceStatus,boolean hasMore) { }
+    private record Window(String ip,LocalDateTime from,LocalDateTime to) { }
+    private record Actor(String id,String ip,LocalDateTime at) { }
+    private final JdbcTemplate jdbc;
+    private final UserRepository users;
+    public SiemAccountContextService(JdbcTemplate jdbc,UserRepository users){this.jdbc=jdbc;this.users=users;}
+    @Transactional(readOnly=true)
+    public Map<String,Context> batch(Map<String,SiemWorkspaceService.EvidenceScope> scopes) {
+        if(scopes.size()>100)throw new BadRequestException("At most 100 account contexts allowed.");
+        Map<String,Window> windows=new LinkedHashMap<>();Map<String,Context> result=new LinkedHashMap<>();
+        scopes.forEach((id,scope)->{
+            result.put(id,new Context(List.of(),"NONE","NO_AUTHENTICATED_EVENT",false));
+            var incident=scope.incident();
+            if(scope.fixture()||!"flare-web".equals(incident.serviceId())||incident.sourceIp()==null||incident.lastSeen()==null)return;
+            LocalDateTime to=incident.lastSeen(),from=scope.filter().from();
+            if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
+            windows.put(id,new Window(incident.sourceIp(),from,to));
+        });
+        if(windows.isEmpty())return Map.copyOf(result);
+        List<String> clauses=new ArrayList<>();List<Object> parameters=new ArrayList<>();
+        windows.values().forEach(window->{clauses.add("(source_ip=? AND event_timestamp>=? AND event_timestamp<=?)");
+            parameters.add(window.ip());parameters.add(window.from());parameters.add(window.to());});
+        try {
+            List<Actor> actors=jdbc.query("SELECT actor_user_id,source_ip,event_timestamp FROM siem_security_events WHERE actor_user_id IS NOT NULL AND demo_label IS NULL "
+                    +"AND (event_type='HTTP_REQUEST' OR (event_type='AUTH' AND action='LOGIN' AND outcome='SUCCESS')) AND ("
+                    +String.join(" OR ",clauses)+") ORDER BY event_timestamp DESC,id LIMIT 5001",
+                    (row,n)->new Actor(row.getString(1),row.getString(2),row.getTimestamp(3).toLocalDateTime()),parameters.toArray());
+            boolean truncated=actors.size()>5000;if(truncated)actors=actors.subList(0,5000);
+            Set<String> ids=new HashSet<>();actors.forEach(actor->{if(actor.id()!=null)ids.add(actor.id());});
+            Map<String,Account> identities=new HashMap<>();
+            if(!ids.isEmpty())for(var user:users.findAnalystIdentities(ids))
+                if(user.getUsername()!=null)identities.put(user.getId(),new Account(user.getId(),user.getUsername()));
+            for(var entry:windows.entrySet()){
+                Window window=entry.getValue();TreeMap<String,Account> matched=new TreeMap<>();
+                for(Actor actor:actors)if(window.ip().equals(actor.ip())&&!actor.at().isBefore(window.from())&&!actor.at().isAfter(window.to())){
+                    Account identity=identities.get(actor.id());if(identity!=null)matched.put(identity.username(),identity);
+                }
+                result.put(entry.getKey(),new Context(matched.values().stream().limit(5).toList(),matched.isEmpty()?"NONE":"RELATED_IP_TIME",
+                    truncated?"PARTIAL":matched.isEmpty()?"NO_AUTHENTICATED_EVENT":"AVAILABLE",truncated||matched.size()>5));
+            }
+        }catch(DataAccessException unavailable){windows.keySet().forEach(id->result.put(id,new Context(List.of(),"NONE","UNAVAILABLE",false)));}
+        return Map.copyOf(result);
+    }
+}

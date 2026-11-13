@@ -51,6 +51,14 @@ class AwsJavaFxLiveTest {
         assertTrue(status.elasticsearchAvailable());
         var incidents = api.incidents(SiemModels.IncidentQuery.openPriority()).get(15, TimeUnit.SECONDS);
 
+        String accountIp=System.getenv("FLARE_AWS_LIVE_ACCOUNT_IP");
+        if(accountIp!=null){
+            var matching=incidents.content().stream().filter(i->accountIp.equals(i.sourceIp())).map(SiemModels.Incident::id).toList();
+            assertFalse(matching.isEmpty(),"Expected the account-context test IP in open incidents");
+            var contexts=api.queueSummaries(matching).get(20,TimeUnit.SECONDS);
+            assertTrue(contexts.content().stream().anyMatch(entry->entry.accountContext()!=null && entry.accountContext().accounts().stream().anyMatch(account->"ai_demo01".equals(account.username()))),"Authenticated backend account context must reach the desktop client");
+        }
+
         Path output = Path.of(outputDirectory);
         Files.createDirectories(output);
         Files.setPosixFilePermissions(output, PosixFilePermissions.fromString("rwx------"));

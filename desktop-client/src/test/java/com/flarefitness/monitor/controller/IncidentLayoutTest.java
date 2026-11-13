@@ -115,6 +115,7 @@ class IncidentLayoutTest {
             }); fx(() -> null); fx(() -> null);
             fx(() -> {
                 assertSame(detail, field(workspace.controller(), "incidentStage"));
+                detail.getScene().getRoot().applyCss();detail.getScene().getRoot().layout();
                 assertNotNull(detail.getScene().lookup("#incident-handling-history")); assertEquals(1, api.historyRequests.get());
                 api.incidentStatus = "IN_PROGRESS"; refreshDetail(workspace.controller()); return null;
             }); fx(() -> null); fx(() -> null);

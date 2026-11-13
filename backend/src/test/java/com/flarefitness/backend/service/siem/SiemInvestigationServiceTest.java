@@ -19,7 +19,7 @@ class SiemInvestigationServiceTest {
     final SiemEvidenceService evidence=mock(SiemEvidenceService.class);
     final SiemContainmentService containment=mock(SiemContainmentService.class);
     final JdbcTemplate jdbc=mock(JdbcTemplate.class);
-    final SiemInvestigationService service=new SiemInvestigationService(workspace,evidence,containment,jdbc,new ObjectMapper(),new SiemTargetContextService(""));
+    final SiemInvestigationService service=new SiemInvestigationService(workspace,evidence,containment,jdbc,new ObjectMapper(),new SiemTargetContextService(""),mock(SiemAccountContextService.class));
     @BeforeEach void scope(){when(workspace.scope(anyString(),eq(100))).thenAnswer(call->new SiemWorkspaceService.EvidenceScope(mock(SiemDtos.Incident.class),new SiemEvidenceService.Filter(LocalDateTime.now().minusDays(1),LocalDateTime.now(),null,null,null,null,100),Set.of("logs-flare.security-lab\nref"),Set.of(),false));}
     @AfterEach void cleanup(){SecurityContextHolder.clearContext();}
     @Test void fixtureKeepsWorkflowSourceWithoutInventingAnElkDocument(){

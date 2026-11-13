@@ -55,7 +55,8 @@ public class SiemWorkspaceController {
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {return investigation.metrics(from,to);}
     @GetMapping("/incidents/{id}/investigation-summary")
     public SiemInvestigationService.Summary summary(@PathVariable String id,
-            @RequestParam(defaultValue="false") boolean includeEventTime) {return investigation.summary(id,includeEventTime);}
+            @RequestParam(defaultValue="false") boolean includeEventTime,
+            @RequestParam(defaultValue="false") boolean includeAccountContext) {return investigation.summary(id,includeEventTime,includeAccountContext);}
     @GetMapping("/incidents/{id}/timeline")
     public SiemInvestigationService.Timeline timeline(@PathVariable String id,@RequestParam(required=false) String cursor,
             @RequestParam(required=false) String types,@RequestParam(defaultValue="false") boolean includeRelated,

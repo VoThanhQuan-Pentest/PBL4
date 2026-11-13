@@ -81,7 +81,10 @@ Queue and Dashboard order incidents by latest source/detection time, then incide
 before pagination. Queue and Dashboard show only the first retained log time (or the first
 incident detection when logs are unavailable), English severity, and the website domain.
 Detailed timestamps and provenance remain in incident details; anonymous account cells show
-`Chưa đăng nhập`. Incident details have no log timeline tab. The analyst confirms either True
+`Chưa ghi nhận đăng nhập` when no authenticated event is retained. The opt-in
+`includeAccountContext=true` projection lists server-authenticated accounts sharing the case's
+IP and bounded time window, labelled `cùng IP`; multiple accounts remain separate and this
+context never supplies a containment/revocation target. Incident details have no log timeline tab. The analyst confirms either True
 or False-positive; confirmation saves the investigation note and conclusion atomically.
 Account response buttons require an assigned case and a verified customer target; backend
 permission and evidence checks apply. True confirmation checks actual pending gateway/account

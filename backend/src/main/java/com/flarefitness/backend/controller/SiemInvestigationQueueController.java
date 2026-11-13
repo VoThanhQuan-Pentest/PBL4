@@ -21,6 +21,7 @@ public class SiemInvestigationQueueController {
     @GetMapping
     public PageResponse<SiemInvestigationService.QueueEntry> list(@RequestParam(required=false) String ids,
             @RequestParam(defaultValue="false") boolean includeEventTime,
+            @RequestParam(defaultValue="false") boolean includeAccountContext,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
             @RequestParam(required=false) IncidentStatus status,@RequestParam(required=false) IncidentSeverity severity,
             @RequestParam(required=false) IncidentClassification classification,@RequestParam(required=false) SiemDtos.IncidentScope scope,
@@ -37,10 +38,10 @@ public class SiemInvestigationQueueController {
         if(ids!=null){
             List<String> selected=Arrays.stream(ids.split(",")).distinct().toList();
             if(selected.isEmpty()||selected.size()>100||selected.stream().anyMatch(id->!id.matches("[A-Za-z0-9_-]{1,64}")))throw new BadRequestException("Invalid incident identity batch.");
-            var content=investigation.queue(selected.stream().map(workflow::incidentProjection).toList(),includeEventTime);
+            var content=investigation.queue(selected.stream().map(workflow::incidentProjection).toList(),includeEventTime,includeAccountContext);
             return new PageResponse<>(content,0,content.size(),content.size(),1,false);
         }
         var found=workflow.findIncidents(page,size,status,severity,classification,scope,sort,query,from,to,origin,targetUserId,assigneeUserId,mine,authentication);
-        return new PageResponse<>(investigation.queue(found.content(),includeEventTime),found.page(),found.size(),found.totalElements(),found.totalPages(),found.hasNext());
+        return new PageResponse<>(investigation.queue(found.content(),includeEventTime,includeAccountContext),found.page(),found.size(),found.totalElements(),found.totalPages(),found.hasNext());
     }
 }

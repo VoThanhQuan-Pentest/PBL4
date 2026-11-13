@@ -51,13 +51,13 @@ public class SiemApiClient {
     }
     public CompletableFuture<SiemModels.Page<SiemModels.InvestigationQueueEntry>> queueSummaries(List<String> ids) {
         if(ids.isEmpty())return CompletableFuture.completedFuture(new SiemModels.Page<>(List.of(),0,50,0,0,false));
-        return get("/api/siem/investigation-queue?includeEventTime=true&ids="+encode(String.join(",",ids)),new TypeReference<>(){});
+        return get("/api/siem/investigation-queue?includeEventTime=true&includeAccountContext=true&ids="+encode(String.join(",",ids)),new TypeReference<>(){});
     }
     public CompletableFuture<SiemModels.InvestigationMetrics> investigationMetrics(LocalDateTime from,LocalDateTime to) {
         return get("/api/siem/investigation-metrics?from="+encode(from.toString())+"&to="+encode(to.toString()),SiemModels.InvestigationMetrics.class);
     }
     public CompletableFuture<SiemModels.InvestigationSummary> investigationSummary(String incident) {
-        return get("/api/siem/incidents/"+encode(incident)+"/investigation-summary?includeEventTime=true",SiemModels.InvestigationSummary.class);
+        return get("/api/siem/incidents/"+encode(incident)+"/investigation-summary?includeEventTime=true&includeAccountContext=true",SiemModels.InvestigationSummary.class);
     }
     public CompletableFuture<SiemModels.TimelinePage> incidentTimeline(String incident,String types,boolean related,String cursor) {
         return timelineRequest(incident,types,related,cursor,null,null);

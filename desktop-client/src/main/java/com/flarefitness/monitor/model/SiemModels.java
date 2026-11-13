@@ -8,9 +8,12 @@ public final class SiemModels {
     public record GeoSummary(String sourceStatus,long events,long geolocated,long publicWithoutGeo,Map<String,Long> scopes,List<GeoBucket> locations) { }
     public record BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy) { }
     public record AuthCorrelationPolicy(String mode,String definitionVersion,long version) { }
+    public record AccountIdentity(String id,String username) { }
+    public record AccountContext(List<AccountIdentity> accounts,String provenance,String sourceStatus,boolean hasMore) { }
     public record TargetReference(String index,String id) { }
     public record TargetContext(String displayName,List<String> addresses,String provenance,List<TargetReference> evidenceRefs) { }
-    public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt,TargetContext targetContext) {
+    public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt,TargetContext targetContext,AccountContext accountContext) {
+        public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt,TargetContext targetContext){this(incident,observed,sourceStatus,firstObservedAt,targetContext,null);}
         public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt){this(incident,observed,sourceStatus,firstObservedAt,null);}
         public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus){this(incident,observed,sourceStatus,null,null);}
     }
@@ -19,7 +22,9 @@ public final class SiemModels {
     public record ObservedValue(String value,String index,String id) { }
     public record ObservedGroup(List<ObservedValue> values,boolean hasMore) { }
     public record InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,
-            Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt,TargetContext targetContext) {
+            Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt,TargetContext targetContext,AccountContext accountContext) {
+        public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,
+                String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt,TargetContext targetContext){this(incident,observed,workflowContext,sourceStatus,from,to,containment,firstObservedAt,targetContext,null);}
         public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,
                 String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt){this(incident,observed,workflowContext,sourceStatus,from,to,containment,firstObservedAt,null);}
         public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,

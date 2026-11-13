@@ -951,11 +951,11 @@ public class DashboardController {
         table.getColumns().add(column("Tình huống",200,item->{var view=queueSummaries.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         table.getColumns().add(column("Nguồn",150,item->queueValue(item,"source.ip",item.sourceIp()==null?"Không ghi nhận":item.sourceIp())));
         table.getColumns().add(column("Đích / server",245,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.target(view==null?null:view.targetContext());}));
-        table.getColumns().add(column("Tài khoản",140,item->queueValue(item,"user.name",queueValue(item,"user.id",item.targetUserId()==null?"Chưa đăng nhập":item.targetUserId()))));
+        table.getColumns().add(column("Tài khoản",200,item->queueValue(item,"user.name",queueValue(item,"user.id",item.targetUserId()==null?IncidentPresentation.accountContext(queueSummaries.get(item.id())==null?null:queueSummaries.get(item.id()).accountContext()):item.targetUserId()))));
         table.getColumns().add(column("Trạng thái",115,item->switch(item.status()){case "NEW"->"Mới";case "IN_PROGRESS"->"Đang xử lý";case "CLOSED"->"Đã đóng";default->item.status();}));
         table.getColumns().add(column("Người nhận",195,IncidentPresentation::assignee));
         table.getColumns().add(2,column("Thời gian · UTC+7",220,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
-        double[] minimumWidths={85,180,220,150,245,110,105,195};
+        double[] minimumWidths={85,180,220,150,245,170,105,195};
         for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
         table.setFixedCellSize(52);
         table.setRowFactory(t->{
@@ -1106,6 +1106,9 @@ public class DashboardController {
                 accounts.setText("Tài khoản liên quan (workflow): "+safe(incident.targetUserId())+"\nPrincipal / session: chưa có bằng chứng quan sát");
                 signal.setText("Rule: "+safe(incident.ruleId()));
             }
+            if(view.accountContext()!=null && view.accountContext().accounts()!=null && !view.accountContext().accounts().isEmpty())
+                accounts.setText(accounts.getText()+"\nTài khoản đã xác thực cùng IP / khoảng thời gian: "+IncidentPresentation.accountContext(view.accountContext())
+                    +"\nThông tin liên quan; không xác định chủ thể của từng request 404 hoặc làm mục tiêu xử lý tài khoản.");
             network.setText(sourceText+"\nĐích / server: "+IncidentPresentation.target(view.targetContext()));
             network.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));accounts.setTooltip(new javafx.scene.control.Tooltip(observedDetails(view)));
             evidenceState.setText(switch(view.sourceStatus()){case "NO_DETECTION_LOG"->"Không có log liên kết trực tiếp; thời gian phía trên là mốc phát hiện của ca.";case "AVAILABLE"->"Bằng chứng ELK trực tiếp · summary toàn phạm vi ca";default->"Trạng thái bằng chứng: "+view.sourceStatus();});
@@ -1159,7 +1162,7 @@ public class DashboardController {
             }));
         });isolate.setDisable(!accountActionsEnabled);duration.setDisable(!accountActionsEnabled);
         responseOptions.getChildren().add(new javafx.scene.layout.FlowPane(8,8,revokeSessions,duration,isolate));
-        if(!verifiedTarget)responseOptions.getChildren().add(stateLabel("Chưa đăng nhập hoặc chưa có tài khoản được xác minh từ log; chưa thể thu hồi phiên hay khóa tài khoản.","muted"));
+        if(!verifiedTarget)responseOptions.getChildren().add(stateLabel("Ca chưa có tài khoản đích được liên kết trực tiếp; tài khoản cùng IP chỉ là thông tin liên quan.","muted"));
         else if(!accountActionsEnabled)responseOptions.getChildren().add(stateLabel("Nhận ca trước khi thao tác tài khoản. Backend kiểm tra bằng chứng trực tiếp và chỉ cho phép xử lý tài khoản khách hàng.","muted"));
         VBox containment=new VBox(8,stateLabel("Đang tải trạng thái cô lập…","muted"));responseOptions.getChildren().add(containment);
         long actionGeneration=detailGeneration;
