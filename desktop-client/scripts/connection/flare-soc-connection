@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+profile=${FLARE_SOC_AWS_PROFILE:-flare-lab}
+region=${AWS_REGION:-ap-southeast-1}
+origin=${FLARE_SOC_SERVER_ORIGIN:-https://soc.flarefitness.site:18443}
+[[ "$profile" =~ ^[A-Za-z0-9_-]+$ && "$region" =~ ^[a-z0-9-]+$ && "$origin" == 'https://soc.flarefitness.site:18443' ]] || { echo CONFIGURATION_ERROR; exit 2; }
+probe() { curl --noproxy '*' --connect-timeout 2 --max-time 4 --silent --fail --output /dev/null "$origin/api/auth/csrf" 2>/dev/null; }
+diagnose() {
+  if probe; then echo READY; return; fi
+  local evidence
+  evidence=$(mktemp)
+  if AWS_MAX_ATTEMPTS=1 aws --cli-connect-timeout 3 --cli-read-timeout 4 sts get-caller-identity --profile "$profile" --region "$region" --output json > /dev/null 2>"$evidence"; then
+    rm -f "$evidence"; echo TUNNEL_DOWN
+  else
+    if rg -qi 'expired|reauthenticate|aws login|sso.*login' "$evidence" 2>/dev/null || grep -Eqi 'expired|reauthenticate|aws login|sso.*login' "$evidence"; then echo AWS_AUTH_EXPIRED; else echo AWS_AUTH_ERROR; fi
+    rm -f "$evidence"
+  fi
+}
+case "${1:---diagnose}" in
+ --diagnose) diagnose ;;
+ --connect)
+   state=$(diagnose)
+   if [[ "$state" == READY ]]; then echo READY; exit 0; fi
+   if [[ "$state" != TUNNEL_DOWN ]]; then echo "$state"; exit 3; fi
+   systemctl --user start flare-soc-tunnel.service
+   deadline=$((SECONDS + 12))
+   while (( SECONDS < deadline )); do if probe; then echo READY; exit 0; fi; sleep 1; done
+   echo TUNNEL_DOWN; exit 4 ;;
+ *) echo USAGE_ERROR; exit 2 ;;
+esac

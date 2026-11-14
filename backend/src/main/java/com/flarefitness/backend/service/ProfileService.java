@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProfileService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.flarefitness.backend.security.AuthSessionRegistry sessionRegistry;
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ProfileService.class);
 
     private final UserRepository userRepository;
@@ -205,7 +206,7 @@ public class ProfileService {
         user.setPassword(encodedPassword);
         user.setAuthVersion((user.getAuthVersion() == null ? 0L : user.getAuthVersion()) + 1L);
         userRepository.save(user);
-        redisTokenStore.revokeAll(user.getUsername());
+        if(sessionRegistry!=null)sessionRegistry.revokePrevious(user,"PASSWORD_CHANGE");else redisTokenStore.revokeAll(user.getUsername());
         auditLogService.success("ACCOUNT_PASSWORD_CHANGE", user.getId(), user.getId(), "USER", user.getId());
         securityEventService.recordDomainAction("PASSWORD_CHANGE", user.getId(), user.getId());
     }

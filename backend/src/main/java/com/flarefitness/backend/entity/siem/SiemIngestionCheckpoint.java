@@ -10,6 +10,9 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "siem_ingestion_checkpoint")
 public class SiemIngestionCheckpoint {
+    @Column(name="scan_until") @UtcDateTime private LocalDateTime scanUntil;
+    public LocalDateTime getScanUntil(){return scanUntil;}
+    public void setScanUntil(LocalDateTime value){scanUntil=value;}
     @Id
     @Column(name = "id", nullable = false, length = 64)
     private String id;

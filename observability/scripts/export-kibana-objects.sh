@@ -5,6 +5,8 @@ ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 SECRETS_DIR=${OBSERVABILITY_SECRETS_DIR:-"${ROOT_DIR}/.secrets/observability"}
 PASSWORD_FILE="${SECRETS_DIR}/monitor/elasticsearch.password"
 KIBANA_URL=${KIBANA_URL:-http://127.0.0.1:5601}
+SPACE_ID=${KIBANA_SPACE_ID:-flare-lab}
+[[ "$SPACE_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 2
 RUNTIME_DIR="${ROOT_DIR}/observability/runtime"
 OUTPUT=${1:-"${RUNTIME_DIR}/kibana-9.4.2-export.ndjson"}
 
@@ -82,7 +84,7 @@ curl --fail --silent --show-error --connect-timeout 5 --max-time 120 \
   --config <(printf 'user = "elastic:%s"\n' "$password") \
   -H 'kbn-xsrf: flare-local-elk' -H 'Content-Type: application/json' -X POST \
   --data-binary '{"objects":[{"type":"dashboard","id":"flare-overview"},{"type":"dashboard","id":"flare-geoip"},{"type":"dashboard","id":"flare-security"}],"includeReferencesDeep":true,"excludeExportDetails":false}' \
-  "${KIBANA_URL}/s/flare-lab/api/saved_objects/_export" >"$tmp"
+  "${KIBANA_URL}/s/${SPACE_ID}/api/saved_objects/_export" >"$tmp"
 jq -s -e 'length > 0 and all(.[]; type == "object")' "$tmp" >/dev/null || {
   printf 'Kibana saved-object export is empty or malformed.\n' >&2
   exit 1

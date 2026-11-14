@@ -289,6 +289,7 @@ public class SiemIncidentService {
                 }
                 requireTransitionReason(reason);
                 incident.setStatus(IncidentStatus.NEW);
+                incident.setClosedAt(null);
                 incident.setAssigneeUserId(null);
             }
             case CLOSE -> {
@@ -299,6 +300,7 @@ public class SiemIncidentService {
                 requireTransitionReason(reason);
                 requireClosePermission(incident, authority, request.conclusion());
                 incident.setStatus(IncidentStatus.CLOSED);
+                incident.setClosedAt(LocalDateTime.now(ZoneOffset.UTC));
                 incident.setConclusion(request.conclusion());
             }
             case REOPEN -> {
@@ -307,6 +309,7 @@ public class SiemIncidentService {
                 }
                 requireTransitionReason(reason);
                 incident.setStatus(IncidentStatus.NEW);
+                incident.setClosedAt(null);
                 incident.setAssigneeUserId(null);
                 incident.setConclusion(IncidentConclusion.UNREVIEWED);
             }

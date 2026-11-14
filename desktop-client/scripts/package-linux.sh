@@ -55,6 +55,11 @@ jpackage \
   --main-jar flare-security-monitor-0.1.0-SNAPSHOT.jar \
   --main-class com.flarefitness.monitor.Launcher
 
+for helper in "$ROOT_DIR"/scripts/connection/*; do
+  install -m 0755 "$helper" "$output_root/FlareSecurityMonitor/bin/$(basename -- "$helper")"
+done
+install -m 0755 "$ROOT_DIR/scripts/install-soc-tunnel.sh" "$output_root/FlareSecurityMonitor/bin/install-soc-tunnel"
+
 archive="$output_root/FlareSecurityMonitor-linux.tar.gz"
 tar -C "$output_root" -czf "$archive" FlareSecurityMonitor
 (

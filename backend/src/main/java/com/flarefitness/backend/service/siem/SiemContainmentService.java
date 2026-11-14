@@ -37,6 +37,8 @@ public class SiemContainmentService {
     private final RedisTokenStore tokens;
     private final AuditLogService audit;
     private final SiemWorkspaceService workspace;
+    @org.springframework.beans.factory.annotation.Autowired private com.flarefitness.backend.security.AuthSessionRegistry sessions;
+    @org.springframework.beans.factory.annotation.Autowired private SiemV2EvidenceService snapshots;
     public SiemContainmentService(JdbcTemplate jdbc, SiemIncidentRepository incidents, UserRepository users,
                                   RedisTokenStore tokens, AuditLogService audit,SiemWorkspaceService workspace) {
         this.jdbc=jdbc; this.incidents=incidents; this.users=users; this.tokens=tokens; this.audit=audit;this.workspace=workspace;
@@ -92,6 +94,7 @@ public class SiemContainmentService {
         if (target.getId().equals(actor.getId()) || !"ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(target.getRole())))
             throw new AccessDeniedException("Only customer accounts may be isolated.");
         if (target.isSocIsolationActive()) throw new ConflictException("Customer already isolated.");
+        snapshots.responseAccount(id,resolved.id(),resolved.eventId());
         LocalDateTime now=LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS), until=minutes==null ? null : now.plusMinutes(minutes);
         target.setSocIsolated(true); target.setSocIsolatedUntil(until);
         target.setAuthVersion((target.getAuthVersion()==null ? 0 : target.getAuthVersion()) + 1);
@@ -105,11 +108,7 @@ public class SiemContainmentService {
                 minutes==null ? "UNTIL_REVOKED" : "TEMPORARY",until,now,resolved.eventId());
         incident.setUpdatedAt(now); incidents.saveAndFlush(incident);
         history(id,actor,"ACCOUNT_ISOLATED",request.reason()+" · account "+target.getUsername(),"APPLIED");
-        // DB auth_version invalidates old tokens even if Redis is unavailable after commit.
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override public void afterCommit() { try { tokens.revokeAll(target.getUsername()); }
-                catch (RuntimeException ignored) { /* DB version remains authoritative. */ } }
-        });
+        sessions.revokePrevious(target,request.reason().trim());
         return query("SELECT * FROM siem_containment_actions WHERE id=?",actionId).getFirst();
     }
     @Transactional

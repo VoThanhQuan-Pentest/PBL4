@@ -40,12 +40,12 @@ class SiemAccountContextServiceTest {
         assertThat(result.accounts()).extracting(SiemAccountContextService.Account::username).containsExactly("ai_demo01","ai_demo02");
         assertThat(result.provenance()).isEqualTo("RELATED_IP_TIME");assertThat(result.hasMore()).isFalse();
     }
-    @Test void noAuthenticatedActorIsNotAnAssertionThatTheRequestWasAnonymous(){
+    @Test void explicitlyObservedGuestRequestsHaveNoResponseAccount(){
         rows(new Row(null,"171.254.189.82",at));
         var result=service.batch(Map.of("case",scope("171.254.189.82",false))).get("case");
-        assertThat(result.accounts()).isEmpty();assertThat(result.sourceStatus()).isEqualTo("NO_AUTHENTICATED_EVENT");verifyNoInteractions(users);
+        assertThat(result.accounts()).isEmpty();assertThat(result.sourceStatus()).isEqualTo("GUEST");verifyNoInteractions(users);
         var parameters=org.mockito.ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).query(contains("actor_user_id IS NOT NULL"),any(RowMapper.class),parameters.capture());
+        verify(jdbc).query(contains("event_type='HTTP_REQUEST'"),any(RowMapper.class),parameters.capture());
         assertThat(parameters.getValue()).containsExactly("171.254.189.82","2026-11-13 07:47:00.000000","2026-11-13 07:52:00.000000");
     }
     @Test void fixturesNeverBorrowRealIdentitiesAndUnavailableDataRemainsUnknown(){

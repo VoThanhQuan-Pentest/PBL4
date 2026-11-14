@@ -4,7 +4,15 @@ set -Eeuo pipefail
 [ "$#" -eq 1 ] || { printf 'Usage: %s APPLICATION_IMAGE\n' "$0" >&2; exit 2; }
 binary="$1/bin/FlareSecurityMonitor"
 [ -x "$binary" ] || { printf 'Packaged executable is missing.\n' >&2; exit 2; }
-command -v xdotool >/dev/null
+if command -v xdotool >/dev/null; then
+  window_visible() { xdotool search --onlyvisible --pid "$app_pid" --name 'Flare' >/dev/null 2>&1; }
+elif command -v xwininfo >/dev/null; then
+  # In a dedicated xvfb-run display only the candidate is started. Keep the packaged executable smoke usable without xdotool.
+  window_visible() { xwininfo -root -tree 2>/dev/null | grep -Eq '"Flare Security Monitor"'; }
+else
+  printf 'xdotool or xwininfo is required for the packaged window check.\n' >&2
+  exit 1
+fi
 smoke_dir=$(mktemp -d)
 app_pid=''
 cleanup() {
@@ -24,7 +32,7 @@ app_pid=$!
 shown=false
 for ((attempt=0; attempt<30; attempt++)); do
   kill -0 "$app_pid" 2>/dev/null || { printf 'Application exited before showing login.\n' >&2; exit 1; }
-  if xdotool search --onlyvisible --pid "$app_pid" --name 'Flare' >/dev/null 2>&1; then
+  if window_visible; then
     shown=true
     break
   fi

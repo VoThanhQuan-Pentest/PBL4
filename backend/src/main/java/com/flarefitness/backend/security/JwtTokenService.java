@@ -69,6 +69,8 @@ public class JwtTokenService {
     /** Claim provenance only: this does not authenticate or allowlist the session. */
     public Instant verifiedIssuedAt(String token) {return extractClaims(token).getIssuedAt().toInstant();}
 
+    public Instant verifiedExpiresAt(String token){return extractClaims(token).getExpiration().toInstant();}
+
     public long getExpirationSeconds() {
         return expirationSeconds;
     }

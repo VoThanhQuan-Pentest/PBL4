@@ -1,0 +1,6 @@
+# Add to the resolved Web release Compose list. Defaults keep response enforcement off for shadow rollout.
+services:
+  app:
+    environment:
+      SOC_V2_SESSIONS_OBSERVE_ENABLED: "${SOC_V2_SESSIONS_OBSERVE_ENABLED:-false}"
+      SOC_V2_SESSIONS_ENFORCE_ENABLED: "${SOC_V2_SESSIONS_ENFORCE_ENABLED:-false}"

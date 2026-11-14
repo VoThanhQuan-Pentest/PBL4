@@ -32,8 +32,25 @@ public class SiemApiClient {
     private final ObjectMapper objectMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .setNodeFactory(com.fasterxml.jackson.databind.node.JsonNodeFactory.withExactBigDecimals(true));
+    private final com.flarefitness.monitor.state.PendingResponses pending=new com.flarefitness.monitor.state.PendingResponses();
+    private volatile boolean v2Available;
+    public void operator(String id){pending.scope(baseUri.toString(),id);}
+    public List<String> pendingResponses(){return pending.ids();}
+    public void acknowledgeResponse(String id){pending.acknowledge(id);}
+    public CompletableFuture<JsonNode> v2Read(String path){return get(v2Path(path),JsonNode.class).thenApply(data->{validateV2(path,data);if(path.equals("/pipeline-health"))v2Available=true;return data;}).whenComplete((data,failure)->{if(path.equals("/pipeline-health")&&failure!=null){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();if(cause instanceof SiemApiException error&&error.getStatusCode()==404)v2Available=false;}});}
+    private void validateV2(String path,JsonNode data){
+        boolean array=path.equals("/rules")||path.matches("/rules/[^/]+/(revisions|jobs)");
+        if(data==null||array&&!data.isArray()||!array&&!data.isObject())throw new IllegalStateException("SOC response has an unexpected shape.");
+        if(path.equals("/pipeline-health")&&!data.path("state").isTextual())throw new IllegalStateException("SOC diagnostics are incomplete.");
+        if(path.contains("/sessions?")&&!data.path("content").isArray())throw new IllegalStateException("Session response is incomplete.");
+        if(path.startsWith("/groups?")&&!data.path("content").isArray())throw new IllegalStateException("Group response is incomplete.");
+        if(path.startsWith("/operations/")&&(!data.path("state").isTextual()||!path.substring("/operations/".length()).equals(data.path("request_id").asText())))throw new IllegalStateException("Operation response identity mismatch.");
+    }
+    public CompletableFuture<JsonNode> v2Write(String path,Object body){return post(v2Path(path),body,JsonNode.class);}
+    private String v2Path(String path){if(!path.startsWith("/")||path.contains("..")||path.startsWith("//"))throw new IllegalArgumentException("Invalid SOC path");return "/api/siem/v2"+path;}
     private volatile String csrfToken;
     private Runnable onSessionExpired=()->{};
     public void setOnSessionExpired(Runnable callback) { onSessionExpired=callback; }
@@ -235,6 +252,7 @@ public class SiemApiClient {
         body.put("reason", reason);
         body.put("duration_minutes", minutes);
         body.put("incident_id", blankToNull(incidentId));
+        if(v2Available){body.put("request_id",UUID.randomUUID().toString());return post("/api/siem/v2/ip-blocks",body,SiemModels.IpBlock.class);}
         return post("/api/siem/ip-blocks", body, SiemModels.IpBlock.class);
     }
 
@@ -421,8 +439,16 @@ public class SiemApiClient {
     }
 
     private <T> CompletableFuture<T> write(String method, String path, Object body, Class<T> type) {
-        return refreshCsrf().thenCompose(ignored -> raw(method, path, json(body), true))
-                .thenApply(response -> read(response.body(), type));
+        JsonNode node=objectMapper.valueToTree(body);String operationKey=null;
+        if(path.startsWith("/api/siem/")&&node.isObject()&&node.has("request_id")){
+            operationKey=pending.key(path,node);((com.fasterxml.jackson.databind.node.ObjectNode)node).put("request_id",pending.begin(operationKey));
+        }
+        final String key=operationKey;final String operationId=node.path("request_id").asText();String encoded=json(node);
+        return refreshCsrf().thenCompose(ignored -> raw(method,path,encoded,true)).thenApply(response->read(response.body(),type)).whenComplete((value,failure)->{
+            if(key==null)return;
+            if(failure==null)pending.complete(key,operationId);
+            else{Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();if(cause instanceof SiemApiException apiError&&apiError.getStatusCode()>=400&&apiError.getStatusCode()<500&&apiError.getStatusCode()!=409)pending.complete(key,operationId);}
+        });
     }
 
     private CompletableFuture<HttpResponse<String>> raw(String method, String path, String body, boolean csrf) {
@@ -474,7 +500,9 @@ public class SiemApiClient {
 
     private <T> T read(String body, Class<T> type) {
         try {
-            return objectMapper.readValue(body, type);
+            T value=objectMapper.readValue(body,type);
+            if(value==null || value instanceof SiemModels.LoginResponse login&&(login.user()==null||login.user().id()==null)||value instanceof SiemModels.IncidentDetail detail&&detail.incident()==null)throw new IllegalStateException("Required response fields are missing.");
+            return value;
         } catch (Exception exception) {
             throw new IllegalStateException("Cannot decode server response", exception);
         }
@@ -482,7 +510,9 @@ public class SiemApiClient {
 
     private <T> T read(String body, TypeReference<T> type) {
         try {
-            return objectMapper.readValue(body, type);
+            T value=objectMapper.readValue(body,type);
+            if(value==null || value instanceof SiemModels.LoginResponse login&&(login.user()==null||login.user().id()==null)||value instanceof SiemModels.IncidentDetail detail&&detail.incident()==null)throw new IllegalStateException("Required response fields are missing.");
+            return value;
         } catch (Exception exception) {
             throw new IllegalStateException("Cannot decode server response", exception);
         }

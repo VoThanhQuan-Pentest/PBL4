@@ -421,3 +421,23 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.budget_email]
   }
 }
+
+resource "aws_vpc_security_group_ingress_rule" "soc_rule_control" {
+  count                        = var.enable_soc_rule_publisher ? 1 : 0
+  security_group_id            = aws_security_group.monitor.id
+  referenced_security_group_id = aws_security_group.web.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5643
+  to_port                      = 5643
+  description                  = "Web-only mTLS SOC rule control"
+}
+
+resource "aws_vpc_security_group_egress_rule" "soc_rule_control" {
+  count             = var.enable_soc_rule_publisher ? 1 : 0
+  security_group_id = aws_security_group.web.id
+  cidr_ipv4         = "${local.monitor_private_ip}/32"
+  ip_protocol       = "tcp"
+  from_port         = 5643
+  to_port           = 5643
+  description       = "Private mTLS SOC rule control"
+}

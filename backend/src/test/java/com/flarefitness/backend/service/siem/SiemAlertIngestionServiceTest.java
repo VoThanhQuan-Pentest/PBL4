@@ -28,12 +28,16 @@ class SiemAlertIngestionServiceTest {
     @Mock private SiemIncidentHistoryRepository history;
     @Mock private SiemTestWindowRepository windows;
     @Mock private SiemIngestionCheckpointRepository checkpoints;
+    @Mock private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Mock private SiemV2EvidenceService snapshots;
     private SiemAlertIngestionService service;
 
     @BeforeEach
     void setUp() {
         service = new SiemAlertIngestionService(
                 incidents, alerts, history, windows, checkpoints, new SiemClassificationEngine());
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"jdbc",jdbc);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"snapshots",snapshots);
     }
 
     @Test

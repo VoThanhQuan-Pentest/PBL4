@@ -1,0 +1,25 @@
+# Isolated test-only project: random loopback ports, no production paths or external volumes.
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2@sha256:857f6e8e25cdabf6e8225eaaf67fd8e0729bbd214731e4e117503f7f4b11636c
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.authc.api_key.enabled: "true"
+      ELASTIC_PASSWORD: isolated-soc-v2-fixture-password
+      ES_JAVA_OPTS: -Xms768m -Xmx768m
+    mem_limit: 1800m
+    ports: ["127.0.0.1::9200"]
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.4.2@sha256:862c968ad7dc3d4e51af83fa30b25c0556b235f54f5a8917284eab7cf322381f
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      ELASTICSEARCH_USERNAME: kibana_system
+      ELASTICSEARCH_PASSWORD: isolated-soc-v2-kibana-password
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: isolated-fixture-encryption-key-32-characters
+      XPACK_SECURITY_ENCRYPTIONKEY: isolated-fixture-security-key-32-characters
+      XPACK_REPORTING_ENCRYPTIONKEY: isolated-fixture-reporting-key-32-characters
+      NODE_OPTIONS: --max-old-space-size=768
+      TELEMETRY_ENABLED: "false"
+    mem_limit: 1400m
+    ports: ["127.0.0.1::5601"]

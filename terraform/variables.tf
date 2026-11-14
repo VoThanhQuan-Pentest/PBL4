@@ -128,3 +128,9 @@ variable "monthly_budget_usd" {
     error_message = "monthly_budget_usd must be positive and must not exceed the agreed USD 40 account budget."
   }
 }
+
+variable "enable_soc_rule_publisher" {
+  description = "Allow the Web SG to reach the private mTLS rule-control endpoint; no public Kibana exposure."
+  type        = bool
+  default     = false
+}

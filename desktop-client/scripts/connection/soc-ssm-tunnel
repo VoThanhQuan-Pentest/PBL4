@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export AWS_PROFILE=${FLARE_SOC_AWS_PROFILE:-flare-lab}
+export AWS_REGION=${AWS_REGION:-ap-southeast-1}
+export PATH="$HOME/.local/lib/flare-demo/ssm:$PATH"
+config="$HOME/.config/flare-demo/ssh-v43.config"
+socket="$HOME/.config/flare-demo/web-ssm-v43.sock"
+[[ "$AWS_PROFILE" =~ ^[A-Za-z0-9_-]+$ && "$AWS_REGION" =~ ^[a-z0-9-]+$ ]] || exit 2
+if [[ -S "$socket" ]]; then
+  if ssh -F "$config" -S "$socket" -O check ubuntu@flare-web >/dev/null 2>&1; then exit 75; fi
+  if [[ -n "$(ss -H -ltn 'sport = :18443')" ]]; then exit 75; fi
+  [[ "$(stat -c %u "$socket")" == "$(id -u)" ]] || exit 75
+  rm -- "$socket"
+fi
+exec ssh -F "$config" -NT -M -S "$socket" -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:18443:127.0.0.1:8089 ubuntu@flare-web

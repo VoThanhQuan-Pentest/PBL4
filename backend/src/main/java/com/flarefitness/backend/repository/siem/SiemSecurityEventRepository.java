@@ -38,6 +38,9 @@ public interface SiemSecurityEventRepository extends JpaRepository<SiemSecurityE
                   JOIN siem_incidents i ON i.id=af.incident_id AND i.status<>'CLOSED'
                   WHERE afe.event_id=siem_security_events.id
               )
+              AND NOT EXISTS (SELECT 1 FROM siem_evidence_pins p WHERE p.event_id=siem_security_events.id)
+              AND NOT EXISTS (SELECT 1 FROM siem_response_actions r WHERE r.verified_event_id=siem_security_events.id)
+              AND NOT EXISTS (SELECT 1 FROM siem_containment_actions c WHERE c.verified_event_id=siem_security_events.id)
               AND NOT EXISTS (
                   SELECT 1 FROM sensitive_action_confirmations sac
                   WHERE sac.observed_attempt_id=siem_security_events.id AND sac.state='PENDING'

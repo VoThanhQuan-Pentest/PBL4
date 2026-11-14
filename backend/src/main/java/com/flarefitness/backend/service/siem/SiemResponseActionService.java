@@ -40,6 +40,8 @@ public class SiemResponseActionService {
     private final RedisTokenStore tokenStore;
     private final AuditLogService auditLogService;
     private final SiemWorkspaceService workspace;
+    @org.springframework.beans.factory.annotation.Autowired private com.flarefitness.backend.security.AuthSessionRegistry sessions;
+    @org.springframework.beans.factory.annotation.Autowired private SiemV2EvidenceService snapshots;
 
     public SiemResponseActionService(SiemIncidentRepository incidentRepository,
                                      SiemResponseActionRepository actionRepository,
@@ -94,6 +96,7 @@ public class SiemResponseActionService {
             throw new AccessDeniedException("Chi duoc thu hoi phien tai khoan khach hang.");
         }
 
+        snapshots.responseAccount(incidentId,resolved.id(),resolved.eventId());
         long previousVersion = target.getAuthVersion() == null ? 0L : target.getAuthVersion();
         long nextVersion = previousVersion + 1;
         target.setAuthVersion(nextVersion);
@@ -131,18 +134,7 @@ public class SiemResponseActionService {
                 "SIEM_INCIDENT", incidentId);
 
         incident.setUpdatedAt(now);incidentRepository.saveAndFlush(incident);
-        String username = target.getUsername();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    tokenStore.revokeAll(username);
-                } catch (RuntimeException exception) {
-                    LOGGER.warn("Redis session cleanup failed for customerId={} exceptionType={}",
-                            target.getId(), exception.getClass().getSimpleName());
-                }
-            }
-        });
+        sessions.revokePrevious(target,request.reason().trim());
         return toResponse(action);
     }
 

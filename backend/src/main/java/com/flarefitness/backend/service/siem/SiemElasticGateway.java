@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
@@ -334,6 +335,9 @@ public class SiemElasticGateway {
     }
 
     public AlertPage fetchAlertPage(String pitId, LocalDateTime since, List<Object> searchAfter, int size) {
+        return fetchAlertPage(pitId,since,LocalDateTime.now(ZoneOffset.UTC),searchAfter,size);
+    }
+    public AlertPage fetchAlertPage(String pitId,LocalDateTime since,LocalDateTime until,List<Object> searchAfter,int size) {
         try {
             var body = objectMapper.createObjectNode();
             body.put("size", Math.max(1, Math.min(500, size)));
@@ -344,7 +348,7 @@ public class SiemElasticGateway {
             body.set("query", objectMapper.valueToTree(Map.of(
                     "range", Map.of("@timestamp", Map.of(
                             "gte", since.toInstant(ZoneOffset.UTC).toString(),
-                            "lte", "now")))));
+                            "lte", until.toInstant(ZoneOffset.UTC).toString())))));
             if (searchAfter != null && !searchAfter.isEmpty()) {
                 body.set("search_after", objectMapper.valueToTree(searchAfter));
             }
@@ -505,7 +509,7 @@ public class SiemElasticGateway {
                 serviceId,
                 sourceIps,
                 firstText(source, "/kibana/alert/severity", "/event/severity"),
-                firstText(source, "/kibana/alert/rule/name", "/message"));
+                firstText(source, "/kibana/alert/rule/name", "/message"), detectionContext(source));
     }
 
     public record ElasticAlert(
@@ -516,8 +520,16 @@ public class SiemElasticGateway {
             String serviceId,
             List<String> sourceIps,
             String severity,
-            String title
+            String title, Map<String,Object> detectionContext
     ) {
+        public ElasticAlert(String id,String index,String timestamp,String ruleId,String serviceId,List<String> sourceIps,String severity,String title){this(id,index,timestamp,ruleId,serviceId,sourceIps,severity,title,Map.of());}
+    }
+    private Map<String,Object> detectionContext(JsonNode source){
+        Map<String,Object> context=new LinkedHashMap<>();
+        for(var entry:Map.of("revision","/kibana/alert/rule/revision","type","/kibana/alert/rule/type","window","/kibana/alert/rule/parameters/from","interval","/kibana/alert/rule/parameters/interval","threshold","/kibana/alert/rule/parameters/threshold/value","observed_count","/kibana/alert/threshold_result/count","source_event_at","/kibana/alert/original_time").entrySet()){
+            var value=field(source,entry.getValue());if(value.isValueNode()&&!value.isNull()){String text=value.asText();context.put(entry.getKey(),text.substring(0,Math.min(255,text.length())));}
+        }
+        return Map.copyOf(context);
     }
 
     public record AlertPage(List<ElasticAlert> alerts, List<Object> nextSort) {

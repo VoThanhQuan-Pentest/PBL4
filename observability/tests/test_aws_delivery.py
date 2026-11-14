@@ -205,8 +205,8 @@ class AwsDeliveryTest(unittest.TestCase):
                 if path == '/api/siem/status':
                     return {'enabled': True, 'elasticsearch_available': True}
                 if path == '/api/siem/prevention/status':
-                    return {'gateway_state': 'APPLIED', 'active_signatures': 1,
-                            'ipinfo_state': 'CONFIGURED', 'abuse_ip_db_state': 'CONFIGURED'}
+                    return {'gateway_state': 'APPLIED', 'active_signatures': 0,
+                            'ipinfo_state': 'NOT_CONFIGURED', 'abuse_ip_db_state': 'NOT_CONFIGURED'}
                 if path.startswith('/api/siem/ip-intelligence'):
                     return [{'provider': provider, 'status': 'FRESH', 'data_provenance': 'REAL',
                              'observed_at': 'fixture'} for provider in ('IPINFO', 'ABUSEIPDB')]

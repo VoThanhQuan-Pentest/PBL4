@@ -125,7 +125,7 @@ public class AuthService {
         }
 
         ipRateLimitService.recordSuccessfulLogin(ipAddress, username);
-        LoginResponse response = issueLoginResponse(user);
+        LoginResponse response = issueLoginResponse(user,request.password());
         auditLogService.success("AUTH_LOGIN", user.getId(), user.getId(), "USER", user.getId());
         if (securityEventService.isSessionContextEnabled()) {
             try {
@@ -191,11 +191,13 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(requestEmail)
                 .orElseThrow(() -> new BadRequestException("Thong tin khoi phuc khong dung."));
         passwordResetTokenStore.consume(requestEmail, request.resetToken());
+        if(sessionRegistry!=null)user=sessionRegistry.lockUser(user.getId());
+        if(user.getEmail()==null||!requestEmail.equalsIgnoreCase(user.getEmail()))throw new BadRequestException("Recovery account changed; request a new reset token.");
         user.setPassword(passwordEncoder.encode(request.newPassword()));
         user.setAuthVersion((user.getAuthVersion() == null ? 0L : user.getAuthVersion()) + 1L);
         userRepository.save(user);
         userRepository.markPasswordResetCompleted(user.getId());
-        redisTokenStore.revokeAll(user.getUsername());
+        if(sessionRegistry!=null)sessionRegistry.revokePrevious(user,"PASSWORD_RESET");else redisTokenStore.revokeAll(user.getUsername());
         auditLogService.success("ACCOUNT_PASSWORD_RESET", user.getId(), user.getId(), "USER", user.getId());
         securityEventService.recordDomainAction("PASSWORD_RESET", null, user.getId());
     }
@@ -275,12 +277,12 @@ public class AuthService {
     private com.flarefitness.backend.service.siem.SiemSessionRevocationEvidence sessionRevocationEvidence;
 
     public void logout(String token) {
-        redisTokenStore.revoke(token);
+        if(sessionRegistry!=null)sessionRegistry.logout(token);else redisTokenStore.revoke(token);
         if(sessionRevocationEvidence!=null)try{sessionRevocationEvidence.record(token,false);}catch(RuntimeException telemetryFailure){LOGGER.warn("Session revoke evidence unavailable; authentication remains revoked.");}
     }
 
     public void logoutAll(String username) {
-        redisTokenStore.revokeAll(username);
+        if(sessionRegistry!=null)sessionRegistry.logoutAll(username);else redisTokenStore.revokeAll(username);
         if(sessionRevocationEvidence!=null&&org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes request){
             Object token=request.getRequest().getAttribute(com.flarefitness.backend.security.JwtAuthenticationFilter.CURRENT_TOKEN_REQUEST_ATTRIBUTE);
             if(token instanceof String value)try{sessionRevocationEvidence.record(value,true);}catch(RuntimeException telemetryFailure){LOGGER.warn("Session revoke-all evidence unavailable; authentication remains revoked.");}
@@ -348,7 +350,7 @@ public class AuthService {
             if (!passwordEncoder.matches(rawPassword, storedPassword)) {
                 return false;
             }
-            if (passwordEncoder.upgradeEncoding(storedPassword)) {
+            if (sessionRegistry==null && passwordEncoder.upgradeEncoding(storedPassword)) {
                 user.setPassword(passwordEncoder.encode(rawPassword));
                 userRepository.save(user);
             }
@@ -359,7 +361,12 @@ public class AuthService {
         }
     }
 
-    private LoginResponse issueLoginResponse(User user) {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.flarefitness.backend.security.AuthSessionRegistry sessionRegistry;
+
+    private LoginResponse issueLoginResponse(User user){return issueLoginResponse(user,null);}
+    private LoginResponse issueLoginResponse(User user,String rawPassword) {
+        if(sessionRegistry!=null){var issued=sessionRegistry.issue(user.getId(),user.getPassword(),locked->{if(rawPassword!=null&&passwordEncoder.upgradeEncoding(locked.getPassword())){locked.setPassword(passwordEncoder.encode(rawPassword));userRepository.save(locked);}});return new LoginResponse(issued.token(),jwtTokenService.getExpirationSeconds(),toCurrentUserResponse(issued.user()));}
         CurrentUserPrincipal principal = new CurrentUserPrincipal(user);
         String token = jwtTokenService.generateToken(principal);
         redisTokenStore.save(token, user.getUsername(), jwtTokenService.getExpirationSeconds());

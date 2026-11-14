@@ -109,7 +109,9 @@ public class SiemWorkspaceService {
             var targets=responseTargets(id);
             if(targets.accounts().size()!=1 || selected!=null && !selected.equals(targets.accounts().getFirst().id()))
                 throw new AccessDeniedException("No verified customer account for this incident.");
-            return new ResolvedAccount(targets.accounts().getFirst().id(),null);
+            String account=targets.accounts().getFirst().id();
+            var events=jdbc.query("SELECT e.id FROM siem_auth_findings f JOIN siem_auth_finding_events fe ON fe.finding_id=f.id JOIN siem_security_events e ON e.id=fe.event_id WHERE f.incident_id=? AND e.target_user_id=? ORDER BY e.event_timestamp DESC,e.id LIMIT 1",(r,n)->r.getString(1),id,account);
+            return new ResolvedAccount(account,events.isEmpty()?null:events.getFirst());
         }
         var targets=authenticatedAccounts(incident,selected);
         if(selected==null && targets.size()!=1)throw new BadRequestException(targets.isEmpty()?"No authenticated customer in this incident.":"Select the customer account in this incident.");

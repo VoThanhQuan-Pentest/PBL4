@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+image=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export FLARE_SOC_SERVER_ORIGIN=https://soc.flarefitness.site:18443
+export FLARE_SOC_CONNECTION_HELPER="$image/bin/flare-soc-connection"
+if ! "$FLARE_SOC_CONNECTION_HELPER" --connect; then
+  printf 'SOC connection is unavailable. If AWS login expired, run: aws login --profile flare-signin\n' >&2
+  # Open the app so the operator can inspect state; never silently log in or replay responses.
+fi
+exec "$image/bin/FlareSecurityMonitor"

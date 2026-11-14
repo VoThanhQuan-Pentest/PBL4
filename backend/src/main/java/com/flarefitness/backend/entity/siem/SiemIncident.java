@@ -14,6 +14,14 @@ import java.time.LocalDateTime;
 @Table(name = "siem_incidents")
 public class SiemIncident extends BaseEntity {
 
+    @Column(name="closed_at") @UtcDateTime private LocalDateTime closedAt;
+    public LocalDateTime getClosedAt(){return closedAt;}
+    public void setClosedAt(LocalDateTime value){closedAt=value;}
+    @Column(name="previous_incident_id",length=64)
+    private String previousIncidentId;
+    public String getPreviousIncidentId(){return previousIncidentId;}
+    public void setPreviousIncidentId(String value){previousIncidentId=value;}
+
     @Id
     @Column(name = "id", nullable = false, length = 64)
     private String id;

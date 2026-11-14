@@ -195,3 +195,5 @@
 .primary-button { -fx-background-color: #40C9B0; -fx-text-fill: #07171C; -fx-font-weight: 800; }
 .primary-button:hover { -fx-background-color: #68DDC7; }
 .investigation-header .reason-box { -fx-padding: 8; }
+
+.status-warning { -fx-background-color: #604b20; -fx-text-fill: #ffdb88; }

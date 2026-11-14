@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AdminService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.flarefitness.backend.security.AuthSessionRegistry sessionRegistry;
 
     private static final int LEGACY_LIST_LIMIT = 100;
     private static final String ROLE_ADMIN = "Quan tri vien";
@@ -126,6 +127,7 @@ public class AdminService {
     public AdminUserResponse updateUser(String id, AdminUserRequest request, Authentication authentication) {
         User user = userRepository.findActiveById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Khong tim thay tai khoan."));
+        if(sessionRegistry!=null)user=sessionRegistry.lockUser(user.getId());
         String previousUsername = user.getUsername();
         String previousRole = user.getRole();
         String previousStatus = user.getStatus();
@@ -172,8 +174,8 @@ public class AdminService {
                 || isInactiveStatus(status)
                 || !previousUsername.equalsIgnoreCase(user.getUsername())
                 || !String.valueOf(previousRole).equalsIgnoreCase(user.getRole())) {
-            redisTokenStore.revokeAll(previousUsername);
-            redisTokenStore.revokeAll(user.getUsername());
+            if(sessionRegistry!=null){sessionRegistry.revokePrevious(user,"ADMIN_ACCOUNT_UPDATE",previousUsername);if(!previousUsername.equalsIgnoreCase(user.getUsername()))sessionRegistry.revokePrevious(user,"ADMIN_ACCOUNT_UPDATE");}
+            else{redisTokenStore.revokeAll(previousUsername);redisTokenStore.revokeAll(user.getUsername());}
         }
         syncCustomerRecord(user, phoneNumber);
         auditLogService.success("ACCOUNT_UPDATE", currentAdminId, user.getId(), "USER", user.getId());
@@ -193,6 +195,7 @@ public class AdminService {
     public void deleteUser(String id, boolean deleteRelated, Authentication authentication) {
         User user = userRepository.findActiveById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Khong tim thay tai khoan."));
+        if(sessionRegistry!=null)user=sessionRegistry.lockUser(user.getId());
         String previousUsername = user.getUsername();
         if (user.getId().equals(currentAdmin(authentication).getId())) {
             throw new BadRequestException("Khong duoc xoa tai khoan dang dang nhap.");
@@ -205,8 +208,9 @@ public class AdminService {
         }
         user.setStatus(deleteRelated ? STATUS_DELETED_WITH_RELATED : STATUS_DELETED);
         user.setDeleted(true);
+        user.setAuthVersion((user.getAuthVersion()==null?0L:user.getAuthVersion())+1L);
         userRepository.save(user);
-        redisTokenStore.revokeAll(previousUsername);
+        if(sessionRegistry!=null)sessionRegistry.revokePrevious(user,"ADMIN_ACCOUNT_DELETE",previousUsername);else redisTokenStore.revokeAll(previousUsername);
         if (deleteRelated) {
             softDeleteRelatedCustomerData(user);
         }

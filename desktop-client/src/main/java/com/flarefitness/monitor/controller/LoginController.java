@@ -54,6 +54,7 @@ public class LoginController {
                 }));
     }
 
+    @FXML private void inspectConnection(){errorLabel.setText("Đang chẩn đoán kết nối…");com.flarefitness.monitor.state.ConnectionDiagnostics.inspect().whenComplete((value,failure)->Platform.runLater(()->errorLabel.setText(failure==null?value:"Không thực hiện được chẩn đoán.")));}
     private boolean allowed(LoginResponse response) {
         return response!=null && !"OTHER".equals(com.flarefitness.monitor.model.SiemModels.socRole(response.user()));
     }

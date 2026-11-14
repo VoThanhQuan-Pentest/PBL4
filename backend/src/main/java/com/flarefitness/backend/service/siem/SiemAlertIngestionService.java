@@ -35,6 +35,8 @@ public class SiemAlertIngestionService {
     private final SiemTestWindowRepository testWindowRepository;
     private final SiemIngestionCheckpointRepository checkpointRepository;
     private final SiemClassificationEngine classificationEngine;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired private SiemV2EvidenceService snapshots;
 
     public SiemAlertIngestionService(
             SiemIncidentRepository incidentRepository,
@@ -54,24 +56,31 @@ public class SiemAlertIngestionService {
 
     @Transactional
     public IngestionResult ingest(List<SiemElasticGateway.ElasticAlert> alerts) {
+        jdbc.update("UPDATE siem_prevention_policy_lock SET id=id WHERE id=1");
         int created = 0;
         int duplicates = 0;
         LocalDateTime latest = null;
         for (SiemElasticGateway.ElasticAlert alert : alerts) {
+            LocalDateTime detectedTime=parseTimestamp(alert.timestamp());
+            LocalDateTime eventTime=sourceTime(alert,detectedTime);
+            latest = latest == null || detectedTime.isAfter(latest) ? detectedTime : latest;
             if (alertRefRepository.existsByElasticAlertId(alert.id())) {
                 duplicates++;
                 repairIncompleteIncident(alert);
                 continue;
             }
-            LocalDateTime eventTime = parseTimestamp(alert.timestamp());
-            latest = latest == null || eventTime.isAfter(latest) ? eventTime : latest;
             String sourceIp = alert.sourceIps().size() == 1 ? alert.sourceIps().getFirst() : null;
             boolean missingData = blank(alert.timestamp()) || blank(alert.ruleId())
                     || blank(alert.serviceId()) || sourceIp == null;
             String groupingKey = groupingKey(alert, sourceIp, eventTime, missingData || alert.sourceIps().size() != 1);
             var existingIncident = incidentRepository.findByGroupingKey(groupingKey);
-            SiemIncident incident = existingIncident
-                    .orElseGet(() -> newIncident(alert, sourceIp, eventTime, groupingKey, missingData));
+            String previousId=null;
+            while(existingIncident.isPresent() && existingIncident.get().getStatus()==IncidentStatus.CLOSED && eventTime.isAfter(closedAt(existingIncident.get()))) {
+                previousId=existingIncident.get().getId();groupingKey="episode:"+sha256(groupingKey+"|after|"+previousId);
+                existingIncident=incidentRepository.findByGroupingKey(groupingKey);
+            }
+            SiemIncident incident=existingIncident.orElse(null);
+            if(incident==null){incident=newIncident(alert,sourceIp,eventTime,groupingKey,missingData);incident.setPreviousIncidentId(previousId);}
 
             if (incident.getId() == null) {
                 throw new IllegalStateException("Incident ID must be assigned before alert reference");
@@ -93,7 +102,12 @@ public class SiemAlertIngestionService {
             ref.setEventTimestamp(eventTime);
             ref.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
             alertRefRepository.saveAndFlush(ref);
-
+            try{jdbc.update("UPDATE siem_alert_refs SET detection_context=?,detected_at=? WHERE id=?",new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(alert.detectionContext()),detectedTime,ref.getId());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+            snapshots.alert(incident.getId(),alert);
+            if(incident.getStatus()==IncidentStatus.CLOSED){
+                incident.setAlertCount((int)alertRefRepository.countByIncidentId(incident.getId()));incidentRepository.save(incident);
+                historyRepository.save(history(incident.getId(),"LATE_EVIDENCE_RETAINED","CLOSED","CLOSED","Late source evidence retained; closure preserved"));continue;
+            }
             refreshIncident(incident, alert, sourceIp, eventTime, missingData);
         }
         return new IngestionResult(created, duplicates, latest);
@@ -120,6 +134,9 @@ public class SiemAlertIngestionService {
         checkpointRepository.save(checkpoint);
     }
 
+    @Transactional(readOnly=true)
+    public LocalDateTime scanUntil(){return checkpointRepository.findByStreamName(SiemStatusService.ALERT_STREAM).map(SiemIngestionCheckpoint::getScanUntil).orElse(null);}
+    @Transactional public void completedWindow(LocalDateTime until){var c=checkpoint();c.setScanUntil(until);checkpointRepository.save(c);}
     @Transactional
     public void checkpointFailure(String message) {
         SiemIngestionCheckpoint checkpoint = checkpoint();
@@ -167,13 +184,6 @@ public class SiemAlertIngestionService {
         incident.setMissingData(result.missingData());
         incident.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
 
-        if (incident.getStatus() == IncidentStatus.CLOSED) {
-            incident.setStatus(IncidentStatus.NEW);
-            incident.setConclusion(IncidentConclusion.UNREVIEWED);
-            incident.setAssigneeUserId(null);
-            historyRepository.save(history(incident.getId(), "NEW_ALERT_REOPENED",
-                    "CLOSED", "NEW", "A new source alert reopened this incident"));
-        }
         incidentRepository.save(incident);
     }
 
@@ -224,9 +234,9 @@ public class SiemAlertIngestionService {
         SiemAlertRef ref = alertRefRepository.findByElasticAlertId(alert.id()).orElse(null);
         if (ref == null) return;
         SiemIncident incident = incidentRepository.findById(ref.getIncidentId()).orElse(null);
-        if (incident == null || !Boolean.TRUE.equals(incident.getMissingData())) return;
+        if (incident == null || incident.getStatus()==IncidentStatus.CLOSED || !Boolean.TRUE.equals(incident.getMissingData())) return;
 
-        LocalDateTime eventTime = parseTimestamp(alert.timestamp());
+        LocalDateTime eventTime = sourceTime(alert,parseTimestamp(alert.timestamp()));
         String sourceIp = alert.sourceIps().size() == 1 ? alert.sourceIps().getFirst() : null;
         boolean missingData = blank(alert.timestamp()) || blank(alert.ruleId())
                 || blank(alert.serviceId()) || sourceIp == null;
@@ -246,6 +256,11 @@ public class SiemAlertIngestionService {
         refreshIncident(incident, alert, sourceIp, eventTime, missingData);
     }
 
+    private LocalDateTime closedAt(SiemIncident incident){
+        if(incident.getClosedAt()!=null)return incident.getClosedAt();
+        var at=jdbc.query("SELECT MAX(ngay_tao) FROM siem_incident_history WHERE incident_id=? AND action='CLOSE'",r->r.next()&&r.getTimestamp(1)!=null?r.getTimestamp(1).toLocalDateTime():null,incident.getId());
+        return at==null?incident.getUpdatedAt():at;
+    }
     private String safeTitle(String value) {
         String title = blank(value) ? "Security alert" : value.trim();
         return title.substring(0, Math.min(255, title.length()));
@@ -280,6 +295,9 @@ public class SiemAlertIngestionService {
         return minute.minusMinutes(minute.getMinute() % 5L);
     }
 
+    private LocalDateTime sourceTime(SiemElasticGateway.ElasticAlert alert,LocalDateTime fallback){
+        try{Object at=alert.detectionContext().get("source_event_at");return at==null?fallback:OffsetDateTime.parse(at.toString()).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();}catch(Exception invalid){return fallback;}
+    }
     private LocalDateTime parseTimestamp(String value) {
         try {
             return OffsetDateTime.parse(value).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();

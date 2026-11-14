@@ -107,7 +107,7 @@ class AwsJavaFxLiveTest {
                             root.applyCss();
                             root.layout();
                             assertEquals(4, root.lookupAll(".metric-card").size());
-                            assertEquals(6, root.lookupAll(".nav-button").size());
+                            assertEquals(7, root.lookupAll(".nav-button").size());
                             WritableImage snapshot = root.snapshot(null, null);
                             BufferedImage image = new BufferedImage((int) snapshot.getWidth(),
                                     (int) snapshot.getHeight(), BufferedImage.TYPE_INT_ARGB);

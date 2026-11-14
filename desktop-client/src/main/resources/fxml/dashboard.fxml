@@ -21,6 +21,7 @@
             <Button text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Block account" onAction="#showAccountBlocks" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button text="Rules ELK" onAction="#showRules" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
             <Region VBox.vgrow="ALWAYS"/>
@@ -36,6 +37,8 @@
                 <Label fx:id="refreshedLabel" text="Waiting for first refresh" styleClass="muted"/>
             </VBox>
             <Region HBox.hgrow="ALWAYS"/>
+            <Button text="Kết nối" onAction="#inspectConnection" styleClass="secondary-button"/>
+            <Button text="Thao tác chờ" onAction="#pendingResponses" styleClass="secondary-button"/>
             <Label fx:id="connectionLabel" text="CONNECTING" styleClass="status-pill"/>
             <Button text="↻ Refresh" onAction="#manualRefresh" styleClass="secondary-button"/>
         </HBox>

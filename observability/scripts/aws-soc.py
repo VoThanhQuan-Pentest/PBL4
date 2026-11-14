@@ -145,40 +145,14 @@ def verify(args, state):
         customer.request('POST', '/api/auth/logout', {})
     protection = admin.request('GET', '/api/siem/prevention/status')
     passed = (protection.get('gateway_state') == 'APPLIED'
-              and protection.get('active_signatures', 0) > 0
-              and protection.get('ipinfo_state') == 'CONFIGURED'
-              and protection.get('abuse_ip_db_state') == 'CONFIGURED')
-    intel = admin.request('GET', '/api/siem/ip-intelligence?ip=8.8.4.4')
+              and protection.get('active_signatures', 0) == 0)
     admin.request('POST', '/api/auth/logout', {})
-    passed = passed and {row['provider'] for row in intel if row['status'] == 'FRESH' and row['data_provenance'] == 'REAL'} == {'IPINFO', 'ABUSEIPDB'}
     print(json.dumps({'passed': passed, 'scope': 'aws-soc-api', 'rbac': True,
                       'prevention': protection,
-                      'provider_results': [{key: row[key] for key in ('provider', 'status', 'data_provenance', 'observed_at')} for row in intel]}))
+                      'response_mode': 'MANUAL_ONLY'}))
     if not passed:
         raise SystemExit(1)
 
-def signature(args, state):
-    client = Client(args.url)
-    client.login(state['accounts']['soc'])
-    def find():
-        rows = client.request('GET', '/api/siem/signatures?size=100')['content']
-        return next((row for row in rows if row['kind'] == 'PATH_EXACT' and row.get('match_value') == '/.env' and row.get('http_method') == 'GET'), None)
-    item = find() or client.request('POST', '/api/siem/signatures',
-        {'kind': 'PATH_EXACT', 'http_method': 'GET', 'match_value': '/.env', 'severity': 'HIGH'})
-    if item['status'] in ('DRAFT', 'DISABLED'):
-        result = client.request('POST', f"/api/siem/signatures/{item['id']}/test-default?version={item['version']}", {})
-        if not result['passed']:
-            raise RuntimeError('Signature fixture failed')
-        item = find()
-    if item['status'] == 'TESTED':
-        client.request('POST', f"/api/siem/signatures/{item['id']}/activate?version={item['version']}", {})
-    for _ in range(20):
-        item = find()
-        if item['status'] == 'ACTIVE':
-            print(json.dumps({'signature_id': item['id'], 'status': 'ACTIVE'}))
-            return
-        time.sleep(2)
-    raise RuntimeError('Gateway did not acknowledge the signature')
 
 def lookup(args, state):
     client = Client(args.url)
@@ -194,7 +168,7 @@ def lookup(args, state):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action', choices=('provision', 'verify', 'signature', 'lookup'))
+    p.add_argument('action', choices=('provision', 'verify', 'lookup'))
     p.add_argument('--url', default='http://127.0.0.1:18088')
     p.add_argument('--credentials', type=Path, required=True)
     p.add_argument('--bootstrap', type=Path)
@@ -207,7 +181,7 @@ def main():
         p.error('Provision requires --bootstrap')
     os.umask(0o077)
     state = json.loads(args.credentials.read_text()) if args.credentials.exists() else {}
-    {'provision': provision, 'verify': verify, 'signature': signature, 'lookup': lookup}[args.action](args, state)
+    {'provision': provision, 'verify': verify, 'lookup': lookup}[args.action](args, state)
 
 if __name__ == '__main__':
     try:

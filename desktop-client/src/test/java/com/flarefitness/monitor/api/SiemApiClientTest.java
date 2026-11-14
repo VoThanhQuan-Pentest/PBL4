@@ -59,6 +59,18 @@ class SiemApiClientTest {
         assertThrows(IllegalArgumentException.class,()->new SiemApiClient("http://example.org"));
         assertThrows(IllegalArgumentException.class,()->new SiemApiClient("https://user:secret@example.org"));
     }
+    @Test void v2IpCreationWorksWithElkUnavailableAndFallsBackOnlyAfterAnExplicit404()throws Exception {
+        var health=new java.util.concurrent.atomic.AtomicInteger();var modern=new java.util.concurrent.atomic.AtomicInteger();var legacy=new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/api/siem/v2/pipeline-health",exchange->{int n=health.incrementAndGet();respond(exchange,n==1?200:404,n==1?"{\"state\":\"ELK_UNREACHABLE\"}":"{\"message\":\"Not found\"}",null);});
+        server.createContext("/api/siem/v2/ip-blocks",exchange->{modern.incrementAndGet();respond(exchange,200,"{\"id\":\"modern\",\"version\":0}",null);});
+        server.createContext("/api/siem/ip-blocks",exchange->{legacy.incrementAndGet();respond(exchange,200,"{\"id\":\"legacy\",\"version\":0}",null);});
+        var client=new SiemApiClient(baseUrl);client.v2Read("/pipeline-health").get(3,TimeUnit.SECONDS);
+        assertEquals("modern",client.createIpBlock("203.0.113.7","Controlled manual response",10,null).get(3,TimeUnit.SECONDS).id());
+        assertThrows(Exception.class,()->client.v2Read("/pipeline-health").get(3,TimeUnit.SECONDS));
+        assertEquals("legacy",client.createIpBlock("203.0.113.7","Controlled manual response",10,null).get(3,TimeUnit.SECONDS).id());
+        assertEquals(1,modern.get());assertEquals(1,legacy.get());
+    }
+
     private HttpServer server;
     private String baseUrl;
     private final AtomicReference<String> csrfValue = new AtomicReference<>("csrf-test");

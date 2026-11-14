@@ -12,6 +12,7 @@
         <Label text="Password" labelFor="$password"/>
         <PasswordField fx:id="password" promptText="Password" onAction="#login"/>
         <Label fx:id="errorLabel" styleClass="error-text" wrapText="true"/>
+        <Button text="Kiểm tra kết nối" onAction="#inspectConnection" maxWidth="Infinity" styleClass="secondary-button"/>
         <Button fx:id="loginButton" text="Đăng nhập" onAction="#login" defaultButton="true" maxWidth="Infinity" styleClass="primary-button"/>
     </VBox>
 </VBox>

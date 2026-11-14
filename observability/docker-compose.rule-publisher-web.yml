@@ -1,0 +1,13 @@
+# Optional Web-only overlay after the private mTLS rule-control listener is verified.
+services:
+  app:
+    environment:
+      SOC_V2_RULES_PUBLISH_ENABLED: "${SOC_V2_RULES_PUBLISH_ENABLED:-false}"
+      SOC_V2_RULES_KIBANA_ORIGIN: https://10.20.10.20:5643
+      SOC_V2_RULES_SPACE: "${KIBANA_SPACE_ID:-flare-lab}"
+      SOC_V2_RULES_API_KEY_FILE: /run/soc-rule-publisher/publisher.key
+      SOC_V2_RULES_TLS_CA_FILE: /run/soc-rule-publisher/ca.crt
+      SOC_V2_RULES_CLIENT_KEYSTORE_FILE: /run/soc-rule-publisher/client.p12
+      SOC_V2_RULES_CLIENT_PASSWORD_FILE: /run/soc-rule-publisher/client.password
+    volumes:
+      - ${SOC_RULE_WEB_SECRETS:?set private Web rule-control directory}:/run/soc-rule-publisher:ro

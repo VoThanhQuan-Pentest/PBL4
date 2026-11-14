@@ -34,6 +34,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final RedisTokenStore redisTokenStore;
     private final CustomUserDetailsService userDetailsService;
     private final String cookieName;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private AuthSessionRegistry sessions;
 
     public JwtAuthenticationFilter(
             JwtTokenService jwtTokenService,
@@ -58,13 +59,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 && jwtTokenService.isValid(token)
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             String username = jwtTokenService.extractUsername(token);
-            String storedUsername = redisTokenStore.findUsername(token);
+            String storedUsername;
+            try{storedUsername=redisTokenStore.findUsername(token);}catch(org.springframework.dao.DataAccessException unavailable){unavailable(response);return;}
             if (storedUsername == null || !storedUsername.equalsIgnoreCase(username)) {
                 observeUnallowedToken(request,token,username);
                 filterChain.doFilter(request, response);
                 return;
             }
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+            UserDetails userDetails;
+            try{userDetails=userDetailsService.loadUserByUsername(username);}catch(org.springframework.dao.DataAccessException unavailable){unavailable(response);return;}
             if (!(userDetails instanceof CurrentUserPrincipal principal)
                     || !principal.getUser().getId().equals(jwtTokenService.extractUserId(token))
                     || !java.util.Objects.equals(
@@ -76,11 +79,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
             if (!userDetails.isEnabled() || !userDetails.isAccountNonLocked()) {
                 observeUnallowedToken(request,token,username);
-                redisTokenStore.revokeAll(username);
+                // Do not let a denied old request sweep a concurrent fresh login.
+                try{redisTokenStore.revoke(token);}catch(RuntimeException ignored){}
                 filterChain.doFilter(request, response);
                 return;
             }
 
+            if(sessions!=null){
+                try{if(!sessions.accepted(token,principal.getUser().getId(),investigationIp==null?request.getRemoteAddr():investigationIp.resolve(request),request.getHeader("User-Agent"))){observeUnallowedToken(request,token,username);filterChain.doFilter(request,response);return;}}
+                catch(org.springframework.dao.DataAccessException unavailable){unavailable(response);return;}
+            }
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                     userDetails,
                     null,
@@ -96,6 +104,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    private void unavailable(HttpServletResponse response)throws IOException {
+        response.setStatus(503);response.setContentType("application/json");response.getWriter().write("{\"code\":\"SESSION_STORE_UNAVAILABLE\",\"message\":\"Session verification is temporarily unavailable. Retry later.\"}");
+    }
     private void observeUnallowedToken(HttpServletRequest request,String token,String username) {
         if(investigationEvents==null)return;
         try {

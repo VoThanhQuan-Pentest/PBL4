@@ -48,7 +48,7 @@ class IncidentSignalContextTest {
                 List<String> actions = root.lookupAll(".button").stream().filter(Button.class::isInstance)
                         .map(Button.class::cast).map(Button::getText).toList();
                 assertTrue(actions.contains("Bỏ nhận ca"));
-                assertTrue(actions.contains("Thu hồi phiên"));
+                assertTrue(actions.contains("Thu hồi toàn bộ phiên"));
                 assertTrue(actions.contains("Xác nhận"));
                 assertFalse(actions.stream().anyMatch(text -> text.contains("Level") || text.contains("Escalate")));
             } finally { stage.close(); }

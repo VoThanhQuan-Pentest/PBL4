@@ -98,7 +98,7 @@ class IncidentLayoutTest {
                 Node summary = info.lookup(".investigation-header"), treatment = info.lookup("#incident-treatment");
                 assertTrue(treatment.getBoundsInParent().getMinY() >= summary.getBoundsInParent().getMaxY());
                 var buttons=info.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast).toList();
-                assertTrue(buttons.stream().anyMatch(b->b.getText().equals("Thu hồi phiên")));
+                assertTrue(buttons.stream().anyMatch(b->b.getText().equals("Thu hồi toàn bộ phiên")));
                 assertTrue(buttons.stream().anyMatch(b->b.getText().equals("Khóa tài khoản")));
                 assertTrue(buttons.stream().noneMatch(b->b.getText().equals("Lưu ghi chú")||b.getText().contains("response / recovery")));
                 assertTrue(info.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)

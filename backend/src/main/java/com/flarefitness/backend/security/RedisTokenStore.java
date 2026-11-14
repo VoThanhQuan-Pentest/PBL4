@@ -75,27 +75,17 @@ public class RedisTokenStore {
         }
     }
 
-    public void revokeAll(String username) {
-        if (username == null || username.isBlank()) {
-            return;
-        }
-        String userKey = userKey(username);
-        Set<String> tokens = redisTemplate.opsForSet().members(userKey);
-        if (tokens != null && !tokens.isEmpty()) {
-            // Current set members are SHA-256 fingerprints.  A legacy set can
-            // still contain raw JWTs, however, so delete both representations
-            // while revoking every device.  This is the only compatibility
-            // path that constructs a raw key, and it removes it immediately.
-            List<String> tokenKeys = tokens.stream()
-                    .flatMap(member -> isFingerprint(member)
-                            ? Stream.of(tokenKey(member))
-                            : Stream.of(tokenKey(fingerprint(member)), legacyTokenKey(member)))
-                    .distinct()
-                    .toList();
-            redisTemplate.delete(tokenKeys);
-        }
-        redisTemplate.delete(userKey);
+    public Set<String> capture(String username){
+        if(username==null||username.isBlank())return Set.of();
+        var members=redisTemplate.opsForSet().members(userKey(username));return members==null?Set.of():Set.copyOf(members);
     }
+    /** Remove only the captured generation, never a newer login's membership. */
+    public void revokeCaptured(String username,Set<String> members){
+        if(members==null||members.isEmpty())return;
+        List<String> keys=members.stream().flatMap(member->isFingerprint(member)?Stream.of(tokenKey(member)):Stream.of(tokenKey(fingerprint(member)),legacyTokenKey(member))).distinct().toList();
+        redisTemplate.delete(keys);redisTemplate.opsForSet().remove(userKey(username),members.toArray());
+    }
+    public void revokeAll(String username){revokeCaptured(username,capture(username));}
 
     private String fingerprint(String token) {
         return TokenFingerprint.sha256(token);

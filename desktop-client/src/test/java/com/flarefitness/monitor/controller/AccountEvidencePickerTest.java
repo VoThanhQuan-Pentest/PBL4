@@ -42,7 +42,6 @@ class AccountEvidencePickerTest {
                 var root=stage.getScene().getRoot();root.applyCss();root.layout();
                 var table=(TableView<?>)root.lookup(".table-view");assertEquals(2,table.getItems().size());
                 table.getSelectionModel().selectAll();
-                javafx.application.Platform.runLater(()->chooseDialog("Cancel"));
                 ((Button)root.lookup("#create-account-incident")).fire();
                 assertTrue(root.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast).anyMatch(l->l.getText().contains("một tài khoản")));
                 assertEquals(List.of(at.minusMinutes(5),at,"flare.security","42.1.88.211"),requested);return null;

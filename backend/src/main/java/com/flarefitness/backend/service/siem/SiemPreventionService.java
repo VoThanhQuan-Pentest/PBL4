@@ -355,6 +355,7 @@ public class SiemPreventionService {
         return id;
     }
 
+    @Transactional(readOnly=true) public PreventionDtos.IpBlock blockById(String id,Authentication authentication){actor(authentication);return requireBlock(id);}
     private PreventionDtos.IpBlock requireBlock(String id) {
         try {
             return jdbc.queryForObject("SELECT * FROM siem_ip_blocks WHERE id=?", BLOCK_MAPPER, id);

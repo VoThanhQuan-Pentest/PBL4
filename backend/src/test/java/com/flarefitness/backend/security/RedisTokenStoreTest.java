@@ -63,6 +63,8 @@ class RedisTokenStoreTest {
                 .contains("auth:token:" + legacyRawToken)
                 .contains("auth:token:" + TokenFingerprint.sha256(legacyRawToken))
                 .contains("auth:token:" + currentFingerprint);
-        verify(redisTemplate).delete("auth:user-tokens:alice");
+        org.mockito.Mockito.verify(redisTemplate,org.mockito.Mockito.never()).delete("auth:user-tokens:alice");
+        var invocation=org.mockito.Mockito.mockingDetails(setOperations).getInvocations().stream().filter(i->i.getMethod().getName().equals("remove")).findFirst().orElseThrow();
+        assertThat(java.util.Arrays.asList(invocation.getArguments()).subList(1,invocation.getArguments().length)).containsExactlyInAnyOrder(legacyRawToken,currentFingerprint);
     }
 }
