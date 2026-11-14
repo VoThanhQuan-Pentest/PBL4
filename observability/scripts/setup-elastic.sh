@@ -65,6 +65,12 @@ wait_for_elasticsearch
 put_file '/_index_template/flare-nginx-access' "${ROOT_DIR}/observability/elasticsearch/templates/nginx-access.json"
 put_file '/_index_template/flare-nginx-parse-error' "${ROOT_DIR}/observability/elasticsearch/templates/nginx-parse-error.json"
 put_file '/_index_template/flare-security-events' "${ROOT_DIR}/observability/elasticsearch/templates/flare-security.json"
+# dynamic:false indices need the additive fields on existing backing indices too.
+# Run before enabling the new producer. Failure stops setup; do not repair mappings by deleting data.
+if elastic_api GET '/_data_stream/logs-flare.security-lab' </dev/null >/dev/null 2>&1; then
+  jq '.template.mappings' "${ROOT_DIR}/observability/elasticsearch/templates/flare-security.json" | \
+    elastic_api PUT '/logs-flare.security-lab/_mapping' >/dev/null
+fi
 put_file '/_index_template/flare-security-errors' "${ROOT_DIR}/observability/elasticsearch/templates/flare-security-error.json"
 put_file '/_index_template/flare-prevention-events' "${ROOT_DIR}/observability/elasticsearch/templates/flare-prevention.json"
 put_file '/_index_template/flare-prevention-errors' "${ROOT_DIR}/observability/elasticsearch/templates/flare-prevention-error.json"

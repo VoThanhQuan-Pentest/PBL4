@@ -60,9 +60,11 @@ public class DashboardController {
     private SiemModels.User signedInUser;
     private ScheduledExecutorService refreshExecutor;
     private com.flarefitness.monitor.state.SingleFlightRefreshLoop refreshLoop;
+    private com.flarefitness.monitor.api.SocInvalidationClient invalidations;
     private CompletableFuture<?> viewRequest,queueEnrichmentRequest,diagnosticsRequest;
     private final List<AutoCloseable> detailV2Components=new ArrayList<>();
     private com.flarefitness.monitor.ui.RuleWorkbenchPane ruleWorkbench;
+    private com.flarefitness.monitor.ui.ValidationCenterPane validationCenter;
     private String preferredResponseAccountId;
     private boolean signingOut;
     private String currentView = "overview";
@@ -126,7 +128,8 @@ public class DashboardController {
         }));
         showOverview();
         refreshHeaderHealth();
-        refreshLoop=new com.flarefitness.monitor.state.SingleFlightRefreshLoop(5000,this::refreshWave);refreshLoop.start();
+        refreshLoop=new com.flarefitness.monitor.state.SingleFlightRefreshLoop(30000,this::refreshWave);refreshLoop.start();
+        invalidations=new com.flarefitness.monitor.api.SocInvalidationClient(api,this::reconcileInvalidation);
 
     }
 
@@ -493,6 +496,7 @@ public class DashboardController {
         else if ("ip-blocks".equals(currentView)) showIpBlocks();
         else if ("account-blocks".equals(currentView)) showAccountBlocks();
         else if ("rules".equals(currentView)) showRules();
+        else if ("validation".equals(currentView) && validationCenter!=null) validationCenter.poll();
         else refreshCurrentView();
     }
 
@@ -525,6 +529,7 @@ public class DashboardController {
     }
 
     public void dispose() {
+        if(invalidations!=null)invalidations.close();
         signingOut=true;currentView="signed-out";
         ++headerGeneration;if(headerRequest!=null)headerRequest.cancel(true);
         if(contentHost!=null)contentHost.getChildren().clear();
@@ -538,8 +543,20 @@ public class DashboardController {
     }
     private void closeDetailV2(){for(var component:detailV2Components)try{component.close();}catch(Exception ignored){}detailV2Components.clear();}
     private CompletableFuture<?> pendingWave(){var pending=new ArrayList<CompletableFuture<?>>();for(var task:java.util.Arrays.asList(headerRequest,overviewRequest,incidentRequest,settingsRequest,viewRequest,queueEnrichmentRequest,diagnosticsRequest))if(task!=null&&!task.isDone())pending.add(task);return pending.isEmpty()?CompletableFuture.completedFuture(null):CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new));}
-    private CompletableFuture<?> refreshWave(){if(signingOut)return CompletableFuture.completedFuture(null);var pending=pendingWave();if(!pending.isDone())return pending;refreshCurrentView();return pendingWave();}
+    private CompletableFuture<?> refreshWave(){if(signingOut)return CompletableFuture.completedFuture(null);if("rules".equals(currentView)&&ruleWorkbench!=null)return ruleWorkbench.refreshJobsOnly();var pending=pendingWave();if(!pending.isDone())return pending;refreshCurrentView();return pendingWave();}
+    private CompletableFuture<?> reconcileInvalidation(){
+        return pendingWave().handle((value,error)->null).thenCompose(ignored->{
+            var result=new CompletableFuture<Void>();
+            Platform.runLater(()->{
+                if(signingOut){result.complete(null);return;}
+                if("rules".equals(currentView)&&ruleWorkbench!=null){ruleWorkbench.refreshJobsOnly().whenComplete((value,error)->{if(error==null)result.complete(null);else result.completeExceptionally(error);});return;}
+                refreshCurrentView();pendingWave().whenComplete((value,error)->{if(error==null)result.complete(null);else result.completeExceptionally(error);});
+            });
+            return result;
+        });
+    }
     @FXML private void showRules(){cancelDashboardRequests();if(ruleWorkbench!=null)ruleWorkbench.close();currentView="rules";pageTitle.setText("Rules ELK");ruleWorkbench=new com.flarefitness.monitor.ui.RuleWorkbenchPane(api);var scroll=new ScrollPane(ruleWorkbench);scroll.setFitToWidth(true);setContent(scroll);}
+    @FXML private void showValidation(){cancelDashboardRequests();currentView="validation";pageTitle.setText("Trung tâm kiểm chứng");validationCenter=new com.flarefitness.monitor.ui.ValidationCenterPane(api,this::openIncident);setContent(validationCenter);}
     @FXML private void inspectConnection(){var dialog=new Alert(Alert.AlertType.INFORMATION);dialog.setHeaderText("Kết nối SOC");dialog.setContentText("Đang chẩn đoán…");dialog.show();com.flarefitness.monitor.state.ConnectionDiagnostics.inspect().whenComplete((value,error)->Platform.runLater(()->dialog.setContentText(error==null?value:"Không thực hiện được chẩn đoán.")));}
     @FXML private void pendingResponses(){var dialog=new Alert(Alert.AlertType.INFORMATION);dialog.setHeaderText("Đối chiếu thao tác chưa xác định");var box=new VBox(8);dialog.getDialogPane().setContent(box);var ids=api.pendingResponses();if(ids.isEmpty())box.getChildren().add(stateLabel("Không có thao tác đang chờ đối chiếu.","muted"));for(String id:ids){var label=stateLabel(id+" · đang đối chiếu…","muted");box.getChildren().add(label);api.v2Read("/operations/"+id).whenComplete((value,error)->Platform.runLater(()->{if(error!=null){label.setText(id+" · "+message(error));return;}String state=value.path("state").asText("UNKNOWN");label.setText(id+" · "+state);if(List.of("APPLIED","RELEASED","SUCCEEDED","FAILED").contains(state))api.acknowledgeResponse(id);}));}dialog.show();}
     private void closeIncidentWindow() {
@@ -1387,6 +1404,7 @@ public class DashboardController {
     private void markRefreshed() { refreshedLabel.setText("Cập nhật " + SocFormat.time(LocalDateTime.now(ZoneOffset.UTC)) + " · UTC+7"); }
 
     private void cancelDashboardRequests() {
+        if(validationCenter!=null){validationCenter.close();validationCenter=null;}
         if(ruleWorkbench!=null){ruleWorkbench.close();ruleWorkbench=null;}
         settingsGeneration++;
         if(viewRequest!=null&&!viewRequest.isDone())viewRequest.cancel(true);

@@ -59,6 +59,15 @@ public class AuthSessionRegistry {
         return observe && enforce;
     }
 
+    /** Internal only: caller must supply the token already accepted by the JWT filter. */
+    @Transactional(readOnly = true)
+    public String acceptedSessionId(String token, String userId) {
+        if (!available() || token == null || userId == null) return null;
+        var ids = jdbc.query("SELECT id FROM auth_sessions WHERE token_fingerprint=? AND user_id=?",
+                (row, index) -> row.getString(1), TokenFingerprint.sha256(token), userId);
+        return ids.size() == 1 ? ids.getFirst() : null;
+    }
+
     public record Issued(String token, User user) {}
 
     @Transactional
@@ -278,6 +287,9 @@ public class AuthSessionRegistry {
             String state) {}
 
     public List<Session> list(String userId, int page, int size) {
+        return list(userId,page,size,null);
+    }
+    public List<Session> list(String userId, int page, int size,String preferredSession) {
         if (page < 0 || page > 10000 || size < 1 || size > 100)
             throw new BadRequestException("Invalid session page.");
         return jdbc.query(
@@ -285,7 +297,7 @@ public class AuthSessionRegistry {
                     + " id,user_id,issued_at,expires_at,last_seen_at,first_ip,last_ip,browser_family,CASE"
                     + " WHEN state='ACTIVE' AND expires_at<=UTC_TIMESTAMP(6) THEN 'EXPIRED' ELSE"
                     + " state END AS effective_state FROM auth_sessions WHERE user_id=? ORDER BY"
-                    + " issued_at DESC,id LIMIT ? OFFSET ?",
+                    + " CASE WHEN id=? THEN 0 ELSE 1 END,issued_at DESC,id LIMIT ? OFFSET ?",
                 (r, n) ->
                         new Session(
                                 r.getString(1),
@@ -298,6 +310,7 @@ public class AuthSessionRegistry {
                                 r.getString(8),
                                 r.getString(9)),
                 userId,
+                preferredSession,
                 size,
                 page * size);
     }

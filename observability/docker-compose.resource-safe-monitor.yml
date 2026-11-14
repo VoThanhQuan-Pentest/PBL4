@@ -1,0 +1,27 @@
+# Monitor16GiB candidate only. Do not apply to an8GiB instance or use before an approved baseline window.
+services:
+  elasticsearch:
+    mem_limit: 6g
+    environment:
+      ES_JAVA_OPTS: -Xms3g -Xmx3g
+    logging: &bounded-logging
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    restart: "no"
+  logstash:
+    mem_limit: 2g
+    environment:
+      LS_JAVA_OPTS: -Xms768m -Xmx768m
+    command: ["logstash", "--pipeline.workers", "1", "--pipeline.batch.size", "64"]
+    logging: *bounded-logging
+    restart: "no"
+  kibana:
+    mem_limit: 2g
+    logging: *bounded-logging
+    restart: "no"
+  rule-control:
+    mem_limit: 64m
+    logging: *bounded-logging
+    volumes:
+      - ${SOC_MONITOR_RESOURCE_DIR:?Set the resolved private Monitor report directory}:/run/resource-readiness:ro
+    restart: "no"

@@ -138,6 +138,7 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		proxied.Out.Header.Del("X-Forwarded-Port")
 		proxied.Out.Header.Del("X-Forwarded-Host")
 		proxied.Out.Header.Set("X-Request-ID", proxied.In.Context().Value(traceIDKey{}).(string))
+		injectGatewayTrace(proxied.Out)
 	}
 	proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(writer, "Upstream unavailable", http.StatusBadGateway)
@@ -201,6 +202,8 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	trace := randomID()
+	request, writer, finishSpan := beginRequestSpan(request, writer, trace)
+	defer finishSpan()
 	writer.Header().Set("X-Request-ID", trace)
 	now := time.Now().UTC()
 	if until, found := policy.blockedIP[ip]; found && (until.IsZero() || now.Before(until)) {
@@ -290,6 +293,10 @@ func (s *server) policyVersion() int64 {
 
 /** Loopback-host-published recovery channel; Spring still enforces SOC RBAC and CSRF. */
 func (s *server) ServeManagementHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet && request.URL.Path == "/api/siem/v2/events" {
+		// Bounded SSE connection, distinct from the normal 35-second JSON write deadline.
+		_ = http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(60 * time.Second))
+	}
 	path := request.URL.Path
 	allowed := path == "/api/auth/csrf" || path == "/api/auth/login" ||
 		path == "/api/auth/logout" || path == "/api/health" ||
@@ -318,6 +325,8 @@ func (s *server) ServeManagementHTTP(writer http.ResponseWriter, request *http.R
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	trace := randomID()
+	request, writer, finishSpan := beginRequestSpan(request, writer, trace)
+	defer finishSpan()
 	writer.Header().Set("X-Request-ID", trace)
 	request.Header.Del("Forwarded")
 	request.Header.Del("X-Forwarded-For")

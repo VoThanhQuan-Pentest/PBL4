@@ -20,6 +20,14 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 class GlobalExceptionHandlerTest {
+    @Test
+    void aClosedAuthorizedStreamDoesNotTryToWriteAnErrorResponse() {
+        var request=new org.springframework.mock.web.MockHttpServletRequest("GET","/api/siem/v2/events");
+        request.setAttribute(com.flarefitness.backend.controller.SocEventsController.AUTHORIZED_STREAM,Boolean.TRUE);
+        var error=new org.springframework.web.context.request.async.AsyncRequestNotUsableException("Closed fixture stream");
+        assertThat(new GlobalExceptionHandler().handleClosedStream(error,request)).isNull();
+        assertThat(appender.list).noneMatch(event->event.getLevel()==ch.qos.logback.classic.Level.ERROR);
+    }
 
     private Logger logger;
     private ListAppender<ILoggingEvent> appender;

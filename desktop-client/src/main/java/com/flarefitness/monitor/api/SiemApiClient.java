@@ -42,14 +42,25 @@ public class SiemApiClient {
     public void acknowledgeResponse(String id){pending.acknowledge(id);}
     public CompletableFuture<JsonNode> v2Read(String path){return get(v2Path(path),JsonNode.class).thenApply(data->{validateV2(path,data);if(path.equals("/pipeline-health"))v2Available=true;return data;}).whenComplete((data,failure)->{if(path.equals("/pipeline-health")&&failure!=null){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();if(cause instanceof SiemApiException error&&error.getStatusCode()==404)v2Available=false;}});}
     private void validateV2(String path,JsonNode data){
-        boolean array=path.equals("/rules")||path.matches("/rules/[^/]+/(revisions|jobs)");
+        boolean array=path.equals("/rules")||path.equals("/validation-runs")||path.matches("/rules/[^/]+/(revisions|jobs)");
         if(data==null||array&&!data.isArray()||!array&&!data.isObject())throw new IllegalStateException("SOC response has an unexpected shape.");
         if(path.equals("/pipeline-health")&&!data.path("state").isTextual())throw new IllegalStateException("SOC diagnostics are incomplete.");
         if(path.contains("/sessions?")&&!data.path("content").isArray())throw new IllegalStateException("Session response is incomplete.");
         if(path.startsWith("/groups?")&&!data.path("content").isArray())throw new IllegalStateException("Group response is incomplete.");
         if(path.startsWith("/operations/")&&(!data.path("state").isTextual()||!path.substring("/operations/".length()).equals(data.path("request_id").asText())))throw new IllegalStateException("Operation response identity mismatch.");
     }
-    public CompletableFuture<JsonNode> v2Write(String path,Object body){return post(v2Path(path),body,JsonNode.class);}
+    public CompletableFuture<JsonNode> v2Write(String path,Object body){
+        // Validation has its own run/challenge idempotency contract, not a response-operation ledger.
+        if(path.startsWith("/validation-runs"))return refreshCsrf().thenCompose(ignored->raw("POST",v2Path(path),json(body),true)).thenApply(response->read(response.body(),JsonNode.class));
+        return post(v2Path(path),body,JsonNode.class);
+    }
+    public CompletableFuture<HttpResponse<java.io.InputStream>> invalidations(String cursor){
+        var builder=HttpRequest.newBuilder(baseUri.resolve("/api/siem/v2/events")).header("Accept","text/event-stream");
+        if(cursor!=null&&cursor.matches("[0-9a-f-]{36}:[0-9]{1,18}"))builder.header("Last-Event-ID",cursor);
+        // No JSON request timeout: the stream has a separate 45-second idle watchdog.
+        return httpClient.sendAsync(builder.GET().build(),HttpResponse.BodyHandlers.ofInputStream());
+    }
+    public void expireStreamSession(){clearSession();onSessionExpired.run();}
     private String v2Path(String path){if(!path.startsWith("/")||path.contains("..")||path.startsWith("//"))throw new IllegalArgumentException("Invalid SOC path");return "/api/siem/v2"+path;}
     private volatile String csrfToken;
     private Runnable onSessionExpired=()->{};

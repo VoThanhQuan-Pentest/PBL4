@@ -1,0 +1,15 @@
+{
+  "name": "local-browser",
+  "memory_mib": 15360,
+  "host_reserve_mib": 2048,
+  "disk_rules": {
+    "root": {
+      "min_free_mib": 30720,
+      "max_used_percent": 85
+    }
+  },
+  "services": {
+    "chromium-runner": 2048,
+    "desktop": 512
+  }
+}

@@ -11,9 +11,17 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/siem/v2")
 public class SiemDesktopV2Controller {
     private final SiemDesktopV2Service service;
+    private final com.flarefitness.backend.service.siem.SocResourceReadiness resources;
 
-    public SiemDesktopV2Controller(SiemDesktopV2Service service) {
+    public SiemDesktopV2Controller(SiemDesktopV2Service service,
+            com.flarefitness.backend.service.siem.SocResourceReadiness resources) {
         this.service = service;
+        this.resources = resources;
+    }
+
+    @GetMapping("/resource-readiness")
+    public com.flarefitness.backend.service.siem.SocResourceReadiness.Readiness resources() {
+        return resources.current();
     }
 
     @GetMapping("/pipeline-health")

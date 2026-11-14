@@ -33,7 +33,7 @@ public class SecurityEventFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            if (events.isEnabled()) {
+            if (events.isEnabled() && !request.getRequestURI().equals("/api/demo/decoy-admin-backup")) {
                 Authentication auth = SecurityContextHolder.getContext().getAuthentication();
                 if (auth != null && auth.getPrincipal() instanceof CurrentUserPrincipal principal
                         && "ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(principal.getUser().getRole()))) {

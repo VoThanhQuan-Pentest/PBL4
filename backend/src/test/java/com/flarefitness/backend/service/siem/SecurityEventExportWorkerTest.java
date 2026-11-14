@@ -33,6 +33,8 @@ class SecurityEventExportWorkerTest {
         event.setRouteGroup("admin");
         event.setHttpMethod("GET");
         event.setHttpStatus(403);
+        event.setSourceIdentityKind("AUTHENTICATED");
+        event.setSourceSessionId("session-source-a1");
         when(repository.findByExportedAtIsNullOrderByCreatedAtAsc(any())).thenReturn(List.of(event));
         Path path = tempDir.resolve("security-events.ndjson");
 
@@ -47,6 +49,8 @@ class SecurityEventExportWorkerTest {
         assertThat(document.path("event").path("dataset").asText()).isEqualTo("flare.security");
         assertThat(document.path("user").path("id").asText()).isEqualTo("customer-1");
         assertThat(document.path("flare").path("route_group").asText()).isEqualTo("admin");
+        assertThat(document.at("/flare/identity/source_session_id").asText()).isEqualTo("session-source-a1");
+        assertThat(document.at("/service/id").asText()).isEqualTo("flare-web");
         assertThat(document.has("body")).isFalse();
         assertThat(document.has("cookie")).isFalse();
         assertThat(event.getExportedAt()).isNotNull();

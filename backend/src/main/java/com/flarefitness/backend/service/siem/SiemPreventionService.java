@@ -40,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** SOC control plane for manual IP blocks and archived prevention evidence. */
 @Service
 public class SiemPreventionService {
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     private static final String EMPTY_POLICY = "{\"signatures\":[],\"blocks\":[]}";
 
     @org.springframework.beans.factory.annotation.Value("${siem.prevention.recurrence-mode:OBSERVE}")
@@ -218,6 +219,7 @@ public class SiemPreventionService {
                 actorId, now, now.plusMinutes(input.durationMinutes()));
         publish();
         audit.success("SIEM_IP_BLOCK_CREATED", actorId, null, "IP_BLOCK", id);
+        if(changes!=null)changes.record("IP_BLOCK",id,0);
         return requireBlock(id);
     }
 
@@ -240,6 +242,7 @@ public class SiemPreventionService {
         if (changed != 1) throw new ConflictException("IP block changed; refresh first.");
         publish();
         audit.success("SIEM_IP_BLOCK_REVOKED", actorId, null, "IP_BLOCK", id);
+        if(changes!=null)changes.record("IP_BLOCK",id,0);
         return requireBlock(id);
     }
 
@@ -537,7 +540,8 @@ public class SiemPreventionService {
         if(!prior.isEmpty()) {
             var row=prior.getFirst();
             if(!actorId.equals(row.get("actor_user_id")) || !id.equals(row.get("target_id")) || !request.reason().trim().equals(row.get("reason")) || !request.outcome().equals(row.get("outcome"))) throw new ConflictException("Request ID reused.");
-            return requireBlock(id);
+            if(changes!=null)changes.record("IP_BLOCK",id,0);
+        return requireBlock(id);
         }
         var block=requireBlock(id);
         if(block.version()!=request.expectedVersion()) throw new ConflictException("Block changed; refresh first.");

@@ -43,6 +43,13 @@ input_dir="$build_root/target/package-input"
 install -d -m 0700 "$input_dir"
 cp "$build_root/target/flare-security-monitor-0.1.0-SNAPSHOT.jar" "$input_dir/"
 cp "$build_root/target/lib/"*.jar "$input_dir/"
+runner_source="$ROOT_DIR/../frontend/scripts/soc-demo"
+runner_modules="$ROOT_DIR/../frontend/node_modules"
+node -e 'const version=require(process.argv[1]).version;if(version!=="1.61.1")process.exit(2)' "$runner_modules/@playwright/test/package.json"
+install -d -m 0755 "$input_dir/demo-runner/node_modules/@playwright"
+install -m 0644 "$runner_source/runner.mjs" "$runner_source/protocol.mjs" "$input_dir/demo-runner/"
+cp -a "$runner_modules/@playwright/test" "$input_dir/demo-runner/node_modules/@playwright/"
+cp -a "$runner_modules/playwright" "$runner_modules/playwright-core" "$input_dir/demo-runner/node_modules/"
 
 jpackage \
   --type app-image \
@@ -53,7 +60,8 @@ jpackage \
   --input "$input_dir" \
   --dest "$output_root" \
   --main-jar flare-security-monitor-0.1.0-SNAPSHOT.jar \
-  --main-class com.flarefitness.monitor.Launcher
+  --main-class com.flarefitness.monitor.Launcher \
+  --java-options '-Dflare.soc.validationRunner=$APPDIR/demo-runner/runner.mjs'
 
 for helper in "$ROOT_DIR"/scripts/connection/*; do
   install -m 0755 "$helper" "$output_root/FlareSecurityMonitor/bin/$(basename -- "$helper")"

@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -44,7 +45,8 @@ def wait_ready(origin, path):
     raise RuntimeError('Isolated ELK readiness timed out')
 
 def main():
-    output=ROOT/'observability/runtime/soc-desktop-v2-local'
+    subprocess.run(['python3',str(ROOT/'observability/scripts/soc-resource-guard.py'),'--profile','local-native-rules','--phase','startup'],check=True,stdout=subprocess.DEVNULL)
+    output=ROOT/'observability/runtime/soc-demo-native-local'
     output.mkdir(parents=True,exist_ok=True)
     output.chmod(0o700)
     try:
@@ -55,7 +57,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='soc-v2-fixture-') as directory:
             private=Path(directory);(private/'monitor').mkdir(mode=0o700)
             password=private/'monitor/elasticsearch.password';password.write_text('isolated-soc-v2-fixture-password');password.chmod(0o600)
-            env=dict(os.environ,KIBANA_URL=kibana,OBSERVABILITY_SECRETS_DIR=str(private))
+            env=dict(os.environ,KIBANA_URL=kibana,OBSERVABILITY_SECRETS_DIR=str(private),JAVA_TOOL_OPTIONS='-Xmx768m',FLARE_CONTROLLED_ACTION_TRIAL='true',SOC_RULE_LIVE_ELASTIC_ORIGIN=es)
             subprocess.run(['bash',str(ROOT/'observability/scripts/setup-kibana.sh')],env=env,check=True,stdout=subprocess.DEVNULL)
             # A second bootstrap must preserve operator edits, including disabled rules.
             rule=call(kibana,'/s/flare-lab/api/detection_engine/rules?rule_id=flare-lab-high-request-rate')
@@ -67,6 +69,9 @@ def main():
             assert preserved['threshold']['value']==31 and preserved['enabled'] is False
             call(es,'/_index_template/soc-rule-fixture','PUT',{'index_patterns':['logs-nginx.access-lab'],'priority':1000,'template':{}})
             call(es,'/logs-nginx.access-lab','PUT',{'mappings':{'properties':{'@timestamp':{'type':'date'},'source.ip':{'type':'ip'},'service.id':{'type':'text','fields':{'keyword':{'type':'keyword'}}},'http.response.status_code':{'type':'integer'}}}})
+            security=json.loads((ROOT/'observability/elasticsearch/templates/flare-security.json').read_text())
+            call(es,'/_index_template/flare-security-events','PUT',security)
+            call(es,'/_data_stream/logs-flare.security-lab','PUT')
             features=call(kibana,'/api/features')
             (output/'kibana-feature-catalog.json').write_text(json.dumps([{'id':f['id'],'name':f['name']} for f in features],indent=2))
             spec=importlib.util.spec_from_file_location('publisher_scope',ROOT/'observability/scripts/provision-soc-rule-publisher.py')
@@ -80,6 +85,8 @@ def main():
             keyfile=private/'publisher.key';keyfile.write_text(key);keyfile.chmod(0o600)
             env.update(SOC_RULE_LIVE_ORIGIN=kibana,SOC_RULE_LIVE_KEY=str(keyfile))
             subprocess.run(['mvn','-B','-q','-f',str(ROOT/'backend/pom.xml'),'-Dtest=SocRuleLiveIntegrationTest','test'],env=env,check=True,stdout=(output/'native-rule-tests.log').open('w'),stderr=subprocess.STDOUT)
+            for report in (ROOT/'backend/target/surefire-reports').glob('*SocRuleLiveIntegrationTest*'):
+                shutil.copy2(report,output/report.name)
         (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'project':PROJECT,'aws_changed':False},indent=2))
         print('Native ELK acceptance passed; evidence: '+str(output))
     finally:

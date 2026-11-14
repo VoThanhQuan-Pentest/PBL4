@@ -35,6 +35,8 @@ public class SecurityEventService {
     private com.flarefitness.backend.repository.UserRepository actorUsers;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private SiemAuthTelemetry authTelemetry;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.flarefitness.backend.security.AuthSessionRegistry sessionRegistry;
     private final SiemSecurityEventRepository repository;
     private final boolean enabled;
     private final boolean sessionContextEnabled;
@@ -55,6 +57,22 @@ public class SecurityEventService {
 
     public boolean isEnabled() { return enabled; }
     public boolean isSessionContextEnabled() { return enabled && sessionContextEnabled; }
+
+    /** A fixed inert endpoint, never request-provided action, target, route or event ID. */
+    @Transactional
+    public String recordDecoy(String sourceIp, String userAgent) {
+        if (!enabled) return null;
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        String actor = auth != null && auth.isAuthenticated()
+                && auth.getPrincipal() instanceof CurrentUserPrincipal principal
+                && "ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(principal.getUser().getRole()))
+                ? principal.getUser().getId() : null;
+        var event = createEvent("DECOY", "DECOY_ACCESS", "FAILURE", actor, null,
+                sourceIp, "demo_decoy", "GET", 404, SecurityEventNormalizer.userAgentFamily(userAgent));
+        if (actor == null) event.setSourceIdentityKind("GUEST");
+        repository.saveAndFlush(event);
+        return event.getId();
+    }
 
     @Transactional
     public void recordAuth(String action, String outcome, String actorId,
@@ -208,6 +226,7 @@ public class SecurityEventService {
         event.setId(UUID.randomUUID().toString());
         event.setEventTimestamp(now);
         event.setActorUserId(actorId);
+        event.setSourceIdentityKind(actorId == null && "HTTP_REQUEST".equals(eventType) ? "GUEST" : "UNKNOWN");
         var authentication=SecurityContextHolder.getContext().getAuthentication();
         if (actorId!=null && authentication!=null && authentication.getPrincipal() instanceof CurrentUserPrincipal principal
                 && actorId.equals(principal.getUser().getId())) event.setActorUsername(principal.getUsername());
@@ -215,6 +234,19 @@ public class SecurityEventService {
             actorUsers.findById(actorId).ifPresent(user->event.setActorUsername(user.getUsername()));
         event.setTargetUserId(targetId);
         if(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes){
+            Object trace=attributes.getRequest().getAttribute(com.flarefitness.backend.config.SocTracingFilter.TRACE);
+            Object span=attributes.getRequest().getAttribute(com.flarefitness.backend.config.SocTracingFilter.SPAN);
+            if(trace instanceof String t && t.matches("[0-9a-f]{32}") && span instanceof String s && s.matches("[0-9a-f]{16}")) {
+                event.setOtelTraceId(t);event.setOtelSpanId(s);
+            }
+            if (actorId != null && authentication != null && authentication.isAuthenticated()
+                    && authentication.getPrincipal() instanceof CurrentUserPrincipal principal
+                    && actorId.equals(principal.getUser().getId())) {
+                event.setSourceIdentityKind("AUTHENTICATED");
+                Object token = attributes.getRequest().getAttribute(JwtAuthenticationFilter.CURRENT_TOKEN_REQUEST_ATTRIBUTE);
+                if (token instanceof String accepted && sessionRegistry != null)
+                    event.setSourceSessionId(sessionRegistry.acceptedSessionId(accepted, actorId));
+            }
             if(sourceIp==null&&investigationIp!=null)sourceIp=investigationIp.resolve(attributes.getRequest());
             if(userAgentFamily==null)userAgentFamily=SecurityEventNormalizer.userAgentFamily(attributes.getRequest().getHeader("User-Agent"));
         }

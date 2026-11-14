@@ -46,6 +46,7 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             SecurityEventService securityEventService,
+            com.flarefitness.backend.service.siem.SocValidationObservation validationObservations,
             IpAddressResolver ipAddressResolver,
             @org.springframework.beans.factory.annotation.Value("${app.security.auth-cookie-secure}") boolean cookieSecure
     ) throws Exception {
@@ -88,6 +89,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/internal/v1/prevention/policy").permitAll()
                         .requestMatchers(HttpMethod.POST, "/internal/v1/prevention/ack").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/demo/decoy-admin-backup").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/demo/validation-probe").hasAuthority("ROLE_CUSTOMER")
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/login",
                                 "/api/auth/register",
@@ -104,6 +107,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/sync/app/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/promo-hunt/campaigns/*/claim").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/reviews").authenticated()
+                        // Only completion of an already-authorized emitter may resume after its
+                        // token has been revoked. This attribute is server-only; new requests still
+                        // pass the normal SOC gate, and the emitter separately revalidates its token.
+                        .requestMatchers(request -> request.getDispatcherType()==jakarta.servlet.DispatcherType.ASYNC
+                                && request.getRequestURI().equals("/api/siem/v2/events")
+                                && Boolean.TRUE.equals(request.getAttribute(com.flarefitness.backend.controller.SocEventsController.AUTHORIZED_STREAM))).permitAll()
                         .requestMatchers("/api/siem/**").hasAnyAuthority("ROLE_ADMIN", "ROLE_SOC")
                         .requestMatchers(HttpMethod.GET, "/api/reviews", "/api/reviews/page").hasAnyAuthority("ROLE_ADMIN", "ROLE_STAFF")
                         .requestMatchers(HttpMethod.PATCH, "/api/reviews/*").hasAnyAuthority("ROLE_ADMIN", "ROLE_STAFF")
@@ -128,6 +137,7 @@ public class SecurityConfig {
                 )
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new SocValidationProbeFilter(validationObservations), JwtAuthenticationFilter.class)
                 .addFilterAfter(new SecurityEventFilter(securityEventService, ipAddressResolver),
                         JwtAuthenticationFilter.class);
 

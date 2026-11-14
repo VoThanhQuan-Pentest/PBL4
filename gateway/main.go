@@ -41,6 +41,16 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	shutdownTracing, traceError := configureTracing(ctx)
+	if traceError != nil {
+		slog.Error("Invalid trace configuration")
+		os.Exit(1)
+	}
+	defer func() {
+		flush, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = shutdownTracing(flush)
+	}()
 	var eventOutput io.Writer = os.Stdout
 	var rotating *rotatingWriter
 	if filename := os.Getenv("PREVENTION_EVENT_FILE"); filename != "" {

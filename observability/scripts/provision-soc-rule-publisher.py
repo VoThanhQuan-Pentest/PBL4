@@ -16,7 +16,7 @@ def descriptor(space):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', space):
         raise ValueError('Invalid Kibana space')
     return {'cluster': [], 'indices': [
-        {'names': ['logs-nginx.access-lab'], 'privileges': ['read', 'view_index_metadata']},
+        {'names': ['logs-nginx.access-lab', 'logs-flare.security-lab'], 'privileges': ['read', 'view_index_metadata']},
         {'names': [f'.alerts-security.alerts-{space}', f'.internal.alerts-security.alerts-{space}-*', f'.lists-{space}', f'.items-{space}'],
          'privileges': ['manage', 'write', 'read', 'view_index_metadata']},
         {'names': [f'.preview.alerts-security.alerts-{space}', f'.internal.preview.alerts-security.alerts-{space}-*'], 'privileges': ['read']}],

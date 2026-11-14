@@ -93,6 +93,7 @@ public final class IncidentPresentation {
     }
     public static String accountContext(SiemModels.AccountContext context) {
         if(context==null)return "Chưa xác định từ log";
+        if("GUEST".equals(context.sourceStatus()))return "Chưa đăng nhập";
         if(context.accounts()==null||context.accounts().isEmpty())return "NO_AUTHENTICATED_EVENT".equals(context.sourceStatus())?"Chưa ghi nhận đăng nhập":"Chưa xác định từ log";
         return context.accounts().stream().map(SiemModels.AccountIdentity::username).collect(java.util.stream.Collectors.joining(", "))
                 +(context.hasMore()?" …":"");

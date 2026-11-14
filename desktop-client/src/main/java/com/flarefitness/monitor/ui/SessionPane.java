@@ -28,6 +28,7 @@ public final class SessionPane extends VBox implements AutoCloseable {
             previous = new Button("← Previous");
     private final AtomicLong generation = new AtomicLong();
     private boolean closed, busy, responseEnabled;
+    private String sourceSessionId="";
     private int page;
 
     public SessionPane(
@@ -105,6 +106,7 @@ public final class SessionPane extends VBox implements AutoCloseable {
                                         !permitted
                                                 || !responseEnabled
                                                 || row == null
+                                                || !sourceSessionId.isBlank()&&!sourceSessionId.equals(text(row,"id"))
                                                 || !"ACTIVE".equals(text(row, "state"))));
         getChildren()
                 .addAll(
@@ -150,9 +152,12 @@ public final class SessionPane extends VBox implements AutoCloseable {
                                             }
                                             var items = new ArrayList<JsonNode>();
                                             data.path("content").forEach(items::add);
-                                            table.getItems().setAll(items);
                                             responseEnabled =
                                                     data.path("response_enabled").asBoolean();
+                                            sourceSessionId=data.path("source_session_id").asText("");
+                                            revoke.setText(sourceSessionId.isBlank()?"Thu hồi phiên đã chọn":"Thu hồi phiên nguồn");
+                                            table.getItems().setAll(items);
+                                            if(!sourceSessionId.isBlank())items.stream().filter(row->sourceSessionId.equals(row.path("id").asText())).findFirst().ifPresent(table.getSelectionModel()::select);
                                             previous.setDisable(page == 0);
                                             next.setDisable(!data.path("has_next").asBoolean());
                                             state.setText(

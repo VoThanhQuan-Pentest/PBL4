@@ -1,0 +1,9 @@
+[
+  "flare-lab-high-request-rate",
+  "flare-lab-web-scan-404",
+  "flare-lab-auth-bruteforce",
+  "flare-lab-server-errors",
+  "flare-lab-high-web-heuristic",
+  "flare-lab-scanner-user-agent",
+  "flare-lab-decoy-access"
+]

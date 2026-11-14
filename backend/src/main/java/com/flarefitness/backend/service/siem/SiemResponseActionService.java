@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @Service
 public class SiemResponseActionService {
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     private static final Logger LOGGER = LoggerFactory.getLogger(SiemResponseActionService.class);
     private final SiemIncidentRepository incidentRepository;
     private final SiemResponseActionRepository actionRepository;
@@ -135,6 +136,7 @@ public class SiemResponseActionService {
 
         incident.setUpdatedAt(now);incidentRepository.saveAndFlush(incident);
         sessions.revokePrevious(target,request.reason().trim());
+        if(changes!=null)changes.record("ACCOUNT_RESPONSE",incidentId,incident.getVersion());
         return toResponse(action);
     }
 

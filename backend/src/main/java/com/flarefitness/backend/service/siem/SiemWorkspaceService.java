@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SiemWorkspaceService {
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     public record Reference(@NotBlank String index,@NotBlank String id) { }
     public record Create(@NotBlank @Size(max=200) String title,@NotEmpty @Size(max=20) List<@Valid Reference> events) { }
     private final SiemEvidenceService evidence;
@@ -75,6 +76,10 @@ public class SiemWorkspaceService {
     @Transactional(readOnly=true)
     public ResponseTargets responseTargets(String id) {
         var incident=workflow.incidentProjection(id);
+        if (SocDecoyLineage.RULE.equals(incident.ruleId())) {
+            var direct = directDecoyAccounts(id, null);
+            return new ResponseTargets(direct, direct.isEmpty() ? "NO_AUTHENTICATED_EVENT" : "AVAILABLE", false);
+        }
         if(incident.classificationReason()!=null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))
             return new ResponseTargets(List.of(),"NO_AUTHENTICATED_EVENT",false);
         if(incident.targetUserId()!=null && incident.origin()!=IncidentOrigin.ELASTIC && incident.origin()!=IncidentOrigin.PREVENTION) {
@@ -88,6 +93,7 @@ public class SiemWorkspaceService {
         return new ResponseTargets(accounts.stream().limit(100).toList(),more?"PARTIAL":accounts.isEmpty()?"NO_AUTHENTICATED_EVENT":"AVAILABLE",more);
     }
     private List<ResponseAccount> authenticatedAccounts(SiemDtos.Incident incident,String selected) {
+        if (SocDecoyLineage.RULE.equals(incident.ruleId())) return directDecoyAccounts(incident.id(), selected);
         if(!"flare-web".equals(incident.serviceId()) || incident.sourceIp()==null || incident.firstSeen()==null || incident.lastSeen()==null
                 || incident.classificationReason()!=null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))return List.of();
         LocalDateTime to=incident.lastSeen(),from=incident.firstSeen().minusMinutes(5);if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);
@@ -101,6 +107,37 @@ public class SiemWorkspaceService {
               AND (e.event_type='HTTP_REQUEST' OR (e.event_type='AUTH' AND e.action='LOGIN' AND e.outcome='SUCCESS'))
             """+(selected==null?"":" AND e.actor_user_id=? ")+" GROUP BY e.actor_user_id,u.username ORDER BY u.username,e.actor_user_id LIMIT 101",
             (r,n)->new ResponseAccount(r.getString(1),r.getString(2),r.getString(3)),params.toArray());
+    }
+    private List<ResponseAccount> directDecoyAccounts(String incident, String selected) {
+        var parameters = new ArrayList<Object>(); parameters.add(incident);
+        if (selected != null) parameters.add(selected);
+        return jdbc.query("""
+                SELECT e.actor_user_id,u.username,MIN(e.id) AS event_id
+                FROM siem_incident_source_events l JOIN siem_security_events e ON BINARY e.id=BINARY l.event_id
+                JOIN tbl_nguoi_dung u ON BINARY u.id=BINARY e.actor_user_id
+                WHERE l.incident_id=? AND l.rule_id='flare-lab-decoy-access'
+                  AND e.action='DECOY_ACCESS' AND e.source_identity_kind='AUTHENTICATED'
+                  AND u.is_deleted=FALSE AND LOWER(u.role) IN ('customer','role_customer','khach hang','khách hàng')
+                """ + (selected == null ? "" : " AND e.actor_user_id=? ")
+                + " GROUP BY e.actor_user_id,u.username ORDER BY e.actor_user_id LIMIT 101",
+                (r,n) -> new ResponseAccount(r.getString(1),r.getString(2),r.getString(3)), parameters.toArray());
+    }
+    public void requireSourceSession(String incident, String session) {
+        var projection = workflow.incidentProjection(incident);
+        if (!SocDecoyLineage.RULE.equals(projection.ruleId())) return;
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM siem_incident_source_events l JOIN siem_security_events e ON BINARY e.id=BINARY l.event_id
+                WHERE l.incident_id=? AND l.rule_id='flare-lab-decoy-access'
+                  AND e.source_identity_kind='AUTHENTICATED' AND e.source_session_id=?
+                """, Integer.class, incident, session);
+        if (count == null || count == 0)
+            throw new AccessDeniedException("This session is not directly linked to the decoy event.");
+    }
+    public String sourceSession(String incident) {
+        if (!SocDecoyLineage.RULE.equals(workflow.incidentProjection(incident).ruleId())) return null;
+        var ids=jdbc.query("SELECT DISTINCT e.source_session_id FROM siem_incident_source_events l JOIN siem_security_events e ON BINARY e.id=BINARY l.event_id WHERE l.incident_id=? AND e.source_identity_kind='AUTHENTICATED' AND e.source_session_id IS NOT NULL LIMIT 2",
+                (r,n)->r.getString(1),incident);
+        return ids.size()==1?ids.getFirst():null;
     }
     /** Explicit SOC response to a server-authenticated account, never inferred from a supplied username. */
     public ResolvedAccount resolveResponseAccount(String id,String selected) {
@@ -122,6 +159,8 @@ public class SiemWorkspaceService {
                                     @NotBlank @Size(min=10,max=2000) String reason) { }
     @Transactional
     public SiemDtos.Incident linkAccountTarget(String id,LinkAccountTarget input,Authentication authentication) {
+        if (SocDecoyLineage.RULE.equals(workflow.incidentProjection(id).ruleId()))
+            throw new BadRequestException("Decoy response accounts come only from direct source evidence.");
         if(authentication==null || !(authentication.getPrincipal() instanceof CurrentUserPrincipal actor)
                 || !Set.of("ROLE_SOC","ROLE_ADMIN").contains(CurrentUserPrincipal.toAuthority(actor.getUser().getRole())))
             throw new AccessDeniedException("SOC permission required.");
@@ -175,6 +214,8 @@ public class SiemWorkspaceService {
         Set<String> refs=new HashSet<>(jdbc.query("SELECT elastic_index,elastic_id FROM siem_evidence_refs WHERE incident_id=?",
                 (r,n)->r.getString(1)+"\n"+r.getString(2),id));
         Set<String> ids=new HashSet<>();
+        refs.addAll(jdbc.query("SELECT source_index,source_document_id FROM siem_incident_source_events WHERE incident_id=?",(r,n)->r.getString(1)+"\n"+r.getString(2),id));
+        ids.addAll(jdbc.query("SELECT event_id FROM siem_incident_source_events WHERE incident_id=?",(r,n)->r.getString(1),id));
         ids.addAll(jdbc.query("SELECT r.source_event_id FROM siem_signature_requests r JOIN siem_recurrence_episodes e ON e.id=r.episode_id WHERE e.incident_id=?",(r,n)->r.getString(1),id));
         ids.addAll(jdbc.query("SELECT e.event_id FROM siem_auth_finding_events e JOIN siem_auth_findings f ON f.id=e.finding_id WHERE f.incident_id=?",(r,n)->r.getString(1),id));
         LocalDateTime from=incident.firstSeen().minusMinutes(5),to=incident.lastSeen().plusMinutes(5);
@@ -239,6 +280,7 @@ public class SiemWorkspaceService {
                 incident.getId(),hit.path("_index").asText(),hit.path("_id").asText(),hit.path("_source").path("trace").path("id").asText(null),now);
         jdbc.update("INSERT INTO siem_incident_history (id,incident_id,actor_user_id,action,detail,ngay_tao) VALUES (?,?,?,?,?,?)",
                 "siem-history-"+UUID.randomUUID(),incident.getId(),actor.getUser().getId(),"MANUAL_CASE_CREATED","Verified ELK references: "+hits.size(),now);
+        if(changes!=null)changes.record("INCIDENT",incident.getId(),incident.getVersion());
         return workflow.getIncident(incident.getId()).incident();
     }
 }

@@ -21,7 +21,14 @@ public class SocRulePublisher {
     private final boolean enabled;
     private final ObjectMapper json;
     private final HttpClient client;
+    private final boolean monitorReadEnabled;
 
+    public SocRulePublisher(ObjectMapper json,String origin,String space,String keyFile,boolean enabled,
+            String caFile,String storeFile,String passwordFile) {
+        this(json,origin,space,keyFile,enabled,caFile,storeFile,passwordFile,false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public SocRulePublisher(
             ObjectMapper json,
             @Value("${soc.v2.rules.kibana-origin:http://kibana:5601}") String origin,
@@ -31,8 +38,10 @@ public class SocRulePublisher {
             @Value("${soc.v2.rules.publish-enabled:false}") boolean enabled,
             @Value("${soc.v2.rules.tls-ca-file:}") String caFile,
             @Value("${soc.v2.rules.client-keystore-file:}") String storeFile,
-            @Value("${soc.v2.rules.client-password-file:}") String passwordFile) {
+            @Value("${soc.v2.rules.client-password-file:}") String passwordFile,
+            @Value("${soc.demo.monitor-read-enabled:false}") boolean monitorReadEnabled) {
         this.json = json;
+        this.monitorReadEnabled=monitorReadEnabled;
         this.base = URI.create(origin);
         this.enabled = enabled;
         this.keyFile = Path.of(keyFile);
@@ -52,7 +61,7 @@ public class SocRulePublisher {
                 HttpClient.newBuilder()
                         .connectTimeout(Duration.ofSeconds(3))
                         .followRedirects(HttpClient.Redirect.NEVER);
-        if (enabled && !caFile.isBlank()) builder.sslContext(tls(caFile, storeFile, passwordFile));
+        if ((enabled || monitorReadEnabled) && !caFile.isBlank()) builder.sslContext(tls(caFile, storeFile, passwordFile));
         this.client = builder.build();
         prefix = "/s/" + space + "/api/detection_engine/rules";
     }
@@ -103,6 +112,21 @@ public class SocRulePublisher {
 
     public boolean enabled() {
         return enabled;
+    }
+
+    public JsonNode monitorResourceReport() {
+        if(!monitorReadEnabled || !base.getScheme().equals("https"))
+            throw new ServiceUnavailableException("Private Monitor readiness reader is disabled.");
+        try {
+            var request=HttpRequest.newBuilder(base.resolve("/internal/resource-readiness"))
+                    .timeout(Duration.ofSeconds(2)).header("Accept","application/json").GET().build();
+            var response=client.send(request,HttpResponse.BodyHandlers.ofInputStream());
+            try(var input=response.body()) {
+                if(response.statusCode()!=200)throw new java.io.IOException();
+                byte[] bytes=input.readNBytes(32769);if(bytes.length>32768)throw new java.io.IOException();
+                return json.readTree(bytes);
+            }
+        }catch(Exception unavailable){throw new ServiceUnavailableException("Monitor readiness unavailable.");}
     }
 
     public JsonNode read(String ruleId) {

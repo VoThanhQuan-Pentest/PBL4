@@ -134,6 +134,18 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Da xay ra loi noi bo.");
     }
 
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    public ResponseEntity<ApiErrorResponse> handleClosedStream(
+            org.springframework.web.context.request.async.AsyncRequestNotUsableException exception,
+            jakarta.servlet.http.HttpServletRequest request) {
+        if("/api/siem/v2/events".equals(request.getRequestURI())
+                && Boolean.TRUE.equals(request.getAttribute(com.flarefitness.backend.controller.SocEventsController.AUTHORIZED_STREAM))) {
+            LOGGER.debug("Authorized SOC stream disconnected; no response body can be written.");
+            return null;
+        }
+        return handleUnexpected(exception);
+    }
+
     private String formatFieldError(FieldError fieldError) {
         return fieldError.getField() + ": " + fieldError.getDefaultMessage();
     }

@@ -1,0 +1,45 @@
+{
+  "name": "web-8",
+  "memory_mib": 8192,
+  "host_reserve_mib": 2048,
+  "disk_rules": {
+    "root": {
+      "min_free_mib": 8192,
+      "max_used_percent": 85
+    }
+  },
+  "services": {
+    "app": 1536,
+    "db": 1536,
+    "redis": 384,
+    "gateway": 512,
+    "nginx": 128,
+    "filebeat": 256,
+    "otel-collector": 256
+  },
+  "one_shots": {
+    "nginx-logs-init": 64,
+    "security-event-logs-init": 64,
+    "filebeat-data-init": 64
+  },
+  "source_log_budget_mib": 2048,
+  "running_services": [
+    "app",
+    "db",
+    "redis",
+    "gateway",
+    "nginx",
+    "filebeat"
+  ],
+  "required_services": [
+    "app",
+    "db",
+    "redis",
+    "gateway",
+    "nginx",
+    "filebeat",
+    "nginx-logs-init",
+    "security-event-logs-init",
+    "filebeat-data-init"
+  ]
+}

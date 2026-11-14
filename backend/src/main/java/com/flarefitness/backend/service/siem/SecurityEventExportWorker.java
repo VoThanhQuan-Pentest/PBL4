@@ -105,12 +105,19 @@ public class SecurityEventExportWorker {
         event.put("type", value.getEventType());
         event.put("action", value.getAction());
         event.put("outcome", value.getOutcome());
+        root.putObject("service").put("id", "flare-web");
+        if (value.getSourceIdentityKind() != null) {
+            ObjectNode identity = root.withObject("flare").putObject("identity");
+            identity.put("kind", value.getSourceIdentityKind());
+            if ("AUTHENTICATED".equals(value.getSourceIdentityKind()) && value.getSourceSessionId() != null)
+                identity.put("source_session_id", value.getSourceSessionId());
+        }
         if (value.getActorUserId() != null) root.putObject("user").put("id", value.getActorUserId());
         if (value.getTargetUserId() != null) {
             root.putObject("target").putObject("user").put("id", value.getTargetUserId());
         }
         if (value.getSourceIp() != null) root.putObject("source").put("ip", value.getSourceIp());
-        if (value.getRouteGroup() != null) root.putObject("flare").put("route_group", value.getRouteGroup());
+        if (value.getRouteGroup() != null) root.withObject("flare").put("route_group", value.getRouteGroup());
         if (value.getDemoLabel() != null) {
             ObjectNode flare = root.withObject("flare");
             flare.put("synthetic", true);
@@ -140,6 +147,10 @@ public class SecurityEventExportWorker {
             if(value.getRevocationReference()!=null)auth.put("revocation_reference",value.getRevocationReference());
         }
         if (value.getTraceId() != null) root.putObject("trace").put("id", value.getTraceId());
+        if (value.getTraceId() != null) root.withObject("http").withObject("request").put("id", value.getTraceId());
+        if (value.getOtelTraceId() != null && value.getOtelSpanId() != null) {
+            root.withObject("flare").putObject("otel").put("trace_id", value.getOtelTraceId()).put("span_id", value.getOtelSpanId());
+        }
         root.putObject("observer").put("type","backend");
         if(value.getActorUsername()!=null) root.withObject("user").put("name",value.getActorUsername());
         return mapper.writeValueAsString(root);

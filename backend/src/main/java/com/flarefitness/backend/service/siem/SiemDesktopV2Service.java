@@ -18,6 +18,7 @@ import java.util.*;
 
 @Service
 public class SiemDesktopV2Service {
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     @org.springframework.beans.factory.annotation.Autowired
     private SiemPreventionService prevention;
 
@@ -131,12 +132,14 @@ public class SiemDesktopV2Service {
             int size,
             boolean hasNext,
             String coverage,
-            boolean responseEnabled) {}
+            boolean responseEnabled,
+            String sourceSessionId) {}
 
     @Transactional(readOnly = true)
     public SessionPage sessions(String id, String account, int page, int size) {
         workspace.resolveResponseAccount(id, account);
-        var rows = sessions.list(account, page, size);
+        String source=workspace.sourceSession(id);
+        var rows = sessions.list(account, page, size,source);
         boolean more =
                 (long) (page + 1) * size
                         < jdbc.queryForObject(
@@ -149,7 +152,8 @@ public class SiemDesktopV2Service {
                 size,
                 more,
                 "OBSERVED_SESSIONS",
-                sessions.available());
+                sessions.available(),
+                source);
     }
 
     public record Revoke(
@@ -193,6 +197,7 @@ public class SiemDesktopV2Service {
         if (i.getStatus() != IncidentStatus.IN_PROGRESS || !actor.equals(i.getAssigneeUserId()))
             throw new AccessDeniedException("Claim the incident before revoking a session.");
         var resolved = workspace.resolveResponseAccount(id, request.targetUserId());
+        workspace.requireSourceSession(id, sessionId);
         sessions.lockUser(resolved.id());
         evidence.responseAccount(id, resolved.id(), resolved.eventId());
         sessions.revokeOne(sessionId, resolved.id(), reason(request.reason()));
@@ -219,6 +224,7 @@ public class SiemDesktopV2Service {
                 now);
         i.setUpdatedAt(now);
         incidents.saveAndFlush(i);
+        if(changes!=null)changes.record("SESSION_RESPONSE",id,i.getVersion());
         return new Response(request.requestId(), id, resolved.id(), sessionId, "APPLIED");
     }
 

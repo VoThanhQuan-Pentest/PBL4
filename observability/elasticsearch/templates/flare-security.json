@@ -111,6 +111,9 @@
               "properties": {
                 "method": {
                   "type": "keyword"
+                },
+                "id": {
+                  "type": "keyword"
                 }
               }
             },
@@ -168,12 +171,39 @@
                   "type": "keyword"
                 }
               }
+            },
+            "identity": {
+              "properties": {
+                "kind": {
+                  "type": "keyword"
+                },
+                "source_session_id": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "otel": {
+              "properties": {
+                "trace_id": {
+                  "type": "keyword"
+                },
+                "span_id": {
+                  "type": "keyword"
+                }
+              }
             }
           }
         },
         "observer": {
           "properties": {
             "type": {
+              "type": "keyword"
+            }
+          }
+        },
+        "service": {
+          "properties": {
+            "id": {
               "type": "keyword"
             }
           }

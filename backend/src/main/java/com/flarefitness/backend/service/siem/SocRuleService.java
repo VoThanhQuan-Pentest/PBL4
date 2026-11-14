@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class SocRuleService {
+    @org.springframework.beans.factory.annotation.Autowired private SocRuleJobStore jobStore;
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final SocRulePublisher publisher;
@@ -47,13 +49,22 @@ public class SocRuleService {
                             .filter(s -> !s.isBlank())
                             .toList()) {
                 var node = (ObjectNode) json.readTree(line);
-                templates.put(node.path("rule_id").asText(), normalize(node));
+                if (templates.put(node.path("rule_id").asText(), normalize(node)) != null)
+                    throw new IllegalStateException("Duplicate owned rule template.");
             }
         } catch (IOException e) {
             throw new IllegalStateException("Cannot load owned rule templates.", e);
         }
-        if (templates.size() != 6)
-            throw new IllegalStateException("Expected six owned demo templates.");
+        try (var manifest = getClass().getResourceAsStream("/soc/owned-rule-ids.json")) {
+            if (manifest == null) throw new IllegalStateException("Missing owned rule manifest.");
+            var ids = new LinkedHashSet<String>();
+            for (var id : json.readTree(manifest))
+                if (!ids.add(id.asText())) throw new IllegalStateException("Duplicate owned rule ID.");
+            if (!templates.keySet().equals(ids))
+                throw new IllegalStateException("Owned rule manifest does not match templates.");
+        } catch (IOException invalid) {
+            throw new IllegalStateException("Cannot read owned rule manifest.", invalid);
+        }
     }
 
     public record Catalog(
@@ -259,6 +270,7 @@ public class SocRuleService {
                 "UPDATE siem_rule_catalog SET version=version+1,updated_at=? WHERE rule_id=?",
                 LocalDateTime.now(ZoneOffset.UTC),
                 id);
+        changes.record("RULE_CATALOG",id,0);
         return revision;
     }
 
@@ -298,6 +310,7 @@ public class SocRuleService {
                 r.checksum(),
                 LocalDateTime.now(ZoneOffset.UTC),
                 id);
+        changes.record("RULE_CATALOG",id,0);
         return catalog(id);
     }
 
@@ -422,6 +435,7 @@ public class SocRuleService {
                 end,
                 minutes,
                 LocalDateTime.now(ZoneOffset.UTC));
+        changes.record("RULE_JOB",id,0);
         return job(id);
     }
 
@@ -473,9 +487,7 @@ public class SocRuleService {
     }
 
     void runNext() {
-        jdbc.update(
-                "UPDATE siem_rule_jobs SET state='PENDING' WHERE state='RUNNING' AND started_at<?",
-                LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2));
+        jobStore.recoverStale();
         var ids =
                 jdbc.query(
                         "SELECT id FROM siem_rule_jobs WHERE state='PENDING' OR (state='UNKNOWN'"
@@ -484,12 +496,7 @@ public class SocRuleService {
                         (r, n) -> r.getString(1));
         if (ids.isEmpty()) return;
         String id = ids.getFirst();
-        if (jdbc.update(
-                        "UPDATE siem_rule_jobs SET state='RUNNING',attempts=attempts+1,started_at=?"
-                            + " WHERE id=? AND state IN ('PENDING','UNKNOWN')",
-                        LocalDateTime.now(ZoneOffset.UTC),
-                        id)
-                != 1) return;
+        if (!jobStore.begin(id)) return;
         var row = jdbc.queryForList("SELECT * FROM siem_rule_jobs WHERE id=?", id).getFirst();
         var revision = revision(row.get("revision_id").toString());
         try {
@@ -553,37 +560,17 @@ public class SocRuleService {
                     if (!hash(actual).equals(revision.checksum()))
                         throw new ConflictException("READBACK_MISMATCH");
                 }
-                jdbc.update(
-                        "UPDATE siem_rule_catalog SET"
-                            + " active_revision=?,active_hash=?,state='APPLIED',version=version+1,updated_at=?"
-                            + " WHERE rule_id=? AND (active_revision IS NULL OR active_revision<>?"
-                            + " OR active_hash<>?)",
-                        revision.id(),
-                        revision.checksum(),
-                        LocalDateTime.now(ZoneOffset.UTC),
-                        revision.ruleId(),
-                        revision.id(),
-                        revision.checksum());
+                jobStore.applied(id,revision.ruleId(),revision.id(),revision.checksum());
                 result.put("verified", true);
             }
-            jdbc.update(
-                    "UPDATE siem_rule_jobs SET state='SUCCEEDED',result_json=?,completed_at=? WHERE"
-                        + " id=?",
-                    encode(result),
-                    LocalDateTime.now(ZoneOffset.UTC),
-                    id);
+            jobStore.succeeded(id,encode(result));
         } catch (Exception e) {
             String code = e instanceof ConflictException ? e.getMessage() : "PUBLISHER_UNAVAILABLE";
             String state =
                     "PUBLISH".equals(row.get("action")) && !(e instanceof ConflictException)
                             ? "UNKNOWN"
                             : "FAILED";
-            jdbc.update(
-                    "UPDATE siem_rule_jobs SET state=?,error_code=?,completed_at=? WHERE id=?",
-                    state,
-                    code,
-                    LocalDateTime.now(ZoneOffset.UTC),
-                    id);
+            jobStore.failed(id,state,code);
         }
     }
 
@@ -609,6 +596,7 @@ public class SocRuleService {
                 "UPDATE siem_rule_catalog SET version=version+1,updated_at=? WHERE rule_id=?",
                 LocalDateTime.now(ZoneOffset.UTC),
                 old.ruleId());
+        changes.record("RULE_CATALOG",old.ruleId(),0);
         return restored;
     }
 
@@ -641,6 +629,7 @@ public class SocRuleService {
                 actor,
                 input.reason().trim(),
                 LocalDateTime.now(ZoneOffset.UTC));
+        changes.record("RULE_JOB",id,0);
         return job(id);
     }
 

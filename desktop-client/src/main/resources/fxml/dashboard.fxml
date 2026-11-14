@@ -22,6 +22,7 @@
             <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Block account" onAction="#showAccountBlocks" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="Rules ELK" onAction="#showRules" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button text="Trung tâm kiểm chứng" onAction="#showValidation" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
             <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
             <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
             <Region VBox.vgrow="ALWAYS"/>

@@ -38,6 +38,7 @@ class SiemAlertIngestionServiceTest {
                 incidents, alerts, history, windows, checkpoints, new SiemClassificationEngine());
         org.springframework.test.util.ReflectionTestUtils.setField(service,"jdbc",jdbc);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"snapshots",snapshots);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"decoyLineage",org.mockito.Mockito.mock(SocDecoyLineage.class));
     }
 
     @Test

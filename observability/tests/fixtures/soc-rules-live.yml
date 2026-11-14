@@ -19,7 +19,7 @@ services:
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: isolated-fixture-encryption-key-32-characters
       XPACK_SECURITY_ENCRYPTIONKEY: isolated-fixture-security-key-32-characters
       XPACK_REPORTING_ENCRYPTIONKEY: isolated-fixture-reporting-key-32-characters
-      NODE_OPTIONS: --max-old-space-size=768
+      NODE_OPTIONS: --max-old-space-size=1536
       TELEMETRY_ENABLED: "false"
-    mem_limit: 1400m
+    mem_limit: 2g
     ports: ["127.0.0.1::5601"]

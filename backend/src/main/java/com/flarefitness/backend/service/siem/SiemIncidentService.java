@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SiemIncidentService {
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
     private final SiemIncidentRepository incidentRepository;
     private final SiemAlertRefRepository alertRefRepository;
     private final SiemIncidentNoteRepository noteRepository;
@@ -321,6 +322,7 @@ public class SiemIncidentService {
         if (note != null && !note.equals(reason)) saveNote(saved.getId(), actorId, note);
         saveHistory(saved.getId(), actorId, request.action().name(), previous,
                 saved.getStatus() + "/" + saved.getConclusion() + "/" + saved.getAssigneeUserId(), reason);
+        if(changes!=null)changes.record("INCIDENT",saved.getId(),saved.getVersion());
         return toIncident(saved);
     }
 

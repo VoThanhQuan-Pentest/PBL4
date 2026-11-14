@@ -38,6 +38,22 @@ public class SiemSecurityEvent extends BaseEntity {
     private String userAgentFamily;
     @Column(name = "trace_id", length = 64)
     private String traceId;
+    @Column(name = "otel_trace_id", length = 32)
+    private String otelTraceId;
+    @Column(name = "otel_span_id", length = 16)
+    private String otelSpanId;
+    public String getOtelTraceId() { return otelTraceId; }
+    public void setOtelTraceId(String value) { otelTraceId = value; }
+    public String getOtelSpanId() { return otelSpanId; }
+    public void setOtelSpanId(String value) { otelSpanId = value; }
+    @Column(name = "source_session_id", length = 64)
+    private String sourceSessionId;
+    @Column(name = "source_identity_kind", length = 16)
+    private String sourceIdentityKind;
+    public String getSourceSessionId() { return sourceSessionId; }
+    public void setSourceSessionId(String value) { sourceSessionId = value; }
+    public String getSourceIdentityKind() { return sourceIdentityKind; }
+    public void setSourceIdentityKind(String value) { sourceIdentityKind = value; }
     @Column(name = "exported_at")
     @UtcDateTime
     private LocalDateTime exportedAt;

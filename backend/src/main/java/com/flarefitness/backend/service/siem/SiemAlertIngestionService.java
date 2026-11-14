@@ -37,6 +37,8 @@ public class SiemAlertIngestionService {
     private final SiemClassificationEngine classificationEngine;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired private SiemV2EvidenceService snapshots;
+    @org.springframework.beans.factory.annotation.Autowired private SocDecoyLineage decoyLineage;
+    @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
 
     public SiemAlertIngestionService(
             SiemIncidentRepository incidentRepository,
@@ -61,21 +63,35 @@ public class SiemAlertIngestionService {
         int duplicates = 0;
         LocalDateTime latest = null;
         for (SiemElasticGateway.ElasticAlert alert : alerts) {
+            var source = decoyLineage.resolve(alert);
             LocalDateTime detectedTime=parseTimestamp(alert.timestamp());
-            LocalDateTime eventTime=sourceTime(alert,detectedTime);
+            LocalDateTime eventTime=source == null ? sourceTime(alert,detectedTime) : source.at();
             latest = latest == null || detectedTime.isAfter(latest) ? detectedTime : latest;
             if (alertRefRepository.existsByElasticAlertId(alert.id())) {
                 duplicates++;
                 repairIncompleteIncident(alert);
                 continue;
             }
-            String sourceIp = alert.sourceIps().size() == 1 ? alert.sourceIps().getFirst() : null;
+            String sourceIp = source != null ? source.ip() : alert.sourceIps().size() == 1 ? alert.sourceIps().getFirst() : null;
             boolean missingData = blank(alert.timestamp()) || blank(alert.ruleId())
-                    || blank(alert.serviceId()) || sourceIp == null;
-            String groupingKey = groupingKey(alert, sourceIp, eventTime, missingData || alert.sourceIps().size() != 1);
+                    || blank(alert.serviceId()) || sourceIp == null
+                    || SocDecoyLineage.RULE.equals(alert.ruleId()) && source == null;
+            String groupingKey;
+            if (SocDecoyLineage.RULE.equals(alert.ruleId())) {
+                String identity = source == null ? "unknown:" + alert.id()
+                        : "GUEST".equals(source.identityKind()) ? "guest:" + source.ip() + ":demo_decoy"
+                        : source.sessionId() != null ? "session:" + source.sessionId() : "event:" + source.eventId();
+                groupingKey = "decoy:" + sha256(alert.serviceId() + "|" + alert.ruleId() + "|" + identity + "|" + bucketStart(eventTime));
+            } else groupingKey = groupingKey(alert, sourceIp, eventTime, missingData || alert.sourceIps().size() != 1);
             var existingIncident = incidentRepository.findByGroupingKey(groupingKey);
+            if (source != null) {
+                var linked = jdbc.query("SELECT incident_id FROM siem_incident_source_events WHERE rule_id=? AND event_id=?",
+                        (r,n) -> r.getString(1), alert.ruleId(), source.eventId());
+                if (!linked.isEmpty()) existingIncident = incidentRepository.findById(linked.getFirst());
+            }
             String previousId=null;
-            while(existingIncident.isPresent() && existingIncident.get().getStatus()==IncidentStatus.CLOSED && eventTime.isAfter(closedAt(existingIncident.get()))) {
+            while(existingIncident.isPresent() && existingIncident.get().getStatus()==IncidentStatus.CLOSED && eventTime.isAfter(closedAt(existingIncident.get()))
+                    && (source == null || jdbc.queryForObject("SELECT COUNT(*) FROM siem_incident_source_events WHERE rule_id=? AND event_id=?",Integer.class,alert.ruleId(),source.eventId()) == 0)) {
                 previousId=existingIncident.get().getId();groupingKey="episode:"+sha256(groupingKey+"|after|"+previousId);
                 existingIncident=incidentRepository.findByGroupingKey(groupingKey);
             }
@@ -104,6 +120,13 @@ public class SiemAlertIngestionService {
             alertRefRepository.saveAndFlush(ref);
             try{jdbc.update("UPDATE siem_alert_refs SET detection_context=?,detected_at=? WHERE id=?",new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(alert.detectionContext()),detectedTime,ref.getId());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
             snapshots.alert(incident.getId(),alert);
+            if(changes!=null)changes.record("INCIDENT",incident.getId(),incident.getVersion());
+            if (source != null) {
+                snapshots.pin(incident.getId(), source.eventId());
+                jdbc.update("INSERT IGNORE INTO siem_incident_source_events(rule_id,event_id,incident_id,source_index,source_document_id,created_at) VALUES (?,?,?,?,?,?)",
+                        alert.ruleId(), source.eventId(), incident.getId(), alert.detectionContext().get("source_index"),
+                        alert.detectionContext().get("source_document_id"), LocalDateTime.now(ZoneOffset.UTC));
+            }
             if(incident.getStatus()==IncidentStatus.CLOSED){
                 incident.setAlertCount((int)alertRefRepository.countByIncidentId(incident.getId()));incidentRepository.save(incident);
                 historyRepository.save(history(incident.getId(),"LATE_EVIDENCE_RETAINED","CLOSED","CLOSED","Late source evidence retained; closure preserved"));continue;

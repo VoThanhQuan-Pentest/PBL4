@@ -423,6 +423,35 @@ public class SiemElasticGateway {
         }
     }
 
+    JsonNode traceDocuments(String traceId,Path readerKey) {
+        ensureEnabled();
+        if(!traceId.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Invalid trace ID.");
+        try {
+            if(!readerKey.isAbsolute()||!Files.isRegularFile(readerKey,java.nio.file.LinkOption.NOFOLLOW_LINKS)||Files.size(readerKey)>512)
+                throw new java.io.IOException("Trace reader key unavailable");
+            byte[] keyBytes;
+            try(var input=Files.newInputStream(readerKey,java.nio.file.LinkOption.NOFOLLOW_LINKS)){keyBytes=input.readNBytes(513);}
+            if(keyBytes.length>512)throw new java.io.IOException("Trace reader key invalid");
+            String key=new String(keyBytes,StandardCharsets.UTF_8).trim();
+            if(!key.matches("[A-Za-z0-9+/=_-]{16,512}"))throw new java.io.IOException("Trace reader key invalid");
+            var filters=List.of(Map.of("term",Map.of("trace_id",traceId)),
+                    Map.of("range",Map.of("@timestamp",Map.of("gte","now-24h","lte","now+1m"))));
+            String body=objectMapper.writeValueAsString(Map.of("size",101,"track_total_hits",101,
+                    "query",Map.of("bool",Map.of("filter",filters)),
+                    "sort",List.of(Map.of("@timestamp","asc"),Map.of("span_id","asc")),
+                    "_source",List.of("@timestamp","trace_id","span_id","parent_span_id","duration","attributes","resource.attributes","status.code")));
+            var request=HttpRequest.newBuilder(URI.create(baseUrl+"/traces-flare.app-lab/_search")).timeout(Duration.ofSeconds(5))
+                    .header("Authorization","ApiKey "+key).header("Content-Type","application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            var response=client().send(request,HttpResponse.BodyHandlers.ofInputStream());
+            try(var input=response.body()) {
+                if(response.statusCode()<200||response.statusCode()>=300)throw new java.io.IOException("Trace read failed");
+                byte[] bytes=input.readNBytes(262145);if(bytes.length>262144)throw new java.io.IOException("Trace read budget exceeded");
+                return objectMapper.readTree(bytes);
+            }
+        }catch(Exception unavailable){throw new ServiceUnavailableException("Trace data unavailable; security events are independent.");}
+    }
+
     private HttpClient client() throws Exception {
         HttpClient current = httpClient;
         if (current != null) return current;
@@ -526,6 +555,25 @@ public class SiemElasticGateway {
     }
     private Map<String,Object> detectionContext(JsonNode source){
         Map<String,Object> context=new LinkedHashMap<>();
+        if ("flare-lab-decoy-access".equals(firstText(source, "/kibana/alert/rule/rule_id", "/rule/id"))) {
+            String eventId = text(source, "/event/id");
+            if (eventId != null && eventId.matches("[0-9a-f-]{36}")) context.put("source_event_id", eventId);
+            JsonNode ancestors = field(source, "/kibana/alert/ancestors");
+            if (ancestors.isArray() && ancestors.size() <= 16) {
+                for (JsonNode ancestor : ancestors) {
+                    if ("event".equals(ancestor.path("type").asText())
+                            && ancestor.path("index").asText().startsWith(".ds-logs-flare.security-lab-")) {
+                        String id = ancestor.path("id").asText();
+                        String index = ancestor.path("index").asText();
+                        if (id.length() <= 255 && index.length() <= 255) {
+                            context.put("source_document_id", id);
+                            context.put("source_index", index);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         for(var entry:Map.of("revision","/kibana/alert/rule/revision","type","/kibana/alert/rule/type","window","/kibana/alert/rule/parameters/from","interval","/kibana/alert/rule/parameters/interval","threshold","/kibana/alert/rule/parameters/threshold/value","observed_count","/kibana/alert/threshold_result/count","source_event_at","/kibana/alert/original_time").entrySet()){
             var value=field(source,entry.getValue());if(value.isValueNode()&&!value.isNull()){String text=value.asText();context.put(entry.getKey(),text.substring(0,Math.min(255,text.length())));}
         }

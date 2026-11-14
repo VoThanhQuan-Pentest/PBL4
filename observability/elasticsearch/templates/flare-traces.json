@@ -1,0 +1,62 @@
+{
+  "index_patterns": [
+    "traces-flare.app-lab"
+  ],
+  "priority": 510,
+  "data_stream": {},
+  "template": {
+    "settings": {
+      "index.number_of_shards": 1,
+      "index.number_of_replicas": 0
+    },
+    "lifecycle": {
+      "data_retention": "1d"
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {
+          "type": "date_nanos"
+        },
+        "trace_id": {
+          "type": "keyword"
+        },
+        "span_id": {
+          "type": "keyword"
+        },
+        "parent_span_id": {
+          "type": "keyword"
+        },
+        "name": {
+          "type": "keyword"
+        },
+        "kind": {
+          "type": "keyword"
+        },
+        "duration": {
+          "type": "unsigned_long"
+        },
+        "attributes": {
+          "type": "flattened"
+        },
+        "resource": {
+          "properties": {
+            "attributes": {
+              "type": "flattened"
+            }
+          }
+        },
+        "status": {
+          "properties": {
+            "code": {
+              "type": "keyword"
+            }
+          }
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Private bounded manual spans; no APM integration required"
+  }
+}

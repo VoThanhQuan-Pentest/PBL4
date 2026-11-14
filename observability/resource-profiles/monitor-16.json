@@ -1,0 +1,33 @@
+{
+  "name": "monitor-16",
+  "memory_mib": 16384,
+  "host_reserve_mib": 2048,
+  "disk_rules": {
+    "root": {
+      "min_free_mib": 5120,
+      "max_used_percent": 85
+    },
+    "elastic": {
+      "min_free_mib": 16384,
+      "max_used_percent": 80
+    }
+  },
+  "services": {
+    "elasticsearch": 6144,
+    "logstash": 2048,
+    "kibana": 2048,
+    "rule-control": 64
+  },
+  "running_services": [
+    "elasticsearch",
+    "logstash",
+    "kibana",
+    "rule-control"
+  ],
+  "required_services": [
+    "elasticsearch",
+    "logstash",
+    "kibana",
+    "rule-control"
+  ]
+}

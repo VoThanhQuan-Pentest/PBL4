@@ -1,0 +1,20 @@
+{
+  "name": "local-native-rules",
+  "memory_mib": 15360,
+  "host_reserve_mib": 2048,
+  "disk_rules": {
+    "root": {
+      "min_free_mib": 30720,
+      "max_used_percent": 85
+    }
+  },
+  "services": {
+    "elasticsearch-fixture": 1800,
+    "kibana-fixture": 2048,
+    "mysql-fixture": 512,
+    "redis-fixture": 128,
+    "backend-fixture": 768,
+    "build": 768,
+    "collector-fixture": 256
+  }
+}

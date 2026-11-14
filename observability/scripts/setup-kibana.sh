@@ -72,4 +72,4 @@ install -d -m 0750 "${ROOT_DIR}/observability/runtime"
 "${ROOT_DIR}/observability/scripts/export-kibana-objects.sh" \
   "${ROOT_DIR}/observability/runtime/kibana-9.4.2-export.ndjson"
 
-printf 'Kibana space, 18 panels, three dashboards and six owned rules are present; existing definitions were preserved.\n'
+printf 'Kibana space, 18 panels, three dashboards and owned rules are present; existing definitions were preserved.\n'

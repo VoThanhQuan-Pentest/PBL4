@@ -63,8 +63,8 @@ class DashboardFxmlSmokeTest {
                 stage.show();
                 root.applyCss();
                 root.layout();
-                assertEquals(7, root.lookupAll(".nav-button").size());
-                assertEquals(java.util.Set.of("Dashboard","Incident queue","Block IP","Block account","Rules ELK","History","GeoIP & IP intelligence"),
+                assertEquals(8, root.lookupAll(".nav-button").size());
+                assertEquals(java.util.Set.of("Dashboard","Incident queue","Block IP","Block account","Rules ELK","Trung tâm kiểm chứng","History","GeoIP & IP intelligence"),
                         root.lookupAll(".nav-button").stream().map(node -> ((javafx.scene.control.Button)node).getText()).collect(java.util.stream.Collectors.toSet()));
                 assertEquals(0, root.lookupAll(".donut-card").size());
                 assertEquals(1, root.lookupAll(".bar-chart").size());

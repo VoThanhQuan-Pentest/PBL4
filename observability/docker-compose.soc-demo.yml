@@ -1,0 +1,14 @@
+# Optional validation overlay. Include only after private key and two fixture accounts are prepared.
+services:
+  app:
+    environment:
+      SOC_DEMO_VALIDATION_ENABLED: "${SOC_DEMO_VALIDATION_ENABLED:-false}"
+      SOC_DEMO_VALIDATION_KEY_FILE: /run/flare-secrets/validation.key
+      SOC_DEMO_FIXTURE_USER_A: "${SOC_DEMO_FIXTURE_USER_A:-}"
+      SOC_DEMO_FIXTURE_USER_B: "${SOC_DEMO_FIXTURE_USER_B:-}"
+    volumes:
+      - type: bind
+        source: ${SOC_DEMO_SECRETS_DIR:?Set the resolved new secret directory}/validation.key
+        target: /run/flare-secrets/validation.key
+        read_only: true
+        bind: {create_host_path: false}

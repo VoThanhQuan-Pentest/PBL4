@@ -14,7 +14,7 @@ import java.util.*;
 
 public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
     private final SiemApiClient api;
-    private final Label state = label("Đang tải sáu rule ELK…");
+    private final Label state = label("Đang tải các rule ELK…");
     private final TableView<JsonNode> catalog = new TableView<>(),
             revisions = new TableView<>(),
             jobs = new TableView<>();
@@ -35,6 +35,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
             restore = new Button("Khôi phục thành bản nháp"),
             reconcile = new Button("Đối chiếu phát hành chưa rõ");
     private boolean closed, busy, publisherConfigured;
+    private java.util.concurrent.CompletableFuture<?> jobRefresh;
     private long generation;
 
     public RuleWorkbenchPane(SiemApiClient api) {
@@ -409,6 +410,22 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
                                             data.getLast().forEach(j::add);
                                             jobs.getItems().setAll(j);
                                         }));
+    }
+
+    public java.util.concurrent.CompletableFuture<?> refreshJobsOnly() {
+        var row=selected();
+        if(closed||row==null)return java.util.concurrent.CompletableFuture.completedFuture(null);
+        if(jobRefresh!=null&&!jobRefresh.isDone())return jobRefresh;
+        String id=text(row,"rule_id");
+        jobRefresh=api.v2Read("/rules/"+id+"/jobs").thenAccept(data->Platform.runLater(()-> {
+            if(closed||selected()==null||!id.equals(text(selected(),"rule_id")))return;
+            var next=new ArrayList<JsonNode>();data.forEach(next::add);
+            if(!jobs.getItems().equals(next)) {
+                jobs.getItems().setAll(next);
+                state.setText("Trạng thái tác vụ đã cập nhật. Làm mới catalog trước khi gửi thay đổi cấu hình.");
+            }
+        }));
+        return jobRefresh;
     }
 
     @Override

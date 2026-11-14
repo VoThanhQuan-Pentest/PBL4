@@ -48,6 +48,7 @@ public class IpAddressResolver {
         }
         return trustedProxyCidrs.stream().anyMatch(block -> block.contains(ipAddress));
     }
+    public boolean trustsTransportPeer(String address) { return isTrustedProxy(normalizeIp(address)); }
 
     private static String normalizeIp(String value) {
         String ipAddress = String.valueOf(value == null ? "" : value).trim();
