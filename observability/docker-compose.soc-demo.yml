@@ -2,6 +2,7 @@
 services:
   app:
     environment:
+      SOC_AUTOMATION_ENABLED: "${SOC_AUTOMATION_ENABLED:-false}"
       SOC_DEMO_VALIDATION_ENABLED: "${SOC_DEMO_VALIDATION_ENABLED:-false}"
       SOC_DEMO_VALIDATION_KEY_FILE: /run/flare-secrets/validation.key
       SOC_DEMO_FIXTURE_USER_A: "${SOC_DEMO_FIXTURE_USER_A:-}"

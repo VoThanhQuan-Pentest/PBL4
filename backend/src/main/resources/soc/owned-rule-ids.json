@@ -2,8 +2,14 @@
   "flare-lab-high-request-rate",
   "flare-lab-web-scan-404",
   "flare-lab-auth-bruteforce",
+  "flare-lab-auth-spraying",
+  "flare-lab-auth-distributed",
+  "flare-lab-crs-sqli",
+  "flare-lab-crs-xss",
+  "flare-lab-crs-traversal",
+  "flare-lab-sensitive-paths",
+  "flare-lab-authz-denied",
   "flare-lab-server-errors",
-  "flare-lab-high-web-heuristic",
   "flare-lab-scanner-user-agent",
   "flare-lab-decoy-access"
 ]

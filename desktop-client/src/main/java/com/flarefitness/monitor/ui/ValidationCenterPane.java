@@ -46,7 +46,7 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
         this.openIncident = openIncident;
         setId("validation-center");
         getStyleClass().add("panel");
-        scenario.getItems().setAll("SESSION_REVOKE", "GUEST");
+        scenario.getItems().setAll("SESSION_REVOKE", "AUTO_SESSION_REVOKE", "AUTO_IP_BLOCK", "GUEST");
         scenario.setValue("SESSION_REVOKE");
         start.setDisable(true);
         cancel.setDisable(true);

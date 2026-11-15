@@ -99,6 +99,28 @@
                 },
                 "provenance": {
                   "type": "keyword"
+                },
+                "crs": {
+                  "properties": {
+                    "rule_ids": {
+                      "type": "integer"
+                    },
+                    "families": {
+                      "type": "keyword"
+                    },
+                    "anomaly_score": {
+                      "type": "integer"
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    },
+                    "engine": {
+                      "type": "keyword"
+                    }
+                  }
+                },
+                "validation_challenge_hash": {
+                  "type": "keyword"
                 }
               }
             }
@@ -118,6 +140,24 @@
             },
             "port": {
               "type": "integer"
+            }
+          }
+        },
+        "service": {
+          "properties": {
+            "id": {
+              "type": "keyword"
+            }
+          }
+        },
+        "http": {
+          "properties": {
+            "request": {
+              "properties": {
+                "id": {
+                  "type": "keyword"
+                }
+              }
             }
           }
         }

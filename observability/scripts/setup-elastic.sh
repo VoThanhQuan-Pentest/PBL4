@@ -73,6 +73,9 @@ if elastic_api GET '/_data_stream/logs-flare.security-lab' </dev/null >/dev/null
 fi
 put_file '/_index_template/flare-security-errors' "${ROOT_DIR}/observability/elasticsearch/templates/flare-security-error.json"
 put_file '/_index_template/flare-prevention-events' "${ROOT_DIR}/observability/elasticsearch/templates/flare-prevention.json"
+if elastic_api GET '/_data_stream/logs-flare.prevention-lab' </dev/null >/dev/null 2>&1; then
+  jq '.template.mappings' "${ROOT_DIR}/observability/elasticsearch/templates/flare-prevention.json" | elastic_api PUT '/logs-flare.prevention-lab/_mapping' >/dev/null
+fi
 put_file '/_index_template/flare-prevention-errors' "${ROOT_DIR}/observability/elasticsearch/templates/flare-prevention-error.json"
 
 jq -nc '{cluster:["monitor"],indices:[{names:["logs-nginx.access-lab","logs-nginx.parse_error-lab","logs-flare.security-lab","logs-flare.security_error-lab","logs-flare.prevention-lab","logs-flare.prevention_error-lab"],privileges:["auto_configure","create_doc"]}],applications:[],run_as:[],metadata:{description:"Logstash health monitoring plus write-only access to Flare lab streams"}}' |

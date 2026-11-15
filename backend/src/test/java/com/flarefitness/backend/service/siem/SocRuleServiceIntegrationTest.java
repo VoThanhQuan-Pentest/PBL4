@@ -241,4 +241,13 @@ class SocRuleServiceIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(rules.job(job.id()).state()).isEqualTo("SUCCEEDED");
         verify(publisher, times(1)).update(any());
     }
+    @Test void retirementIsExplicitIdempotentAndCannotReenableTheOldHeuristic() throws Exception {
+        String retired="flare-lab-high-web-heuristic";when(publisher.enabled()).thenReturn(true);
+        var remote=rules.catalog(retired).template().deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)remote).put("enabled",true);
+        when(publisher.read(retired)).thenReturn(remote);var current=rules.refresh(retired,mutation(rules.catalog(retired).version()),soc());
+        assertThatThrownBy(()->rules.draft(retired,new SocRuleService.Draft(current.version(),request(),"Do not reactivate retired logic",null,2,"HIGH",true,List.of(),List.of()),soc())).isInstanceOf(com.flarefitness.backend.exception.BadRequestException.class);
+        var input=mutation(current.version());var disabled=rules.adopt(retired,input,soc());assertThat(disabled.definition().path("enabled").asBoolean()).isFalse();
+        assertThat(rules.adopt(retired,input,soc()).id()).isEqualTo(disabled.id());
+        assertThat(rules.list()).hasSize(13);
+    }
 }

@@ -68,10 +68,11 @@ public class SocValidationObservation {
         boolean decoy = "/api/demo/decoy-admin-backup".equals(request.getRequestURI());
         String kind = challenge.get("kind").toString(),
                 label = challenge.get("context_label").toString();
-        if (decoy != "DECOY".equals(kind)) return;
+        boolean autoIp = "AUTO_IP_BLOCK".equals(run.get("scenario"));
+        if (autoIp ? decoy : decoy != "DECOY".equals(kind)) return;
         if (jdbc.update(
                         "UPDATE soc_validation_challenges SET consumed_at=? WHERE id=? AND"
-                            + " consumed_at IS NULL AND expires_at>?",
+                                + " consumed_at IS NULL AND expires_at>?",
                         now,
                         challenge.get("id"),
                         now)
@@ -125,6 +126,19 @@ public class SocValidationObservation {
                                     user,
                                     run.get("incident_id"),
                                     now);
+                    if ("AUTO_SESSION_REVOKE".equals(run.get("scenario")))
+                        actions =
+                                SocUtcRows.query(
+                                        jdbc,
+                                        "SELECT id AS request_id FROM soc_automation_decisions"
+                                            + " WHERE session_id=? AND target_type='SESSION' AND"
+                                            + " target=? AND incident_id=? AND"
+                                            + " action='REVOKE_SESSION' AND state='APPLIED' AND"
+                                            + " created_at<=? ORDER BY created_at DESC LIMIT 1",
+                                        run.get("automation_session_id"),
+                                        session,
+                                        run.get("incident_id"),
+                                        now);
                     if (actions.size() == 1) {
                         proof = "SINGLE_SESSION_REVOKED";
                         operation = actions.getFirst().get("request_id").toString();
@@ -166,8 +180,8 @@ public class SocValidationObservation {
                             SocUtcRows.query(
                                     jdbc,
                                     "SELECT session_id FROM soc_validation_observations WHERE"
-                                        + " run_id=? AND kind='BASELINE' AND context_label='A1'"
-                                        + " ORDER BY observed_at,challenge_id LIMIT 1",
+                                            + " run_id=? AND kind='BASELINE' AND context_label='A1'"
+                                            + " ORDER BY observed_at,challenge_id LIMIT 1",
                                     runId);
                     if (!"GUEST".equals(label)
                             && (before.size() != 1
@@ -181,6 +195,8 @@ public class SocValidationObservation {
                 }
             }
         }
+        if (autoIp && "DECOY".equals(kind) && "ACCEPTED".equals(proof))
+            proof = "ATTACK_REQUEST_ACCEPTED";
         jdbc.update(
                 "INSERT INTO"
                     + " soc_validation_observations(challenge_id,run_id,kind,context_label,user_id,session_id,auth_version,http_status,proof_code,source_event_id,response_request_id,observed_at)"
@@ -197,6 +213,13 @@ public class SocValidationObservation {
                 event,
                 operation,
                 now);
+        String requestId = org.slf4j.MDC.get("traceId");
+        if (requestId != null && requestId.matches("[A-Za-z0-9_-]{8,64}"))
+            jdbc.update(
+                    "UPDATE soc_validation_observations SET observed_request_id=? WHERE"
+                        + " challenge_id=?",
+                    requestId,
+                    challenge.get("id"));
         changes.record("VALIDATION", runId, 0);
     }
 }

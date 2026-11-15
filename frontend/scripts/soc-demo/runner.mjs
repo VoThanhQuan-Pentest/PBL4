@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser, contexts = new Map(), pages = new Map(), initialized = false, stopped = false;
+let scenario;
 let origin, requests = 0, active = 0, gate = Promise.resolve(), lastDispatch = 0;
 let lowMemory = 0, highCpuSince, previousCpu, timer, deadline;
 const inFlight = new WeakSet();
@@ -44,7 +45,8 @@ async function init(command) {
   if (version !== '1.61.1') throw Error('PINNED_PLAYWRIGHT_REQUIRED');
   const { chromium } = await import('@playwright/test');
   const config = await readFixtureFile(command.credential_file); origin = new URL(config.origin).origin;
-  if (!['SESSION_REVOKE','GUEST'].includes(command.scenario)) throw Error('SCENARIO_INVALID');
+  if (!['SESSION_REVOKE','AUTO_SESSION_REVOKE','AUTO_IP_BLOCK','GUEST'].includes(command.scenario)) throw Error('SCENARIO_INVALID');
+  scenario=command.scenario;
   deadline = Date.now() + 600000;
   browser = await chromium.launch({ headless: false });
   browser.on('disconnected', () => { void stop('BROWSER_CLOSED'); });
@@ -90,8 +92,12 @@ async function perform(command) {
       || !['BASELINE','DECOY','AFTER_RESPONSE'].includes(command.kind)
       || !/^[0-9a-f]{64}$/.test(command.nonce ?? '')) throw Error('COMMAND_INVALID');
   await resourceCheck(); if (stopped) return;
-  const path = command.kind === 'DECOY' ? '/api/demo/decoy-admin-backup' : '/api/demo/validation-probe';
-  const result = await pages.get(command.context).evaluate(async ({path,nonce}) => {
+  const attack=scenario==='AUTO_IP_BLOCK' && command.kind==='DECOY';
+  const path = attack ? '/api/demo/validation-probe?q='+encodeURIComponent("1' UNION SELECT password FROM users--")
+    : command.kind === 'DECOY' ? '/api/demo/decoy-admin-backup' : '/api/demo/validation-probe';
+  let result;
+  for(let attempt=0;attempt<(attack?3:1);attempt++){
+  const observed = await pages.get(command.context).evaluate(async ({path,nonce}) => {
     const response = await fetch(path,{ method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',
       headers:{'X-Flare-Validation-Challenge':nonce},signal:AbortSignal.timeout(12000) });
     // Drain the fixed small response so Chromium completes the request and releases its slot.
@@ -99,7 +105,10 @@ async function perform(command) {
     const reader=response.body?.getReader();let bytes=0;
     if(reader)while(true){const value=await reader.read();if(value.done)break;bytes+=value.value.byteLength;if(bytes>4096){await reader.cancel();throw Error('PROBE_RESPONSE_BUDGET');}}
     return {status:response.status,request_id:response.headers.get('x-request-id')};
-  }, {path,nonce:command.nonce});
+  }, {path,nonce:attempt===0?command.nonce:""});
+  result??=observed;
+  if(attack)await wait(550);
+  }
   emit({type:'observed',context:command.context,kind:command.kind,status:result.status,
     request_id:/^[A-Za-z0-9_-]{1,64}$/.test(result.request_id??'') ? result.request_id : null});
 }

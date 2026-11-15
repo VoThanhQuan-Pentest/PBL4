@@ -57,7 +57,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='soc-v2-fixture-') as directory:
             private=Path(directory);(private/'monitor').mkdir(mode=0o700)
             password=private/'monitor/elasticsearch.password';password.write_text('isolated-soc-v2-fixture-password');password.chmod(0o600)
-            env=dict(os.environ,KIBANA_URL=kibana,OBSERVABILITY_SECRETS_DIR=str(private),JAVA_TOOL_OPTIONS='-Xmx768m',FLARE_CONTROLLED_ACTION_TRIAL='true',SOC_RULE_LIVE_ELASTIC_ORIGIN=es)
+            env=dict(os.environ,KIBANA_URL=kibana,OBSERVABILITY_SECRETS_DIR=str(private),JAVA_TOOL_OPTIONS='-Xmx768m',FLARE_CONTROLLED_ACTION_TRIAL='true',SOC_RULE_LIVE_ELASTIC_ORIGIN=es,SOC_RULE_LIVE_ELASTIC_PASSWORD_FILE=str(password))
             subprocess.run(['bash',str(ROOT/'observability/scripts/setup-kibana.sh')],env=env,check=True,stdout=subprocess.DEVNULL)
             # A second bootstrap must preserve operator edits, including disabled rules.
             rule=call(kibana,'/s/flare-lab/api/detection_engine/rules?rule_id=flare-lab-high-request-rate')
@@ -72,6 +72,9 @@ def main():
             security=json.loads((ROOT/'observability/elasticsearch/templates/flare-security.json').read_text())
             call(es,'/_index_template/flare-security-events','PUT',security)
             call(es,'/_data_stream/logs-flare.security-lab','PUT')
+            prevention=json.loads((ROOT/'observability/elasticsearch/templates/flare-prevention.json').read_text())
+            call(es,'/_index_template/flare-prevention-events','PUT',prevention)
+            call(es,'/_data_stream/logs-flare.prevention-lab','PUT')
             features=call(kibana,'/api/features')
             (output/'kibana-feature-catalog.json').write_text(json.dumps([{'id':f['id'],'name':f['name']} for f in features],indent=2))
             spec=importlib.util.spec_from_file_location('publisher_scope',ROOT/'observability/scripts/provision-soc-rule-publisher.py')
@@ -84,10 +87,13 @@ def main():
                 else: raise AssertionError('Scoped key accessed an unrelated privilege or space')
             keyfile=private/'publisher.key';keyfile.write_text(key);keyfile.chmod(0o600)
             env.update(SOC_RULE_LIVE_ORIGIN=kibana,SOC_RULE_LIVE_KEY=str(keyfile))
-            subprocess.run(['mvn','-B','-q','-f',str(ROOT/'backend/pom.xml'),'-Dtest=SocRuleLiveIntegrationTest','test'],env=env,check=True,stdout=(output/'native-rule-tests.log').open('w'),stderr=subprocess.STDOUT)
+            selection=os.environ.get('SOC_RULE_LIVE_TEST_METHOD','')
+            if selection not in ('','nativeCRSAlertCreatesOneVerifiedAutomaticIPBlock'):raise ValueError('Invalid fixture test selection')
+            test='SocRuleLiveIntegrationTest'+('#'+selection if selection else '')
+            subprocess.run(['mvn','-B','-q','-f',str(ROOT/'backend/pom.xml'),'-Dtest='+test,'test'],env=env,check=True,stdout=(output/'native-rule-tests.log').open('w'),stderr=subprocess.STDOUT)
             for report in (ROOT/'backend/target/surefire-reports').glob('*SocRuleLiveIntegrationTest*'):
                 shutil.copy2(report,output/report.name)
-        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'project':PROJECT,'aws_changed':False},indent=2))
+        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'owned_rule_count':13,'automatic_crs_ip_block':True,'automatic_decoy_session_revoke':not bool(selection),'preview_publish_restore':not bool(selection),'gateway_ack':'simulated private fixture acknowledgement','project':PROJECT,'aws_changed':False},indent=2))
         print('Native ELK acceptance passed; evidence: '+str(output))
     finally:
         # Only this process-created random project and its test data are removed.

@@ -39,6 +39,7 @@ public class SiemAlertIngestionService {
     @org.springframework.beans.factory.annotation.Autowired private SiemV2EvidenceService snapshots;
     @org.springframework.beans.factory.annotation.Autowired private SocDecoyLineage decoyLineage;
     @org.springframework.beans.factory.annotation.Autowired private SocChangeFeed changes;
+    @org.springframework.beans.factory.annotation.Autowired private SocAutomationService automation;
 
     public SiemAlertIngestionService(
             SiemIncidentRepository incidentRepository,
@@ -120,6 +121,7 @@ public class SiemAlertIngestionService {
             alertRefRepository.saveAndFlush(ref);
             try{jdbc.update("UPDATE siem_alert_refs SET detection_context=?,detected_at=? WHERE id=?",new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(alert.detectionContext()),detectedTime,ref.getId());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
             snapshots.alert(incident.getId(),alert);
+            if(automation!=null)automation.candidate(alert,incident.getId());
             if(changes!=null)changes.record("INCIDENT",incident.getId(),incident.getVersion());
             if (source != null) {
                 snapshots.pin(incident.getId(), source.eventId());

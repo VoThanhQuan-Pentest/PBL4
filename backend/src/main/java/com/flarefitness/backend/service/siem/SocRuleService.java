@@ -28,6 +28,8 @@ public class SocRuleService {
     private final ObjectMapper json;
     private final SocRulePublisher publisher;
     private final Map<String, ObjectNode> templates = new LinkedHashMap<>();
+    private final ObjectNode retiredTemplate;
+    private static final String RETIRED_WEB="flare-lab-high-web-heuristic";
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor(
                     r -> {
@@ -55,6 +57,10 @@ public class SocRuleService {
         } catch (IOException e) {
             throw new IllegalStateException("Cannot load owned rule templates.", e);
         }
+        try(var input=getClass().getResourceAsStream("/soc/retired-web-rule.json")) {
+            retiredTemplate=normalize(json.readTree(input));
+            if(!RETIRED_WEB.equals(retiredTemplate.path("rule_id").asText())||retiredTemplate.path("enabled").asBoolean())throw new IllegalStateException("Invalid retirement template.");
+        }catch(IOException e){throw new IllegalStateException("Retirement template unavailable.",e);}
         try (var manifest = getClass().getResourceAsStream("/soc/owned-rule-ids.json")) {
             if (manifest == null) throw new IllegalStateException("Missing owned rule manifest.");
             var ids = new LinkedHashSet<String>();
@@ -108,6 +114,12 @@ public class SocRuleService {
                 publisher.enabled());
     }
 
+    public Map<String,Object> retirement() {
+        if(!publisher.enabled())return Map.of("exists",false,"publisher_enabled",false);
+        try {publisher.read(RETIRED_WEB);return Map.of("exists",true,"publisher_enabled",true,"catalog",catalog(RETIRED_WEB));}
+        catch(ServiceUnavailableException unavailable){if(unavailable.getMessage().contains("404"))return Map.of("exists",false,"publisher_enabled",true);throw unavailable;}
+    }
+
     public record Mutation(
             @NotNull @Min(0) Long expectedVersion,
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,64}") String requestId,
@@ -122,7 +134,12 @@ public class SocRuleService {
             @NotBlank @Pattern(regexp = "LOW|MEDIUM|HIGH|URGENT") String severity,
             boolean enabled,
             @Size(max = 50) List<@Size(max = 64) String> excludedIps,
-            @Size(max = 50) List<@Size(max = 160) String> excludedPaths) {}
+            @Size(max = 50) List<@Size(max = 160) String> excludedPaths,
+            @Min(1) @Max(1000) Integer cardinality) {
+        public Draft(Long version,String request,String reason,Integer threshold,Integer window,String severity,boolean enabled,List<String> ips,List<String> paths) {
+            this(version,request,reason,threshold,window,severity,enabled,ips,paths,null);
+        }
+    }
 
     public record Revision(
             String id,
@@ -165,6 +182,7 @@ public class SocRuleService {
     public Revision draft(String id, Draft input, Authentication auth) {
         String actor = SiemDesktopV2Service.actor(auth);
         SiemDesktopV2Service.reason(input.reason());
+        if(RETIRED_WEB.equals(id)&&input.enabled())throw new BadRequestException("Retired rules can only be disabled.");
         lock();
         var base = catalog(id).activeDefinition();
         var definition = base == null ? template(id).deepCopy() : normalize(base);
@@ -178,7 +196,7 @@ public class SocRuleService {
                         .path("threshold")
                         .path("field")
                         .equals(template(id).path("threshold").path("field"))
-                || !definition.path("threshold").path("cardinality").isEmpty())
+                || !cardinalityShape(definition,template(id)))
             throw new ConflictException(
                     "External rule logic requires explicit review before using this template"
                         + " editor.");
@@ -202,6 +220,11 @@ public class SocRuleService {
             if (!"threshold".equals(definition.path("type").asText()))
                 throw new BadRequestException("This rule does not have a threshold.");
             ((ObjectNode) definition.path("threshold")).put("value", input.threshold());
+        }
+        if(input.cardinality()!=null) {
+            var values=definition.path("threshold").path("cardinality");
+            if(!values.isArray() || values.size()!=1)throw new BadRequestException("This template does not have cardinality.");
+            ((ObjectNode)values.get(0)).put("value",input.cardinality());
         }
         definition.put(
                 "severity",
@@ -314,6 +337,24 @@ public class SocRuleService {
         return catalog(id);
     }
 
+    static boolean cardinalityShape(JsonNode actual,JsonNode template) {
+        var a=actual.path("threshold").path("cardinality");var b=template.path("threshold").path("cardinality");
+        if(a.isEmpty() && b.isEmpty())return true;
+        return a.isArray()&&b.isArray()&&a.size()==1&&b.size()==1&&a.get(0).path("field").equals(b.get(0).path("field"))
+            && a.get(0).path("value").canConvertToInt()&&a.get(0).path("value").asInt()>0&&a.get(0).path("value").asInt()<=1000;
+    }
+    @Transactional
+    public Revision adopt(String id,Mutation input,Authentication auth) {
+        String actor=SiemDesktopV2Service.actor(auth);SiemDesktopV2Service.reason(input.reason());lock();
+        var current=catalog(id);
+        var definition=template(id).deepCopy();var prior=byRequest(input.requestId());
+        if(prior!=null){if(!prior.ruleId().equals(id)||!prior.author().equals(actor)||!prior.checksum().equals(hash(definition))||!prior.reason().equals(input.reason().trim()))throw new ConflictException("Request ID reused.");return prior;}
+        if(current.version()!=input.expectedVersion())throw new ConflictException("Rule changed; refresh first.");
+        ensureCatalog(id);var saved=save(id,definition,actor,input.reason(),input.requestId());
+        jdbc.update("UPDATE siem_rule_catalog SET version=version+1,updated_at=? WHERE rule_id=?",LocalDateTime.now(ZoneOffset.UTC),id);
+        changes.record("RULE_CATALOG",id,0);return saved;
+    }
+
     public record Preview(
             @NotNull @Min(0) Long expectedVersion,
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,64}") String requestId,
@@ -378,6 +419,7 @@ public class SocRuleService {
         lock();
         var revision = revision(revisionId);
         template(revision.ruleId());
+        if(RETIRED_WEB.equals(revision.ruleId())&&revision.definition().path("enabled").asBoolean())throw new BadRequestException("Retired rules can only be disabled.");
         var previous =
                 jdbc.queryForList(
                         "SELECT id,actor_id,action,revision_id,reason,range_minutes,timeframe_end"
@@ -674,6 +716,7 @@ public class SocRuleService {
     }
 
     private ObjectNode template(String id) {
+        if(RETIRED_WEB.equals(id))return retiredTemplate;
         var t = templates.get(id);
         if (t == null)
             throw new ResourceNotFoundException("Only owned ELK templates are supported.");

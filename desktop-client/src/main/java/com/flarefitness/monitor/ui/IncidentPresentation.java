@@ -22,6 +22,14 @@ public final class IncidentPresentation {
             return "Thực hành quy trình SOC";
         String name = switch (incident.ruleId() == null ? "" : incident.ruleId()) {
             case "flare-lab-auth-bruteforce", "AUTH_BRUTE_TARGET" -> "Sign in brute force";
+            case "flare-lab-crs-sqli" -> "SQL injection signal";
+            case "flare-lab-crs-xss" -> "XSS signal";
+            case "flare-lab-crs-traversal" -> "Path traversal signal";
+            case "flare-lab-auth-spraying" -> "Password spraying";
+            case "flare-lab-auth-distributed" -> "Distributed sign in failures";
+            case "flare-lab-sensitive-paths" -> "Sensitive path probes";
+            case "flare-lab-authz-denied" -> "Authorization denials";
+            case "flare-lab-decoy-access" -> "Decoy endpoint access";
             case "AUTH_PASSWORD_SPRAY" -> "Password spraying";
             case "AUTH_LOGIN_SENSITIVE_CHAIN" -> "Đăng nhập và thao tác nhạy cảm bất thường";
             case "AUTH_SESSION_CONTEXT" -> "Phiên đăng nhập bất thường";

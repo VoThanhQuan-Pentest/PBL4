@@ -7,7 +7,7 @@ export function validateCommand(value) {
   if (!object(value)) throw Error('COMMAND_INVALID');
   if (value.type === 'init' && keys(value,['type','credential_file','scenario'])
       && typeof value.credential_file === 'string' && value.credential_file.startsWith('/')
-      && value.credential_file.length <= 4096 && ['SESSION_REVOKE','GUEST'].includes(value.scenario)) return value;
+      && value.credential_file.length <= 4096 && ['SESSION_REVOKE','AUTO_SESSION_REVOKE','AUTO_IP_BLOCK','GUEST'].includes(value.scenario)) return value;
   if (value.type === 'request' && keys(value,['type','kind','context','nonce'])
       && ['BASELINE','DECOY','AFTER_RESPONSE'].includes(value.kind)
       && ['A1','A2','B1','GUEST'].includes(value.context) && /^[0-9a-f]{64}$/.test(value.nonce ?? '')

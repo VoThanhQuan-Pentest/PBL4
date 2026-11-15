@@ -457,7 +457,7 @@ public class SiemPreventionService {
         try {if(policies.isEmpty() || mapper.readTree(policies.getFirst()).path("signatures").size()>0)publish();}
         catch(JsonProcessingException invalid){throw new IllegalStateException("Invalid prevention policy",invalid);}
     }
-    private void publish() {
+    void publish() {
         jdbc.update("UPDATE siem_prevention_policy_lock SET id=id WHERE id=1");
         List<Map<String,Object>> signatures=List.of();
         Long activeBlockCount = jdbc.queryForObject("""
@@ -494,6 +494,7 @@ public class SiemPreventionService {
         try {
             String policy = mapper.copy().setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS).writeValueAsString(Map.of("schema_version", 2, "signatures", signatures,
                     "blocks", blocks, "revoked_ips", revoked));
+            if(policy.getBytes(StandardCharsets.UTF_8).length>512*1024) throw new BadRequestException("Prevention policy exceeds the gateway byte limit.");
             jdbc.update("""
                     INSERT INTO siem_prevention_policies (checksum,policy_json,published_at)
                     VALUES (?,?,?)
@@ -518,13 +519,7 @@ public class SiemPreventionService {
         List<String> ids=blocks.content().stream().map(PreventionDtos.IpBlock::id).toList();
         List<Map<String,Object>> ledger=new ArrayList<>();
         for(String id:ids) ledger.addAll(jdbc.queryForList("SELECT e.*,b.id AS block_id,b.duration_type,b.published_policy_version,b.revoke_policy_version FROM siem_ip_blocks b LEFT JOIN siem_recurrence_episodes e ON e.block_id=b.id WHERE b.id=?",id));
-        Map<String,SiemAccountContextService.Window> windows=new LinkedHashMap<>();
-        for(var block:blocks.content()) {
-            LocalDateTime from=block.startedAt().minusMinutes(30),to=block.startedAt();
-            if(block.incidentId()!=null){var incident=incidents.findById(block.incidentId());if(incident.isPresent()){to=incident.get().getLastSeen();from=incident.get().getFirstSeen().minusMinutes(5);if(from.isBefore(to.minusMinutes(30)))from=to.minusMinutes(30);}}
-            windows.put(block.id(),new SiemAccountContextService.Window(block.ipAddress(),from,to));
-        }
-        return Map.of("blocks",blocks,"ledger",ledger,"recurrence_mode","MANUAL","policy",status(authentication),"account_contexts",accountContexts.windows(windows));
+        return Map.of("blocks",blocks,"ledger",ledger,"recurrence_mode","MANUAL","policy",status(authentication),"account_contexts",accountContexts.blockSources(ids));
     }
 
     public record RevokeBlock(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=64) String requestId,

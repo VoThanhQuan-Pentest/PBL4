@@ -14,6 +14,9 @@ import java.util.*;
 
 public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
     private final SiemApiClient api;
+    private final AutomationPane automation;
+    private final TextField cardinality=new TextField();
+    private final Button adopt=new Button("Dùng template đã nâng cấp");
     private final Label state = label("Đang tải các rule ELK…");
     private final TableView<JsonNode> catalog = new TableView<>(),
             revisions = new TableView<>(),
@@ -42,6 +45,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
         super(10);
         getStyleClass().add("panel");
         this.api = api;
+        automation=new AutomationPane(api);
         setId("rule-workbench");
         catalog.getColumns().add(column("Rule", 260, n -> text(n, "name")));
         catalog.getColumns().add(column("Version", 80, n -> text(n, "version")));
@@ -125,6 +129,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
                             "Đã đối chiếu cấu hình đang chạy.");
                 });
         save.setOnAction(e -> draft());
+        adopt.setOnAction(e->{var row=selected();if(row==null)return;var input=mutation(row);if(input!=null)run(api.v2Write("/rules/"+text(row,"rule_id")+"/adopt-template",input),"Đã tạo revision template; cần preview rồi phát hành.");});
         preview.setOnAction(e -> job("preview"));
         publish.setOnAction(e -> job("publish"));
         restore.setOnAction(
@@ -160,6 +165,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
                                 8,
                                 new VBox(4, label("Ngưỡng (lượt)"), threshold),
                                 new VBox(4, label("Cửa sổ (phút)"), window),
+                                new VBox(4,label("Số giá trị khác nhau"),cardinality),
                                 new VBox(4, label("Mức độ"), severity),
                                 enabled),
                         ips,
@@ -169,7 +175,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
                                 8,
                                 8,
                                 observe,
-                                save,
+                                save, adopt,
                                 new VBox(4, label("Preview (phút)"), range),
                                 preview,
                                 publish,
@@ -178,7 +184,8 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
                         definition);
         getChildren()
                 .addAll(
-                        label("Rules ELK · profile Demo · phản ứng chặn luôn do SOC quyết định"),
+                        label("Rules ELK · profile Demo · tự động chỉ khi SOC bật có thời hạn"),
+                        automation,
                         state,
                         refresh,
                         catalog,
@@ -218,6 +225,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
     }
 
     private void populate(JsonNode n) {
+        var distinct=n.path("threshold").path("cardinality");cardinality.setDisable(distinct.size()!=1);cardinality.setText(distinct.size()==1?distinct.path(0).path("value").asText():"");
         threshold.setText(
                 n.path("threshold").has("value") ? n.path("threshold").path("value").asText() : "");
         threshold.setDisable(!n.path("threshold").has("value"));
@@ -245,6 +253,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
         try {
             if (!threshold.getText().isBlank())
                 body.put("threshold", Integer.parseInt(threshold.getText().trim()));
+            if(!cardinality.getText().isBlank())body.put("cardinality",Integer.parseInt(cardinality.getText().trim()));
             body.put("window_minutes", Integer.parseInt(window.getText().trim()));
         } catch (NumberFormatException e) {
             state.setText("Ngưỡng và cửa sổ phải là số nguyên.");
@@ -311,7 +320,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
 
     private void setBusy(boolean value) {
         busy = value;
-        for (Button button : List.of(refresh, observe, save, preview, publish, restore, reconcile))
+        for (Button button : List.of(refresh, observe, save, adopt, preview, publish, restore, reconcile))
             button.setDisable(value);
         for (Button button : List.of(observe, preview, publish, reconcile))
             button.setDisable(value || !publisherConfigured);
@@ -322,7 +331,9 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
         setBusy(true);
         long request = ++generation;
         String previous = selected() == null ? null : text(selected(), "rule_id");
-        api.v2Read("/rules")
+        api.v2Read("/rules").thenCombine(api.v2Read("/rules/retired").exceptionally(ignored->null),(main,old)->{
+                    if(old!=null&&old.path("exists").asBoolean()&&main instanceof com.fasterxml.jackson.databind.node.ArrayNode list)list.add(old.path("catalog"));return main;
+                })
                 .whenComplete(
                         (data, failure) ->
                                 Platform.runLater(
@@ -430,6 +441,7 @@ public final class RuleWorkbenchPane extends VBox implements AutoCloseable {
 
     @Override
     public void close() {
+        automation.close();
         closed = true;
         generation++;
     }

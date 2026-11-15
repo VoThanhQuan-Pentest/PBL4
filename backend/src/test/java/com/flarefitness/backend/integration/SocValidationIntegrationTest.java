@@ -84,6 +84,7 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
 
     @BeforeEach
     void fixtures() {
+        jdbc.update("UPDATE soc_automation_sessions SET state='STOPPED' WHERE state='ACTIVE'");
         when(resources.current())
                 .thenReturn(
                         new SocResourceReadiness.Readiness(
@@ -313,5 +314,20 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
         String id = run.id();
         assertThatThrownBy(() -> validation.challenge(id, request, other))
                 .isInstanceOf(com.flarefitness.backend.exception.ResourceNotFoundException.class);
+    }
+    @Autowired com.flarefitness.backend.security.AuthSessionRegistry registry;
+    @Test void automaticSessionProofUsesSystemLedgerAndKeepsOtherSessions() throws Exception {
+        String a1=login(a),a2=login(a),b1=login(b);String demo="auto-demo-"+UUID.randomUUID();var at=LocalDateTime.now(ZoneOffset.UTC);
+        jdbc.update("INSERT INTO soc_automation_sessions(id,request_id,creator_id,mode,scenario,state,targets_json,revisions_json,reason,created_at,expires_at) VALUES (?,?,?,'ENFORCE','AUTO_SESSION_REVOKE','ACTIVE','[]','{}','Isolated validation fixture',?,?)",demo,UUID.randomUUID().toString(),soc.getId(),at,at.plusMinutes(30));
+        var run=validation.start(new SocValidationService.Start(UUID.randomUUID().toString(),SocValidationService.Scenario.AUTO_SESSION_REVOKE),operator);
+        for(var e:Map.of("A1",a1,"A2",a2,"B1",b1).entrySet())probe(e.getValue(),mint(run.id(),SocValidationService.Kind.BASELINE,e.getKey()),200);
+        var trigger=mint(run.id(),SocValidationService.Kind.DECOY,"A1");http.perform(get("/api/demo/decoy-admin-backup").header("Authorization","Bearer "+a1).header("X-Flare-Validation-Challenge",trigger.nonce())).andExpect(status().isNotFound());
+        String event=jdbc.queryForObject("SELECT source_event_id FROM soc_validation_observations WHERE run_id=? AND kind='DECOY'",String.class,run.id());nativeAlertFixture(event);run=validation.get(run.id(),operator);
+        String source=jdbc.queryForObject("SELECT id FROM auth_sessions WHERE token_fingerprint=?",String.class,TokenFingerprint.sha256(a1));String decision="auto-decision-"+UUID.randomUUID();
+        registry.revokeOne(source,a.getId(),"SYSTEM isolated automatic validation");
+        jdbc.update("INSERT INTO soc_automation_decisions(id,session_id,incident_id,rule_id,target_type,target,action,state,reason,evidence_key,created_at) VALUES (?,?,?,'flare-lab-decoy-access','SESSION',?,'REVOKE_SESSION','APPLIED','SYSTEM verified original session',?,?)",decision,demo,run.incidentId(),source,com.flarefitness.backend.service.siem.SocValidationNonce.hash(decision),LocalDateTime.now(ZoneOffset.UTC));
+        run=validation.get(run.id(),operator);assertThat(run.responseRequestId()).isEqualTo(decision);
+        probe(a1,mint(run.id(),SocValidationService.Kind.AFTER_RESPONSE,"A1"),401);probe(a2,mint(run.id(),SocValidationService.Kind.AFTER_RESPONSE,"A2"),200);probe(b1,mint(run.id(),SocValidationService.Kind.AFTER_RESPONSE,"B1"),200);
+        assertThat(validation.get(run.id(),operator).state()).isEqualTo("PASSED");
     }
 }

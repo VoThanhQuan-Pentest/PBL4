@@ -23,6 +23,9 @@ public class SocRuleController {
         return rules.list();
     }
 
+    @GetMapping("/retired")
+    public java.util.Map<String,Object> retired(){return rules.retirement();}
+
     @GetMapping("/{id}/revisions")
     public List<SocRuleService.Revision> revisions(@PathVariable String id) {
         return rules.revisions(id);
@@ -39,6 +42,11 @@ public class SocRuleController {
             @Valid @RequestBody SocRuleService.Draft input,
             Authentication auth) {
         return rules.draft(id, input, auth);
+    }
+
+    @PostMapping("/{id}/adopt-template")
+    public SocRuleService.Revision adopt(@PathVariable String id,@Valid @RequestBody SocRuleService.Mutation input,Authentication auth) {
+        return rules.adopt(id,input,auth);
     }
 
     @PostMapping("/{id}/refresh")

@@ -213,25 +213,39 @@ public class SiemEvidenceService {
         if(incident.origin()!=com.flarefitness.backend.entity.siem.IncidentOrigin.ELASTIC || incident.serviceId()==null) return null;
         String rule=incident.ruleId();
         int minutes=switch(rule==null?"":rule) {
-            case "flare-lab-high-request-rate","flare-lab-web-scan-404","flare-lab-high-web-heuristic","flare-lab-scanner-user-agent" -> 2;
-            case "flare-lab-auth-bruteforce" -> 5;
+            case "flare-lab-high-request-rate","flare-lab-web-scan-404","flare-lab-high-web-heuristic","flare-lab-scanner-user-agent","flare-lab-crs-sqli","flare-lab-crs-xss","flare-lab-crs-traversal","flare-lab-sensitive-paths","flare-lab-authz-denied","flare-lab-decoy-access" -> 2;
+            case "flare-lab-auth-bruteforce","flare-lab-auth-spraying" -> 5;
+            case "flare-lab-auth-distributed" -> 10;
             case "flare-lab-server-errors" -> 3;
             default -> 0;
         };
         if(minutes==0)return null;
         var from=incident.firstSeen().minusMinutes(minutes);var to=incident.lastSeen();
         if(Duration.between(from,to).compareTo(Duration.ofMinutes(30))>0)from=to.minusMinutes(30);
-        var filter=new Filter(from,to,"nginx.access",null,incident.sourceIp(),null,1);
+        String dataset=rule.startsWith("flare-lab-crs-")?"flare.prevention":rule.startsWith("flare-lab-auth")||rule.equals("flare-lab-decoy-access")?"flare.security":"nginx.access";
+        var filter=new Filter(from,to,dataset,null,incident.sourceIp(),null,1);
         List<Object> conditions=new ArrayList<>();
         conditions.add(query(filter,Set.of(),Set.of(),true));
-        conditions.add(Map.of("term",Map.of("service.id.keyword",incident.serviceId())));
-        conditions.add(Map.of("term",Map.of("event.dataset","nginx.access")));
+        conditions.add(Map.of("term",Map.of(dataset.equals("nginx.access")?"service.id.keyword":"service.id",incident.serviceId())));
+        conditions.add(Map.of("term",Map.of("event.dataset",dataset)));
         switch(rule) {
             case "flare-lab-web-scan-404" -> conditions.add(Map.of("terms",Map.of("http.response.status_code",List.of(403,404))));
-            case "flare-lab-auth-bruteforce" -> {
-                conditions.add(Map.of("term",Map.of("url.path","/api/auth/login")));
-                conditions.add(Map.of("term",Map.of("http.request.method","POST")));
-                conditions.add(Map.of("terms",Map.of("http.response.status_code",List.of(401,429))));
+            case "flare-lab-auth-bruteforce","flare-lab-auth-spraying","flare-lab-auth-distributed" -> {
+                conditions.add(Map.of("term",Map.of("event.action","LOGIN")));
+                conditions.add(Map.of("term",Map.of("event.outcome","FAILURE")));
+            }
+            case "flare-lab-authz-denied" -> {
+                conditions.add(Map.of("term",Map.of("event.action","API_REQUEST")));
+                conditions.add(Map.of("term",Map.of("http.response.status_code",403)));
+                conditions.add(Map.of("term",Map.of("flare.identity.kind","AUTHENTICATED")));
+            }
+            case "flare-lab-decoy-access" -> conditions.add(Map.of("term",Map.of("event.action","DECOY_ACCESS")));
+            case "flare-lab-sensitive-paths" -> conditions.add(Map.of("terms",Map.of("url.path",SocAutomationEvidence.SENSITIVE)));
+            case "flare-lab-crs-sqli","flare-lab-crs-xss","flare-lab-crs-traversal" -> {
+                conditions.add(Map.of("term",Map.of("event.type","CRS_SUMMARY")));
+                conditions.add(Map.of("term",Map.of("flare.prevention.provenance","LIVE_GATEWAY")));
+                conditions.add(Map.of("term",Map.of("flare.prevention.crs.families",SocAutomationEvidence.FAMILIES.get(rule))));
+                conditions.add(Map.of("range",Map.of("flare.prevention.crs.anomaly_score",Map.of("gte",5))));
             }
             case "flare-lab-server-errors" -> conditions.add(Map.of("range",Map.of("http.response.status_code",Map.of("gte",500,"lte",599))));
             case "flare-lab-high-web-heuristic" -> conditions.add(Map.of("terms",Map.of("flare.detection.type",List.of("sql_injection_signal","xss_signal","path_traversal_signal"))));

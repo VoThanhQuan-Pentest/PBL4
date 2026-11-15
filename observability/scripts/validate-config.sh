@@ -21,17 +21,11 @@ jq -s -e '
   ([$dashboards[]|select(.id=="flare-geoip" and .panels>=4)]|length)==1 and
   ([$dashboards[]|select(.id=="flare-security" and .panels>=6)]|length)==1
 ' observability/kibana/saved_objects.ndjson >/dev/null
-jq -s -e '
-  def rule($id): first(.[] | select(.rule_id==$id));
-  length==6 and ([.[].rule_id]|unique|length)==6 and all(.[]; .enabled==true and .interval=="1m") and
-  (rule("flare-lab-high-request-rate") | .type=="threshold" and .from=="now-2m" and .threshold.value==100) and
-  (rule("flare-lab-web-scan-404") | .type=="threshold" and .from=="now-3m" and .threshold.value==20) and
-  (rule("flare-lab-auth-bruteforce") | .type=="threshold" and .from=="now-6m" and .threshold.value==5) and
-  (rule("flare-lab-server-errors") | .type=="threshold" and .from=="now-6m" and .threshold.value==5) and
-  (rule("flare-lab-high-web-heuristic") | .type=="query" and .from=="now-2m") and
-  (rule("flare-lab-scanner-user-agent") | .type=="query" and .from=="now-2m")
-' \
-  observability/kibana/detection_rules.ndjson >/dev/null
+cmp backend/src/main/resources/soc/demo-rules.ndjson observability/kibana/detection_rules.ndjson
+jq -s -e --slurpfile owned backend/src/main/resources/soc/owned-rule-ids.json '
+  ([.[].rule_id]|sort)==($owned[0]|sort) and ([.[].rule_id]|unique|length)==length and
+  all(.[]; .enabled==true and .interval=="1m" and .max_signals==100 and (.actions|length)==0 and (.type=="query" or .type=="threshold"))
+' observability/kibana/detection_rules.ndjson >/dev/null
 
 [ -r .secrets/observability/web/ca.crt ] && [ -r .secrets/observability/monitor/logstash.keystore ] || {
   printf 'Run observability/scripts/bootstrap-secrets.sh before image-native validation.\n' >&2

@@ -23,6 +23,8 @@ public class SocValidationService {
 
     public enum Scenario {
         SESSION_REVOKE,
+        AUTO_SESSION_REVOKE,
+        AUTO_IP_BLOCK,
         GUEST
     }
 
@@ -96,7 +98,7 @@ public class SocValidationService {
                         || userA.equals(userB)))
             throw new IllegalStateException(
                     "Validation requires the decoy, enforced session registry and two distinct"
-                        + " fixture users.");
+                            + " fixture users.");
         this.jdbc = jdbc;
         this.resources = resources;
         this.sessions = sessions;
@@ -132,8 +134,8 @@ public class SocValidationService {
         var rows =
                 jdbc.query(
                         "SELECT id FROM tbl_nguoi_dung WHERE username=? AND is_deleted=FALSE AND"
-                            + " LOWER(role) IN ('customer','role_customer','khach hang','khách"
-                            + " hàng')",
+                                + " LOWER(role) IN ('customer','role_customer','khach hang','khách"
+                                + " hàng')",
                         (r, n) -> r.getString(1),
                         username);
         if (rows.size() != 1)
@@ -150,7 +152,7 @@ public class SocValidationService {
                 SocUtcRows.query(
                         jdbc,
                         "SELECT id,scenario FROM soc_validation_runs WHERE creator_id=? AND"
-                            + " request_id=?",
+                                + " request_id=?",
                         actor,
                         input.requestId());
         if (!old.isEmpty()) {
@@ -169,7 +171,7 @@ public class SocValidationService {
         Integer count =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM soc_validation_runs WHERE state IN"
-                            + " ('WAITING','RUNNING')",
+                                + " ('WAITING','RUNNING')",
                         Integer.class);
         if (count == null || count > 0)
             throw new ConflictException("Another validation run is active.");
@@ -189,6 +191,30 @@ public class SocValidationService {
                 at,
                 at.plusMinutes(10),
                 at);
+        boolean automatic =
+                input.scenario() == Scenario.AUTO_SESSION_REVOKE
+                        || input.scenario() == Scenario.AUTO_IP_BLOCK;
+        var demos =
+                SocUtcRows.query(
+                        jdbc,
+                        "SELECT id,scenario FROM soc_automation_sessions WHERE creator_id=? AND"
+                                + " state='ACTIVE' AND mode='ENFORCE' AND expires_at>?",
+                        actor,
+                        now());
+        if (automatic) {
+            String expected =
+                    input.scenario() == Scenario.AUTO_IP_BLOCK ? "IP_BLOCK" : "AUTO_SESSION_REVOKE";
+            if (demos.size() != 1 || !expected.equals(demos.getFirst().get("scenario")))
+                throw new ConflictException("Arm the matching automation scenario first.");
+            jdbc.update(
+                    "UPDATE soc_validation_runs SET automation_session_id=? WHERE id=?",
+                    demos.getFirst().get("id"),
+                    id);
+        } else if (input.scenario() == Scenario.SESSION_REVOKE
+                && !demos.isEmpty()
+                && "AUTO_SESSION_REVOKE".equals(demos.getFirst().get("scenario")))
+            throw new ConflictException(
+                    "Stop automatic session response before a manual validation.");
         changes.record("VALIDATION", id, 0);
         return get(id, auth);
     }
@@ -208,7 +234,7 @@ public class SocValidationService {
         return jdbc
                 .query(
                         "SELECT id FROM soc_validation_runs WHERE creator_id=? ORDER BY created_at"
-                            + " DESC,id DESC LIMIT 20",
+                                + " DESC,id DESC LIMIT 20",
                         (r, n) -> r.getString(1),
                         owner)
                 .stream()
@@ -251,6 +277,16 @@ public class SocValidationService {
         if (((Number) row.get("version")).longValue() != input.expectedVersion())
             throw new ConflictException("Run changed; refresh first.");
         if (active(row)) terminal(id, "CANCELLED", "OPERATOR_CANCELLED");
+        if (row.get("automation_session_id") != null) {
+            jdbc.update(
+                    "UPDATE soc_automation_sessions SET"
+                            + " state='STOPPED',stopped_at=?,version=version+1 WHERE id=? AND"
+                            + " creator_id=? AND state='ACTIVE'",
+                    now(),
+                    row.get("automation_session_id"),
+                    actor(auth));
+            changes.record("AUTOMATION", row.get("automation_session_id").toString(), 0);
+        }
         return view(id);
     }
 
@@ -304,7 +340,7 @@ public class SocValidationService {
         Integer pending =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM soc_validation_challenges WHERE run_id=? AND kind=?"
-                            + " AND context_label=? AND consumed_at IS NULL AND expires_at>?",
+                                + " AND context_label=? AND consumed_at IS NULL AND expires_at>?",
                         Integer.class,
                         id,
                         kind,
@@ -343,7 +379,7 @@ public class SocValidationService {
                 SocUtcRows.query(
                         jdbc,
                         "SELECT state,deadline_at FROM soc_validation_runs WHERE id=? AND"
-                            + " creator_id=?",
+                                + " creator_id=?",
                         id,
                         owner);
         if (runs.size() != 1) throw new ResourceNotFoundException("Validation run not found.");
@@ -377,7 +413,7 @@ public class SocValidationService {
                 SocUtcRows.query(
                         jdbc,
                         "SELECT * FROM soc_validation_observations WHERE run_id=? AND kind=? AND"
-                            + " context_label=? ORDER BY observed_at,challenge_id LIMIT 1",
+                                + " context_label=? ORDER BY observed_at,challenge_id LIMIT 1",
                         id,
                         kind,
                         context);
@@ -416,8 +452,13 @@ public class SocValidationService {
         }
         var decoy = observation(id, "DECOY", "GUEST".equals(row.get("scenario")) ? "GUEST" : "A1");
         if (decoy == null) return;
-        if (!"DECOY_RECORDED".equals(decoy.get("proof_code"))) {
+        if (!Set.of("DECOY_RECORDED", "ATTACK_REQUEST_ACCEPTED")
+                .contains(decoy.get("proof_code"))) {
             terminal(id, "FAILED", "DECOY_SOURCE_MISMATCH");
+            return;
+        }
+        if ("AUTO_IP_BLOCK".equals(row.get("scenario"))) {
+            evaluateAutoIp(row, decoy);
             return;
         }
         Object source = decoy.get("source_event_id");
@@ -425,7 +466,7 @@ public class SocValidationService {
                 SocUtcRows.query(
                         jdbc,
                         "SELECT incident_id FROM siem_incident_source_events WHERE rule_id=? AND"
-                            + " event_id=?",
+                                + " event_id=?",
                         SocDecoyLineage.RULE,
                         source);
         if (links.isEmpty()) {
@@ -436,11 +477,14 @@ public class SocValidationService {
         String incident = links.getFirst().get("incident_id").toString();
         jdbc.update(
                 "UPDATE soc_validation_runs SET"
-                    + " source_event_id=?,incident_id=?,phase='HUMAN_RESPONSE',phase_deadline_at=?,updated_at=?,version=version+1"
+                    + " source_event_id=?,incident_id=?,phase=?,phase_deadline_at=?,updated_at=?,version=version+1"
                     + " WHERE id=? AND source_event_id IS NULL",
                 source,
                 incident,
-                now().plusMinutes(5),
+                "AUTO_SESSION_REVOKE".equals(row.get("scenario"))
+                        ? "AUTO_RESPONSE"
+                        : "HUMAN_RESPONSE",
+                now().plusMinutes("AUTO_SESSION_REVOKE".equals(row.get("scenario")) ? 3 : 5),
                 now(),
                 id);
         if ("GUEST".equals(row.get("scenario"))) {
@@ -478,11 +522,29 @@ public class SocValidationService {
                         row.get("user_a"),
                         row.get("creator_id"),
                         decoy.get("observed_at"));
+        if ("AUTO_SESSION_REVOKE".equals(row.get("scenario"))) {
+            actions =
+                    SocUtcRows.query(
+                            jdbc,
+                            "SELECT id AS request_id,created_at FROM soc_automation_decisions WHERE"
+                                + " session_id=? AND incident_id=? AND target_type='SESSION' AND"
+                                + " target=? AND action='REVOKE_SESSION' AND state='APPLIED' AND"
+                                + " created_at>=? ORDER BY created_at LIMIT 1",
+                            row.get("automation_session_id"),
+                            incident,
+                            baseline.get("session_id"),
+                            decoy.get("observed_at"));
+        }
         if (actions.isEmpty()) {
             // A visible case gives the human five minutes, independently of the native-rule delay.
             if (row.get("phase_deadline_at") != null
                     && at(row, "phase_deadline_at").isBefore(now()))
-                terminal(id, "INCONCLUSIVE", "HUMAN_RESPONSE_TIMEOUT");
+                terminal(
+                        id,
+                        "INCONCLUSIVE",
+                        "AUTO_SESSION_REVOKE".equals(row.get("scenario"))
+                                ? "AUTOMATION_TIMEOUT"
+                                : "HUMAN_RESPONSE_TIMEOUT");
             return;
         }
         String operation = actions.getFirst().get("request_id").toString();
@@ -510,6 +572,60 @@ public class SocValidationService {
         terminal(id, "PASSED", "SINGLE_SESSION_ISOLATION_PROVEN");
     }
 
+    private void evaluateAutoIp(Map<String, Object> row, Map<String, Object> attack) {
+        String id = row.get("id").toString();
+        if (!baselineReady(id)) {
+            terminal(id, "FAILED", "BASELINE_INVALID");
+            return;
+        }
+        var decisions =
+                SocUtcRows.query(
+                        jdbc,
+                        "SELECT DISTINCT d.id,d.incident_id,d.created_at,d.state FROM"
+                            + " soc_automation_decisions d JOIN soc_automation_evidence e ON"
+                            + " e.decision_id=d.id WHERE d.session_id=? AND d.action='BLOCK_IP' AND"
+                            + " e.request_id=? AND d.created_at>=? ORDER BY d.created_at LIMIT 1",
+                        row.get("automation_session_id"),
+                        attack.get("observed_request_id"),
+                        attack.get("observed_at"));
+        if (decisions.isEmpty()) {
+            if (at(attack, "observed_at").plusSeconds(180).isBefore(now()))
+                terminal(id, "INCONCLUSIVE", "AUTOMATION_DEADLINE_EXCEEDED");
+            return;
+        }
+        var decision = decisions.getFirst();
+        if (!"ACKNOWLEDGED".equals(decision.get("state"))) {
+            if (Set.of("EXPIRED", "RELEASED").contains(decision.get("state")))
+                terminal(id, "INCONCLUSIVE", "BLOCK_NOT_ACTIVE");
+            return;
+        }
+        if (row.get("response_request_id") != null
+                && row.get("phase_deadline_at") != null
+                && !at(row, "phase_deadline_at").isAfter(now())) {
+            terminal(id, "INCONCLUSIVE", "GATEWAY_PROOF_TIMEOUT");
+            return;
+        }
+        jdbc.update(
+                "UPDATE soc_validation_runs SET"
+                    + " response_request_id=?,incident_id=?,phase='AFTER_RESPONSE',phase_deadline_at=?,updated_at=?,version=version+1"
+                    + " WHERE id=? AND response_request_id IS NULL",
+                decision.get("id"),
+                decision.get("incident_id"),
+                now().plusSeconds(60),
+                now(),
+                id);
+        for (String label : List.of("A1", "A2", "B1")) {
+            var after = observation(id, "AFTER_RESPONSE", label);
+            if (after == null) return;
+            if (!"GATEWAY_IP_BLOCK_CONFIRMED".equals(after.get("proof_code"))
+                    || !Objects.equals(decision.get("id"), after.get("response_request_id"))) {
+                terminal(id, "FAILED", "GATEWAY_PROOF_MISMATCH");
+                return;
+            }
+        }
+        terminal(id, "PASSED", "GATEWAY_IP_BLOCK_PROVEN_SHARED_NAT");
+    }
+
     static LocalDateTime at(Map<String, Object> row, String key) {
         Object value = row.get(key);
         if (!(value instanceof LocalDateTime time))
@@ -522,8 +638,8 @@ public class SocValidationService {
         var observations =
                 jdbc.query(
                         "SELECT kind,context_label,http_status,proof_code,session_id,observed_at"
-                            + " FROM soc_validation_observations WHERE run_id=? ORDER BY"
-                            + " observed_at,challenge_id LIMIT 24",
+                                + " FROM soc_validation_observations WHERE run_id=? ORDER BY"
+                                + " observed_at,challenge_id LIMIT 24",
                         (r, n) ->
                                 new Observation(
                                         r.getString(1),

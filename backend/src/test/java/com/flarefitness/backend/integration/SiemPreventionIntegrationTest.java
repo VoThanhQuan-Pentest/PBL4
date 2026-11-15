@@ -66,9 +66,9 @@ class SiemPreventionIntegrationTest extends ContainerizedIntegrationTest {
         String firstId = UUID.randomUUID().toString().replace("-", "");
         String secondId = UUID.randomUUID().toString().replace("-", "");
         var previous = new SiemElasticGateway.PreventionEvent(firstId, firstId, "9.9.9.9",
-                "RATE_LIMIT", null, 1, "THROTTLE", 105, now.minusSeconds(90));
+                "RATE_LIMIT", null, 1, "THROTTLE", 105, now.minusSeconds(90), "LIVE_GATEWAY");
         var current = new SiemElasticGateway.PreventionEvent(secondId, secondId, "9.9.9.9",
-                "RATE_LIMIT", null, 1, "THROTTLE", 110, now.minusSeconds(10));
+                "RATE_LIMIT", null, 1, "THROTTLE", 110, now.minusSeconds(10), "LIVE_GATEWAY");
 
         assertThat(ingestion.ingest(List.of(previous))).isEqualTo(1);
         assertThat(jdbc.queryForObject("""

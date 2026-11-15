@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,19 +30,21 @@ import (
 const maxBody = 1024 * 1024
 
 type securityEvent struct {
-	Provenance      string    `json:"provenance"`
-	DestinationIP   string    `json:"destination_ip,omitempty"`
-	DestinationPort int       `json:"destination_port,omitempty"`
-	Observer        string    `json:"observer"`
-	ID              string    `json:"id"`
-	TraceID         string    `json:"trace_id"`
-	IP              string    `json:"ip_address"`
-	EventType       string    `json:"event_type"`
-	RuleID          string    `json:"rule_id,omitempty"`
-	PolicyVersion   int64     `json:"policy_version"`
-	Action          string    `json:"action"`
-	Count           int       `json:"count,omitempty"`
-	OccurredAt      time.Time `json:"occurred_at"`
+	CRS             *crsSummary `json:"crs,omitempty"`
+	ChallengeHash   string      `json:"validation_challenge_hash,omitempty"`
+	Provenance      string      `json:"provenance"`
+	DestinationIP   string      `json:"destination_ip,omitempty"`
+	DestinationPort int         `json:"destination_port,omitempty"`
+	Observer        string      `json:"observer"`
+	ID              string      `json:"id"`
+	TraceID         string      `json:"trace_id"`
+	IP              string      `json:"ip_address"`
+	EventType       string      `json:"event_type"`
+	RuleID          string      `json:"rule_id,omitempty"`
+	PolicyVersion   int64       `json:"policy_version"`
+	Action          string      `json:"action"`
+	Count           int         `json:"count,omitempty"`
+	OccurredAt      time.Time   `json:"occurred_at"`
 }
 
 type bucket struct {
@@ -242,13 +245,13 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if rules, err := observeCRS(s.crs, request, ip, body); err != nil {
 		s.logger.Warn("CRS observation failed", "exception_type", fmt.Sprintf("%T", err))
 	} else {
-		for _, id := range rules {
+		if len(rules.Families) > 0 {
 			s.emitRequest(request, securityEvent{ID: randomID(), TraceID: trace, IP: ip.String(),
-				EventType: "CRS_SIGNAL", RuleID: fmt.Sprint(id), PolicyVersion: policy.version,
-				Action: "OBSERVE", OccurredAt: now})
+				EventType: "CRS_SUMMARY", CRS: rules, PolicyVersion: policy.version,
+				Action: "OBSERVE", Count: 1, OccurredAt: now})
 		}
 	}
-	// Signature matching and automatic bans have been retired; ELK observes requests.
+	// ELK is the detector; backend-owned policy is the only IP enforcement authority.
 
 	request.Header.Del("Forwarded")
 	request.Header.Del("X-Forwarded-For")
@@ -537,6 +540,15 @@ func (s *server) loadPolicy() error {
 }
 
 func (s *server) emitRequest(request *http.Request, event securityEvent) {
+	if request.Method == "GET" && request.URL.Path == "/api/demo/validation-probe" && event.EventType == "IP_BLOCK" {
+		nonce := request.Header.Get("X-Flare-Validation-Challenge")
+		if len(nonce) == 64 {
+			if value, err := hex.DecodeString(nonce); err == nil && len(value) == 32 {
+				sum := sha256.Sum256([]byte(nonce))
+				event.ChallengeHash = hex.EncodeToString(sum[:])
+			}
+		}
+	}
 	if address, ok := request.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 		if socket, err := netip.ParseAddrPort(address.String()); err == nil {
 			event.DestinationIP = socket.Addr().String()

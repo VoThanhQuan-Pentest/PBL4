@@ -71,6 +71,13 @@ class SiemApiClientTest {
         assertEquals(1,modern.get());assertEquals(1,legacy.get());
     }
 
+    @Test void automationPreservesItsRequestIdForOperationRecovery() throws Exception {
+        String request="automation-request-123";
+        server.createContext("/api/siem/v2/automation/sessions",exchange->{var node=new com.fasterxml.jackson.databind.ObjectMapper().readTree(exchange.getRequestBody());assertEquals(request,node.path("request_id").asText());respond(exchange,200,"{\"id\":\"auto-demo-1\",\"version\":0}",null);});
+        var client=new SiemApiClient(baseUrl);client.v2Write("/automation/sessions",java.util.Map.of("request_id",request,"mode","OBSERVE")).get(3,TimeUnit.SECONDS);
+        assertTrue(client.pendingResponses().isEmpty());
+    }
+
     private HttpServer server;
     private String baseUrl;
     private final AtomicReference<String> csrfValue = new AtomicReference<>("csrf-test");

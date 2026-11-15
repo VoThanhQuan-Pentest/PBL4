@@ -1,0 +1,29 @@
+{
+  "rule_id": "flare-lab-high-web-heuristic",
+  "name": "Retired: broad web heuristic (disable only)",
+  "description": "Retained for explicit SOC retirement and history; re-enabling is prohibited.",
+  "risk_score": 73,
+  "severity": "high",
+  "type": "query",
+  "index": [
+    "logs-nginx.access-lab"
+  ],
+  "language": "kuery",
+  "query": "flare.detection.type: (sql_injection_signal or xss_signal or path_traversal_signal)",
+  "filters": [],
+  "from": "now-2m",
+  "interval": "1m",
+  "max_signals": 100,
+  "tags": [
+    "flare-lab",
+    "web",
+    "heuristic"
+  ],
+  "false_positives": [
+    "Security testing and encoded examples in documentation."
+  ],
+  "references": [],
+  "threat": [],
+  "actions": [],
+  "enabled": false
+}

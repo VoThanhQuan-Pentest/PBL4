@@ -51,7 +51,7 @@ public class SiemApiClient {
     }
     public CompletableFuture<JsonNode> v2Write(String path,Object body){
         // Validation has its own run/challenge idempotency contract, not a response-operation ledger.
-        if(path.startsWith("/validation-runs"))return refreshCsrf().thenCompose(ignored->raw("POST",v2Path(path),json(body),true)).thenApply(response->read(response.body(),JsonNode.class));
+        if(path.startsWith("/validation-runs")||path.startsWith("/automation"))return refreshCsrf().thenCompose(ignored->raw("POST",v2Path(path),json(body),true)).thenApply(response->read(response.body(),JsonNode.class));
         return post(v2Path(path),body,JsonNode.class);
     }
     public CompletableFuture<HttpResponse<java.io.InputStream>> invalidations(String cursor){

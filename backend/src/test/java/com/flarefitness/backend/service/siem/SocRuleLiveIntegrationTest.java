@@ -18,7 +18,7 @@ import java.time.*;
 import java.util.*;
 
 @SpringBootTest(properties={"soc.v2.sessions.observe-enabled=true","soc.v2.sessions.enforce-enabled=true",
-        "soc.demo.decoy-enabled=true","siem.security-events.enabled=true","siem.security-events.export-initial-delay-ms=600000"})
+        "soc.demo.decoy-enabled=true","soc.automation.enabled=true","soc.automation.initial-delay-ms=600000","siem.initial-delay-ms=600000","siem.prevention.initial-delay-ms=600000","siem.security-events.enabled=true","siem.security-events.export-initial-delay-ms=600000"})
 @org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(
         named = "SOC_RULE_LIVE_ORIGIN",
@@ -33,6 +33,16 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
         properties.add("soc.v2.rules.api-key-file", () -> System.getenv("SOC_RULE_LIVE_KEY"));
         properties.add("soc.v2.rules.space", () -> "flare-lab");
         properties.add("soc.v2.rules.publish-enabled", () -> "true");
+        properties.add("siem.enabled",()->"true");
+        properties.add("siem.elasticsearch.url",()->System.getenv("SOC_RULE_LIVE_ELASTIC_ORIGIN"));
+        properties.add("siem.elasticsearch.username",()->"elastic");
+        properties.add("siem.elasticsearch.password-file",()->System.getenv("SOC_RULE_LIVE_ELASTIC_PASSWORD_FILE"));
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void isolatedPlaintextTransport() {
+        assertThat(System.getenv("SOC_RULE_LIVE_ELASTIC_ORIGIN")).matches("http://127\\.0\\.0\\.1:[0-9]+");
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway,"httpClient",java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NEVER).build());
     }
 
     SocRuleService.Mutation mutation(long version) {
@@ -169,4 +179,58 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(workspace.responseTargets(id).accounts()).extracting(SiemWorkspaceService.ResponseAccount::id).containsExactly(user.getId());
     }
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired SocAutomationService automation;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean SocResourceReadiness resources;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean SiemAuthTelemetry telemetry;
+    @Test void nativeCRSAlertCreatesOneVerifiedAutomaticIPBlock() throws Exception {
+        org.mockito.Mockito.when(resources.current()).thenReturn(new SocResourceReadiness.Readiness("READY",true,false,"web-8",java.time.Instant.now(),List.of()));
+        org.mockito.Mockito.when(telemetry.keyId()).thenReturn("1234567890abcdef");
+        var principal=new CurrentUserPrincipal(new User());principal.getUser().setId("native-auto-soc");principal.getUser().setRole("SOC");principal.getUser().setUsername("native_auto_soc");
+        var auth=new UsernamePasswordAuthenticationToken(principal,null,principal.getAuthorities());
+        jdbc.update("UPDATE soc_automation_sessions SET state='STOPPED' WHERE state='ACTIVE'");
+        for(var row:rules.list()) {publisher.update(row.template());rules.refresh(row.ruleId(),mutation(rules.catalog(row.ruleId()).version()),auth);}
+        var demo=automation.start(new SocAutomationService.Start(UUID.randomUUID().toString(),"ENFORCE","IP_BLOCK",List.of("8.8.4.4"),"Native CRS automatic response fixture"),auth);
+        List<String> ids=new ArrayList<>();
+        for(int i=0;i<3;i++) {
+            String id=UUID.randomUUID().toString().replace("-","");ids.add(id);String request=UUID.randomUUID().toString().replace("-","");
+            var d=json.createObjectNode();d.put("@timestamp",java.time.Instant.now().toString());d.putObject("event").put("id",id).put("type","CRS_SUMMARY").put("action","OBSERVE");d.putObject("service").put("id","flare-web");d.putObject("source").put("ip","8.8.4.4");d.putObject("observer").put("type","gateway");d.putObject("trace").put("id",request);d.putObject("http").putObject("request").put("id",request);
+            var p=d.putObject("flare").putObject("prevention");p.put("provenance","LIVE_GATEWAY");var c=p.putObject("crs");c.putArray("families").add("SQLI");c.putArray("rule_ids").add(942100);c.put("anomaly_score",5).put("complete",true).put("engine","coraza-3.8.1/crs-4.25.0");
+            elastic("PUT","/logs-flare.prevention-lab/_create/"+id+"?refresh=wait_for",d.toString());
+        }
+        String search=json.writeValueAsString(Map.of("size",20,"query",Map.of("bool",Map.of("filter",List.of(Map.of("term",Map.of("kibana.alert.rule.rule_id","flare-lab-crs-sqli")),Map.of("terms",Map.of("event.id",ids)))))));
+        var deadline=System.nanoTime()+Duration.ofSeconds(180).toNanos();com.fasterxml.jackson.databind.JsonNode hits=null;
+        while(System.nanoTime()<deadline){hits=elastic("POST","/.alerts-security.alerts-flare-lab/_search?ignore_unavailable=true",search).path("hits").path("hits");if(hits.size()>=3)break;Thread.sleep(2000);}
+        assertThat(hits).isNotNull();assertThat(hits.size()).isGreaterThanOrEqualTo(3);
+        var alerts=new ArrayList<SiemElasticGateway.ElasticAlert>();for(var h:hits)alerts.add(gateway.parseAlert(h));ingestion.ingest(alerts);automation.tick();automation.tick();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM soc_automation_decisions WHERE session_id=? AND state='PUBLISHED'",Integer.class,demo.get("id"))).as("Candidate outcomes: %s",jdbc.queryForList("SELECT rule_id,state,reason,alerted_at FROM soc_automation_candidates WHERE session_id=?",demo.get("id"))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM soc_automation_evidence e JOIN soc_automation_decisions d ON d.id=e.decision_id WHERE d.session_id=?",Integer.class,demo.get("id"))).isEqualTo(3);
+        var decision=automation.decisions(0,25,auth).content().stream().filter(d->demo.get("id").equals(d.get("session_id"))).findFirst().orElseThrow();
+        var policy=jdbc.queryForMap("SELECT version,checksum FROM siem_prevention_policies WHERE version=?",decision.get("policy_version"));
+        prevention.acknowledge(((Number)policy.get("version")).longValue(),policy.get("checksum").toString());automation.tick();
+        var current=automation.decision(decision.get("id").toString(),auth);assertThat(current.get("state")).isEqualTo("ACKNOWLEDGED");
+        automation.release(current.get("id").toString(),new SocAutomationService.Mutation(((Number)current.get("version")).longValue(),UUID.randomUUID().toString(),"Native fixture release after verified ACK"),auth);
+        var active=automation.session(demo.get("id").toString(),auth);automation.stop(demo.get("id").toString(),new SocAutomationService.Mutation(((Number)active.get("version")).longValue(),UUID.randomUUID().toString(),"Native fixture completed safely"),auth);
+    }
+    @Autowired SiemPreventionService prevention;
+    @Test void nativeDecoyAlertRevokesOnlyTheOriginalSourceSessionAutomatically() throws Exception {
+        org.mockito.Mockito.when(resources.current()).thenReturn(new SocResourceReadiness.Readiness("READY",true,false,"web-8",java.time.Instant.now(),List.of()));org.mockito.Mockito.when(telemetry.keyId()).thenReturn("1234567890abcdef");
+        var owner=new User();owner.setId("native-auto-soc-session");owner.setRole("SOC");owner.setUsername("native_auto_soc_session");var principal=new CurrentUserPrincipal(owner);var operator=new UsernamePasswordAuthenticationToken(principal,null,principal.getAuthorities());
+        jdbc.update("UPDATE soc_automation_sessions SET state='STOPPED' WHERE state='ACTIVE'");for(var row:rules.list()){publisher.update(row.template());rules.refresh(row.ruleId(),mutation(rules.catalog(row.ruleId()).version()),operator);}
+        var a=nativeCustomer("native_a_");var b=nativeCustomer("native_b_");
+        String a1=authService.login(new com.flarefitness.backend.dto.auth.LoginRequest(a.getUsername(),"Fixture#12345"),"8.8.8.8","Chrome/123").accessToken();
+        String a2=authService.login(new com.flarefitness.backend.dto.auth.LoginRequest(a.getUsername(),"Fixture#12345"),"8.8.8.8","Chrome/123").accessToken();
+        String b1=authService.login(new com.flarefitness.backend.dto.auth.LoginRequest(b.getUsername(),"Fixture#12345"),"8.8.8.8","Chrome/123").accessToken();
+        var demo=automation.start(new SocAutomationService.Start(UUID.randomUUID().toString(),"ENFORCE","AUTO_SESSION_REVOKE",List.of("8.8.8.8"),"Native exact-session automatic response acceptance"),operator);
+        http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/demo/decoy-admin-backup").with(request->{request.setRemoteAddr("8.8.8.8");return request;}).header("Authorization","Bearer "+a1)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+        var event=events.findAll().stream().filter(e->"DECOY_ACCESS".equals(e.getAction())&&a.getId().equals(e.getActorUserId())).findFirst().orElseThrow();
+        String document=org.springframework.test.util.ReflectionTestUtils.invokeMethod(exporter,"asJson",event);elastic("PUT","/logs-flare.security-lab/_create/"+event.getId()+"?refresh=wait_for",document);
+        String search=json.writeValueAsString(Map.of("size",10,"query",Map.of("bool",Map.of("filter",List.of(Map.of("term",Map.of("kibana.alert.rule.rule_id",SocDecoyLineage.RULE)),Map.of("term",Map.of("event.id",event.getId())))))));
+        var deadline=System.nanoTime()+Duration.ofSeconds(180).toNanos();com.fasterxml.jackson.databind.JsonNode hits=null;
+        while(System.nanoTime()<deadline){hits=elastic("POST","/.alerts-security.alerts-flare-lab/_search?ignore_unavailable=true",search).path("hits").path("hits");if(!hits.isEmpty())break;Thread.sleep(2000);}
+        assertThat(hits).isNotNull();assertThat(hits.size()).isGreaterThan(0);ingestion.ingest(List.of(gateway.parseAlert(hits.get(0))));automation.tick();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM soc_automation_decisions WHERE session_id=? AND action='REVOKE_SESSION' AND state='APPLIED'",Integer.class,demo.get("id"))).as("Candidate outcomes: %s",jdbc.queryForList("SELECT state,reason FROM soc_automation_candidates WHERE session_id=?",demo.get("id"))).isEqualTo(1);
+        for(var test:List.of(Map.entry(a1,401),Map.entry(a2,200),Map.entry(b1,200)))http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/auth/me").header("Authorization","Bearer "+test.getKey())).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().is(test.getValue()));
+        var current=automation.session(demo.get("id").toString(),operator);automation.stop(demo.get("id").toString(),new SocAutomationService.Mutation(((Number)current.get("version")).longValue(),UUID.randomUUID().toString(),"Native single-session fixture complete"),operator);
+    }
+    private User nativeCustomer(String prefix){var user=new User();user.setId(UUID.randomUUID().toString());user.setUsername(prefix+UUID.randomUUID());user.setRole("CUSTOMER");user.setPassword(passwords.encode("Fixture#12345"));user.setHoTen("Native session fixture");user.setStatus("Hoat dong");user.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));return users.saveAndFlush(user);}
 }

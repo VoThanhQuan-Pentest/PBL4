@@ -169,7 +169,7 @@ public class SiemElasticGateway {
                 query.set("_source", objectMapper.valueToTree(List.of(
                         "@timestamp", "event.id", "event.type", "event.action",
                         "trace.id", "source.ip", "flare.prevention.rule_id",
-                        "flare.prevention.policy_version", "flare.prevention.provenance")));
+                        "flare.prevention.policy_version", "flare.prevention.provenance", "flare.prevention.count", "flare.prevention.validation_challenge_hash")));
                 query.set("query", objectMapper.valueToTree(Map.of("range", Map.of(
                         "@timestamp", Map.of("gte", since.toInstant(ZoneOffset.UTC).toString())))));
                 if (searchAfter != null) query.set("search_after", objectMapper.valueToTree(searchAfter));
@@ -191,7 +191,8 @@ public class SiemElasticGateway {
                             source.path("event").path("action").asText(),
                             source.path("flare").path("prevention").path("count").asInt(1),
                             OffsetDateTime.parse(timestamp).atZoneSameInstant(ZoneOffset.UTC).toLocalDateTime(),
-                            source.path("flare").path("prevention").path("provenance").asText("UNVERIFIED")));
+                            source.path("flare").path("prevention").path("provenance").asText("UNVERIFIED"),
+                            source.path("flare").path("prevention").path("validation_challenge_hash").asText(null)));
                     searchAfter = objectMapper.convertValue(hit.path("sort"), List.class);
                 }
                 if (hits.size() < 1000) break;
@@ -206,11 +207,26 @@ public class SiemElasticGateway {
 
     public record PreventionEvent(String id, String traceId, String sourceIp,
                                   String type, String ruleId, long policyVersion,
-                                  String action, int count, LocalDateTime occurredAt, String provenance) {
+                                  String action, int count, LocalDateTime occurredAt, String provenance, String challengeHash) {
+        public PreventionEvent(String id,String traceId,String sourceIp,String type,String ruleId,long policyVersion,String action,int count,LocalDateTime occurredAt,String provenance) {
+            this(id,traceId,sourceIp,type,ruleId,policyVersion,action,count,occurredAt,provenance,null);
+        }
         public PreventionEvent(String id,String traceId,String sourceIp,String type,String ruleId,long policyVersion,
                 String action,int count,LocalDateTime occurredAt) {
-            this(id,traceId,sourceIp,type,ruleId,policyVersion,action,count,occurredAt,"UNVERIFIED");
+            this(id,traceId,sourceIp,type,ruleId,policyVersion,action,count,occurredAt,"UNVERIFIED",null);
         }
+    }
+
+    /** Fixed datasets only, bounded source allowlist; never caller-supplied KQL or a URL. */
+    public JsonNode automationSearch(String dataset,Map<String,Object> query) {
+        if(!java.util.Set.of("nginx.access","flare.security","flare.prevention").contains(dataset))
+            throw new BadRequestException("Unknown automation dataset.");
+        try {
+            var body=new java.util.LinkedHashMap<String,Object>(query);body.put("size",501);body.put("track_total_hits",true);body.put("timeout","5s");
+            body.put("_source",List.of("@timestamp","event.id","event.type","event.action","event.outcome","event.dataset","service.id","source.ip","http.request.id","http.request.method","http.response.status_code","url.path","trace.id","user.id","target.user.id","observer.type","flare.auth.target_fingerprint","flare.auth.fingerprint_key_id","flare.identity.kind","flare.identity.source_session_id","flare.prevention.provenance","flare.prevention.crs.rule_ids","flare.prevention.crs.families","flare.prevention.crs.anomaly_score","flare.prevention.crs.complete","flare.prevention.crs.engine"));
+            body.put("sort",List.of(Map.of("@timestamp","asc")));
+            return request("POST","/logs-"+dataset+"-lab/_search",objectMapper.writeValueAsString(body),Duration.ofSeconds(8));
+        } catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
     }
 
     public List<IpScanCandidate> endpointScanCandidates(LocalDateTime since, LocalDateTime to) {
@@ -555,14 +571,15 @@ public class SiemElasticGateway {
     }
     private Map<String,Object> detectionContext(JsonNode source){
         Map<String,Object> context=new LinkedHashMap<>();
-        if ("flare-lab-decoy-access".equals(firstText(source, "/kibana/alert/rule/rule_id", "/rule/id"))) {
+        String ownedRule=firstText(source,"/kibana/alert/rule/rule_id","/rule/id");
+        if (ownedRule!=null&&java.util.Set.of("flare-lab-decoy-access","flare-lab-crs-sqli","flare-lab-crs-xss","flare-lab-crs-traversal").contains(ownedRule)) {
             String eventId = text(source, "/event/id");
-            if (eventId != null && eventId.matches("[0-9a-f-]{36}")) context.put("source_event_id", eventId);
+            if (eventId != null && eventId.matches("(?:[0-9a-f-]{36}|[0-9a-f]{32})")) context.put("source_event_id", eventId);
             JsonNode ancestors = field(source, "/kibana/alert/ancestors");
             if (ancestors.isArray() && ancestors.size() <= 16) {
                 for (JsonNode ancestor : ancestors) {
                     if ("event".equals(ancestor.path("type").asText())
-                            && ancestor.path("index").asText().startsWith(".ds-logs-flare.security-lab-")) {
+                            && (ancestor.path("index").asText().startsWith(".ds-logs-flare.security-lab-") || ancestor.path("index").asText().startsWith(".ds-logs-flare.prevention-lab-"))) {
                         String id = ancestor.path("id").asText();
                         String index = ancestor.path("index").asText();
                         if (id.length() <= 255 && index.length() <= 255) {
@@ -574,6 +591,8 @@ public class SiemElasticGateway {
                 }
             }
         }
+        var terms=field(source,"/kibana/alert/threshold_result/terms");
+        if(terms.isArray()&&terms.size()<=5)context.put("threshold_terms",terms.deepCopy());
         for(var entry:Map.of("revision","/kibana/alert/rule/revision","type","/kibana/alert/rule/type","window","/kibana/alert/rule/parameters/from","interval","/kibana/alert/rule/parameters/interval","threshold","/kibana/alert/rule/parameters/threshold/value","observed_count","/kibana/alert/threshold_result/count","source_event_at","/kibana/alert/original_time").entrySet()){
             var value=field(source,entry.getValue());if(value.isValueNode()&&!value.isNull()){String text=value.asText();context.put(entry.getKey(),text.substring(0,Math.min(255,text.length())));}
         }

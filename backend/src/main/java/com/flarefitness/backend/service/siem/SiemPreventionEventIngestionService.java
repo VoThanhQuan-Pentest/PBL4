@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Idempotent projection from allowlisted Elasticsearch gateway events. */
 @Service
 public class SiemPreventionEventIngestionService {
+    @org.springframework.beans.factory.annotation.Autowired private SocGatewayBlockObservation gatewayProof;
     private final JdbcTemplate jdbc;
     private final SiemIncidentRepository incidents;
     private final SiemIncidentHistoryRepository history;
@@ -43,8 +44,8 @@ public class SiemPreventionEventIngestionService {
     public LocalDateTime checkpoint() {
         LocalDateTime latest = jdbc.query("""
                 SELECT MAX(occurred_at) FROM siem_prevention_events
-                """, row -> row.next() && row.getTimestamp(1) != null
-                ? row.getTimestamp(1).toLocalDateTime() : null);
+                """, row -> row.next() && row.getObject(1, LocalDateTime.class) != null
+                ? row.getObject(1, LocalDateTime.class) : null);
         return latest == null ? LocalDateTime.now(ZoneOffset.UTC).minusDays(7)
                 : latest.minusMinutes(2);
     }
@@ -55,34 +56,38 @@ public class SiemPreventionEventIngestionService {
         int accepted = 0;
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         for (var event : events) {
-            if (event.id() == null || !event.id().matches("[a-f0-9]{32}")
+            if (!java.util.Set.of("RATE_LIMIT:THROTTLE", "IP_BLOCK:DENY", "CRS_SIGNAL:OBSERVE", "CRS_SUMMARY:OBSERVE", "SIGNATURE_MATCH:DENY", "AUTO_BLOCK:DENY").contains(event.type()+":"+event.action())
+                    || event.count()<1 || event.count()>1000000
+                    || event.id() == null || !event.id().matches("[a-f0-9]{32}")
                     || event.traceId() == null || !event.traceId().matches("[a-f0-9]{32}")
                     || event.sourceIp() == null || event.sourceIp().length() > 45
                     || event.occurredAt() == null || event.occurredAt().isAfter(now.plusMinutes(2))) {
                 continue;
             }
+            if(gatewayProof!=null)gatewayProof.observe(event);
             int inserted = jdbc.update("""
                     INSERT IGNORE INTO siem_prevention_events
                         (id,trace_id,ip_address,event_type,rule_id,policy_version,
-                         action,occurred_at,processed_at,signal_count)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                         action,occurred_at,processed_at,signal_count,provenance)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?)
                     """, event.id(), event.traceId(), event.sourceIp(),
                     event.type(), event.ruleId(), event.policyVersion(),
                     event.action(), event.occurredAt(), now,
-                    Math.max(1, Math.min(event.count(), 1000000)));
+                    Math.max(1, Math.min(event.count(), 1000000)),"LIVE_GATEWAY".equals(event.provenance())?"LIVE_GATEWAY":"UNVERIFIED");
             if (inserted == 0) continue;
             accepted++;
+            if(!"LIVE_GATEWAY".equals(event.provenance()))continue;
             if (event.occurredAt().isBefore(now.minusMinutes(
                     "AUTO_BLOCK".equals(event.type()) ? 15 : 5))) continue;
             if ("RATE_LIMIT".equals(event.type())) {
                 Long current = jdbc.queryForObject("""
                         SELECT COALESCE(SUM(signal_count),0) FROM siem_prevention_events
-                        WHERE ip_address=? AND event_type='RATE_LIMIT'
+                        WHERE ip_address=? AND event_type='RATE_LIMIT' AND provenance='LIVE_GATEWAY'
                           AND occurred_at>=? AND occurred_at<?
                         """, Long.class, event.sourceIp(), now.minusMinutes(1), now);
                 Long previous = jdbc.queryForObject("""
                         SELECT COALESCE(SUM(signal_count),0) FROM siem_prevention_events
-                        WHERE ip_address=? AND event_type='RATE_LIMIT'
+                        WHERE ip_address=? AND event_type='RATE_LIMIT' AND provenance='LIVE_GATEWAY'
                           AND occurred_at>=? AND occurred_at<?
                         """, Long.class, event.sourceIp(), now.minusMinutes(2), now.minusMinutes(1));
                 if (current != null && current >= 100 && previous != null && previous >= 100) {
@@ -119,9 +124,9 @@ public class SiemPreventionEventIngestionService {
         int added = jdbc.update("""
                 INSERT IGNORE INTO siem_prevention_events
                     (id,trace_id,ip_address,event_type,rule_id,policy_version,
-                     action,occurred_at,processed_at,signal_count)
+                     action,occurred_at,processed_at,signal_count,provenance)
                 VALUES (?,?,?,'SCAN_SIGNAL','FLARE_PREVENTION_ENDPOINT_SCAN',NULL,
-                        'OBSERVE',?,?,?)
+                        'OBSERVE',?,?,?,'ELK_NGINX')
                 """, marker, marker, candidate.sourceIp(), minute, observedAt,
                 Math.max(candidate.distinctPaths(), candidate.errors()));
         if (added == 0) return;

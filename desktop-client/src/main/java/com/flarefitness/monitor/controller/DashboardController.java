@@ -1100,6 +1100,14 @@ public class DashboardController {
         VBox information=new VBox(16,summary);
         if(!bundle.securityEvents.isEmpty()||!bundle.ipIntelligence.isEmpty())information.getChildren().add(section("Phân tích liên quan",analysis,false));
         information.getChildren().add(handling);
+        VBox automatic=new VBox(8);automatic.setId("incident-automation");
+        api.v2Read("/automation/incidents/"+incident.id()).whenComplete((data,error)->Platform.runLater(()->{
+            if(signingOut||!Objects.equals(openIncidentId,incident.id())||error!=null)return;
+            for(var decision:data.path("decisions"))automatic.getChildren().add(stateLabel("SYSTEM · "+decision.path("action").asText()+" · "+decision.path("state").asText()+"\n"+decision.path("reason").asText()+"\nMục tiêu: "+decision.path("target").asText()+" · Policy: "+decision.path("policy_version").asText("—"),"note-card"));
+            if(data.path("decisions").isEmpty())for(var candidate:data.path("candidates"))if(candidate.path("reason").isTextual())automatic.getChildren().add(stateLabel("Không tự xử lý: "+candidate.path("reason").asText(),"muted"));
+            if(!automatic.getChildren().isEmpty())automatic.getChildren().addFirst(stateLabel("Phản ứng tự động đã lưu","section-title"));
+        }));
+        information.getChildren().add(automatic);
         var expandedInvestigation=new com.flarefitness.monitor.ui.InvestigationPane(api,incident.id(),this::openIncident);detailV2Components.add(expandedInvestigation);information.getChildren().add(section("Bằng chứng và liên kết ca",expandedInvestigation,false));
         if("CLOSED".equals(incident.status())){
             VBox history=new VBox(8,stateLabel("Quá trình xử lý đã hoàn tất","section-title"));history.setId("incident-handling-history");

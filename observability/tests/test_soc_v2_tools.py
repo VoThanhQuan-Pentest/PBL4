@@ -18,7 +18,7 @@ class SocV2ToolsTest(unittest.TestCase):
         scope=module.descriptor('flare-lab')
         self.assertEqual(scope['cluster'],[])
         self.assertEqual(scope['applications'][0]['resources'],['space:flare-lab'])
-        self.assertEqual(scope['indices'][0]['names'],['logs-nginx.access-lab','logs-flare.security-lab'])
+        self.assertEqual(scope['indices'][0]['names'],['logs-nginx.access-lab','logs-flare.security-lab','logs-flare.prevention-lab'])
         self.assertNotIn('write',scope['indices'][0]['privileges'])
         self.assertNotIn('all',scope['applications'][0]['privileges'])
         with self.assertRaises(ValueError):module.descriptor('../default')

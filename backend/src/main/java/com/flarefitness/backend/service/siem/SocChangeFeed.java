@@ -59,7 +59,7 @@ public class SocChangeFeed {
                                 "SESSION_RESPONSE",
                                 "RULE_JOB",
                                 "RULE_CATALOG",
-                                "VALIDATION")
+                                "VALIDATION", "AUTOMATION")
                         .contains(kind)
                 || resource == null
                 || resource.length() > 64)
