@@ -46,7 +46,8 @@ def wait_ready(origin, path):
 
 def main():
     subprocess.run(['python3',str(ROOT/'observability/scripts/soc-resource-guard.py'),'--profile','local-native-rules','--phase','startup'],check=True,stdout=subprocess.DEVNULL)
-    output=ROOT/'observability/runtime/soc-demo-native-local'
+    soak=os.environ.get('SOC_RULE_LIVE_SOAK','')=='true'
+    output=ROOT/'observability/runtime'/('soc-demo-native-soak-'+PROJECT.removeprefix('soc-v2-test-') if soak else 'soc-demo-native-local')
     output.mkdir(parents=True,exist_ok=True)
     output.chmod(0o700)
     try:
@@ -86,14 +87,42 @@ def main():
                 except RuntimeError as denied: assert 'HTTP 403' in str(denied)
                 else: raise AssertionError('Scoped key accessed an unrelated privilege or space')
             keyfile=private/'publisher.key';keyfile.write_text(key);keyfile.chmod(0o600)
-            env.update(SOC_RULE_LIVE_ORIGIN=kibana,SOC_RULE_LIVE_KEY=str(keyfile))
+            env.update(SOC_RULE_LIVE_ORIGIN=kibana,SOC_RULE_LIVE_KEY=str(keyfile),SIEM_SECURITY_EVENTS_OUTPUT_FILE=str(private/'security-events.ndjson'))
+            if soak: env['SOC_RULE_LIVE_SOAK_OUTPUT']=str(output)
             selection=os.environ.get('SOC_RULE_LIVE_TEST_METHOD','')
+            if soak and selection:raise ValueError('Soak requires the complete native acceptance suite')
             if selection not in ('','nativeCRSAlertCreatesOneVerifiedAutomaticIPBlock'):raise ValueError('Invalid fixture test selection')
             test='SocRuleLiveIntegrationTest'+('#'+selection if selection else '')
-            subprocess.run(['mvn','-B','-q','-f',str(ROOT/'backend/pom.xml'),'-Dtest='+test,'test'],env=env,check=True,stdout=(output/'native-rule-tests.log').open('w'),stderr=subprocess.STDOUT)
+            with (output/'native-rule-tests.log').open('w') as log:
+                process=subprocess.Popen(['mvn','-B','-q','-f',str(ROOT/'backend/pom.xml'),'-Dtest='+test,'test'],env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+                try:
+                    while process.poll() is None:
+                        if soak:
+                            available=int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:')))*1024
+                            if available<2*1024**3 or shutil.disk_usage(ROOT).free<30*1024**3:
+                                raise RuntimeError('Soak resource reserve exhausted')
+                            ids=compose('ps','-q').split()
+                            if len(ids)!=2:raise RuntimeError('Isolated ELK inventory changed')
+                            states=json.loads(subprocess.check_output(['docker','inspect',*ids],text=True))
+                            if any(not row['State']['Running'] or row['State']['OOMKilled'] or row['RestartCount'] for row in states):
+                                raise RuntimeError('Isolated ELK stopped, restarted or was OOM-killed')
+                        try:process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:pass
+                    if process.returncode:raise subprocess.CalledProcessError(process.returncode,process.args)
+                finally:
+                    if process.poll() is None:
+                        import signal
+                        os.killpg(process.pid,signal.SIGTERM)
+                        try:process.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(process.pid,signal.SIGKILL);process.wait()
+            if soak:
+                receipt=json.loads((output/'automation-soak.json').read_text())
+                if receipt.get('status')!='PASSED' or receipt.get('continuous_seconds',0)<3600:
+                    raise RuntimeError('Complete one-hour automation evidence missing')
             for report in (ROOT/'backend/target/surefire-reports').glob('*SocRuleLiveIntegrationTest*'):
                 shutil.copy2(report,output/report.name)
-        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'owned_rule_count':13,'automatic_crs_ip_block':True,'automatic_decoy_session_revoke':not bool(selection),'preview_publish_restore':not bool(selection),'gateway_ack':'simulated private fixture acknowledgement','project':PROJECT,'aws_changed':False},indent=2))
+        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'owned_rule_count':13,'automatic_crs_ip_block':True,'automatic_decoy_session_revoke':not bool(selection),'preview_publish_restore':not bool(selection),'gateway_ack':'simulated private fixture acknowledgement','one_hour_automation_soak':soak,'private_outbox_export_checked':True,'project':PROJECT,'aws_changed':False},indent=2))
         print('Native ELK acceptance passed; evidence: '+str(output))
     finally:
         # Only this process-created random project and its test data are removed.

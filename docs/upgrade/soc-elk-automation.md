@@ -23,7 +23,7 @@ Validation adds AUTO_SESSION_REVOKE and AUTO_IP_BLOCK while preserving SESSION_R
 ## Verification and delivery gates
 Run resource preflight, focused tests, native ELK acceptance, full backend verification, desktop tests/package and headed browser fixtures sequentially. Never start ELK plus a full build plus Chromium together on the16GiB laptop. New schema52 is additive; preserve the session-registry enforcement floor when rolling back code.
 
-Native fixtures use loopback-only plaintext test transport injected in the test class; production Elasticsearch still requires HTTPS and its trusted CA. Browser IPC fixtures do not substitute for real AWS acceptance. Deployment, real EC2 browser acceptance and60-minute soak remain a separate approved stage.
+Native fixtures use loopback-only plaintext test transport injected in the test class; production Elasticsearch still requires HTTPS and its trusted CA. Browser IPC fixtures do not substitute for real AWS acceptance. Deployment, real EC2 browser acceptance and60-minute cloud soak remain a separate approved stage.
 
 ## Local delivery checkpoint
 
@@ -34,4 +34,14 @@ Implementation and packaging are local on the isolated branch. Verification rece
 - Native ELK9.4.2:4 acceptance tests passed, including all13 preview/publish/restore definitions, actual CRS alert to durable SYSTEM IP decision, decoy ancestry and source-session revocation with A1 rejected while A2/B1 remained authenticated. Gateway ACK in this fixture is simulated; it does not establish deployed network enforcement.
 - Real offline Logstash:6 cases passed, including4 malformed inputs quarantined and privacy checks. Go gateway tests,16 Python tests and4 Node protocol tests passed.
 
-The browser fixtures use a local fixture site; they are separate from native ELK acceptance. Real EC2 browser acceptance and the60-minute soak have not run. Automatic enforcement defaults OFF. EC2 was not started, and the original checkout, installed desktop and AWS were untouched. Source commit, artifact hashes and dependency-audit results are recorded in the release manifest; check `SHA256SUMS` before using the artifacts.
+The browser fixtures use a local fixture site; they are separate from native ELK acceptance. Real EC2 browser acceptance and the60-minute cloud soak have not run. Automatic enforcement defaults OFF. EC2 was not started, and the original checkout, installed desktop and AWS were untouched. Source commit, artifact hashes and dependency-audit results are recorded in the release manifest; check `SHA256SUMS` before using the artifacts.
+
+## Local soak follow-up — 2026-11-15
+
+Run `SOC_RULE_LIVE_SOAK=true python3 observability/scripts/verify-soc-rules-local.py` to opt into the real-time test. It uses a new disposable ELK project, temporary credentials and MySQL/Redis fixtures; never AWS. Startup readiness is mandatory; the runner aborts on less than2GiB available RAM, less than30GiB disk, or an ELK container stop/restart/OOM.
+
+The local native backend/ELK soak completed3600 continuous seconds and241 checks. Exactly one decision remained after repeated source-alert replay; the2-minute block expired and the30-minute demo expired to OFF. Minimum available RAM was6.17GiB; maximum observed backend test JVM heap was254.8MiB. All5 native tests, including the soak, passed.
+
+Log review also exposed an unconfigured fixture export directory: the scheduled security-event outbox worker attempted `/var/log/flare` and logged1620 retry warnings. The fixture now writes to its owned temporary directory, and every native test asserts that the outbox drains. A separate rerun passed all4 native tests (the hourly test was intentionally skipped), with zero export warnings. The corrected outbox path has not undergone another60-minute soak. This is a fixture correction, not a production configuration change.
+
+This soak covers in-process backend health, JDBC/Elasticsearch connectivity, replay idempotency and real-time expiry. Gateway ACK is simulated; deployed gateway enforcement, desktop/network session stability and full Filebeat/Logstash ingestion are outside this soak. Containers were cleaned up; EC2 was not started and nothing was deployed. The existing release artifacts remain unchanged.
