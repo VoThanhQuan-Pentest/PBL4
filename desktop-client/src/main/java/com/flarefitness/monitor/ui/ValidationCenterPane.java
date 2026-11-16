@@ -30,7 +30,6 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
             recover = new Button("Đối chiếu bước chờ");
     private final ComboBox<String> scenario = new ComboBox<>();
     private final TableView<JsonNode> observations = new TableView<>();
-    private final Button trace = new Button("Đường đi request");
     private final Timeline timer;
     private BrowserDemoRunner browser;
     private JsonNode run;
@@ -53,8 +52,6 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
         incident.setDisable(true);
         recover.setDisable(true);
         recover.setOnAction(e -> recover());
-        trace.setDisable(true);
-        trace.setOnAction(e -> trace());
         start.setOnAction(e -> start());
         cancel.setOnAction(e -> cancel());
         incident.setOnAction(
@@ -74,7 +71,7 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
                                 "A1 và A2 dùng cùng tài khoản; B1 dùng tài khoản thứ hai. Nhận ca"
                                     + " gốc và thu hồi phiên nguồn để kiểm chứng khả năng cô lập"
                                     + " từng phiên."),
-                        new HBox(10, scenario, start, cancel, incident, recover, trace),
+                        new HBox(10, scenario, start, cancel, incident, recover),
                         state,
                         summary,
                         observations);
@@ -448,85 +445,6 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
         incident.setDisable(
                 run.path("incident_id").isMissingNode() || run.path("incident_id").isNull());
         cancel.setDisable(!active());
-        trace.setDisable(!run.path("otel_trace_id").asText("").matches("[0-9a-f]{32}"));
-    }
-
-    private void trace() {
-        if (run == null) return;
-        trace.setDisable(true);
-        api.v2Read("/traces/" + run.path("otel_trace_id").asText())
-                .whenComplete(
-                        (value, error) ->
-                                Platform.runLater(
-                                        () -> {
-                                            if (closed) return;
-                                            render();
-                                            if (error != null) {
-                                                state.setText(
-                                                        "Trace chưa khả dụng; kết quả kiểm chứng"
-                                                            + " phiên vẫn độc lập.");
-                                                return;
-                                            }
-                                            var table = new TableView<JsonNode>();
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "Dịch vụ",
-                                                                    170,
-                                                                    n -> text(n, "service")));
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "Route",
-                                                                    180,
-                                                                    n -> text(n, "route")));
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "HTTP",
-                                                                    70,
-                                                                    n -> text(n, "status")));
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "Thời lượng · ms",
-                                                                    140,
-                                                                    n ->
-                                                                            String.format(
-                                                                                    java.util.Locale
-                                                                                            .ROOT,
-                                                                                    "%.2f",
-                                                                                    n.path(
-                                                                                                            "duration_nanos")
-                                                                                                    .asDouble()
-                                                                                            / 1_000_000)));
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "Span",
-                                                                    180,
-                                                                    n -> text(n, "span_id")));
-                                            table.getColumns()
-                                                    .add(
-                                                            column(
-                                                                    "Span cha",
-                                                                    180,
-                                                                    n ->
-                                                                            text(
-                                                                                    n,
-                                                                                    "parent_span_id")));
-                                            value.path("spans").forEach(table.getItems()::add);
-                                            table.setPrefSize(950, 350);
-                                            var dialog = new Dialog<Void>();
-                                            dialog.setTitle(
-                                                    "Đường đi request · " + text(value, "state"));
-                                            dialog.initOwner(getScene().getWindow());
-                                            dialog.getDialogPane().setContent(table);
-                                            dialog.getDialogPane()
-                                                    .getButtonTypes()
-                                                    .add(ButtonType.CLOSE);
-                                            dialog.show();
-                                        }));
     }
 
     private void cancel() {

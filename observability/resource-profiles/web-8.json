@@ -14,8 +14,7 @@
     "redis": 384,
     "gateway": 512,
     "nginx": 128,
-    "filebeat": 256,
-    "otel-collector": 256
+    "filebeat": 256
   },
   "one_shots": {
     "nginx-logs-init": 64,

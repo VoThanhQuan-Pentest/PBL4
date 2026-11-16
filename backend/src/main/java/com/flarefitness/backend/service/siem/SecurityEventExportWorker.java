@@ -148,9 +148,6 @@ public class SecurityEventExportWorker {
         }
         if (value.getTraceId() != null) root.putObject("trace").put("id", value.getTraceId());
         if (value.getTraceId() != null) root.withObject("http").withObject("request").put("id", value.getTraceId());
-        if (value.getOtelTraceId() != null && value.getOtelSpanId() != null) {
-            root.withObject("flare").putObject("otel").put("trace_id", value.getOtelTraceId()).put("span_id", value.getOtelSpanId());
-        }
         root.putObject("observer").put("type","backend");
         if(value.getActorUsername()!=null) root.withObject("user").put("name",value.getActorUsername());
         return mapper.writeValueAsString(root);

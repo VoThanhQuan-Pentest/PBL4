@@ -141,7 +141,7 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		proxied.Out.Header.Del("X-Forwarded-Port")
 		proxied.Out.Header.Del("X-Forwarded-Host")
 		proxied.Out.Header.Set("X-Request-ID", proxied.In.Context().Value(traceIDKey{}).(string))
-		injectGatewayTrace(proxied.Out)
+		stripPublicTraceHeaders(proxied.Out.Header)
 	}
 	proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(writer, "Upstream unavailable", http.StatusBadGateway)
@@ -153,6 +153,13 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		policyClient: &http.Client{Timeout: 3 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
+}
+
+// Trace propagation headers are untrusted client input; request IDs remain gateway-authored.
+func stripPublicTraceHeaders(header http.Header) {
+	header.Del("traceparent")
+	header.Del("tracestate")
+	header.Del("baggage")
 }
 
 type clientIPKey struct{}
@@ -204,9 +211,8 @@ func (s *server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, "Invalid connection", http.StatusBadRequest)
 		return
 	}
+	stripPublicTraceHeaders(request.Header)
 	trace := randomID()
-	request, writer, finishSpan := beginRequestSpan(request, writer, trace)
-	defer finishSpan()
 	writer.Header().Set("X-Request-ID", trace)
 	now := time.Now().UTC()
 	if until, found := policy.blockedIP[ip]; found && (until.IsZero() || now.Before(until)) {
@@ -327,9 +333,8 @@ func (s *server) ServeManagementHTTP(writer http.ResponseWriter, request *http.R
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
+	stripPublicTraceHeaders(request.Header)
 	trace := randomID()
-	request, writer, finishSpan := beginRequestSpan(request, writer, trace)
-	defer finishSpan()
 	writer.Header().Set("X-Request-ID", trace)
 	request.Header.Del("Forwarded")
 	request.Header.Del("X-Forwarded-For")

@@ -234,11 +234,6 @@ public class SecurityEventService {
             actorUsers.findById(actorId).ifPresent(user->event.setActorUsername(user.getUsername()));
         event.setTargetUserId(targetId);
         if(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes){
-            Object trace=attributes.getRequest().getAttribute(com.flarefitness.backend.config.SocTracingFilter.TRACE);
-            Object span=attributes.getRequest().getAttribute(com.flarefitness.backend.config.SocTracingFilter.SPAN);
-            if(trace instanceof String t && t.matches("[0-9a-f]{32}") && span instanceof String s && s.matches("[0-9a-f]{16}")) {
-                event.setOtelTraceId(t);event.setOtelSpanId(s);
-            }
             if (actorId != null && authentication != null && authentication.isAuthenticated()
                     && authentication.getPrincipal() instanceof CurrentUserPrincipal principal
                     && actorId.equals(principal.getUser().getId())) {

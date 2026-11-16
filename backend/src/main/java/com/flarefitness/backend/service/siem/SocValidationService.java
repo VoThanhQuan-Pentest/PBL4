@@ -71,8 +71,7 @@ public class SocValidationService {
             String responseRequestId,
             LocalDateTime createdAt,
             LocalDateTime deadlineAt,
-            List<Observation> observations,
-            String otelTraceId) {}
+            List<Observation> observations) {}
 
     private final JdbcTemplate jdbc;
     private final SocResourceReadiness resources;
@@ -661,12 +660,6 @@ public class SocValidationService {
                 (String) row.get("response_request_id"),
                 at(row, "created_at"),
                 at(row, "deadline_at"),
-                observations,
-                row.get("source_event_id") == null
-                        ? null
-                        : jdbc.queryForObject(
-                                "SELECT otel_trace_id FROM siem_security_events WHERE id=?",
-                                String.class,
-                                row.get("source_event_id")));
+                observations);
     }
 }

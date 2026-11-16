@@ -28,7 +28,7 @@ class GuardedStartTest(unittest.TestCase):
         stacks = {
             'web-8': ['docker-compose.yml', 'observability/docker-compose.web-aws.yml',
                       'observability/docker-compose.rule-publisher-web.yml', 'observability/docker-compose.soc-v2.yml',
-                      'observability/docker-compose.soc-demo.yml', 'observability/docker-compose.otel.yml',
+                      'observability/docker-compose.soc-demo.yml',
                       'observability/docker-compose.resource-safe-web.yml'],
             'monitor-16': ['observability/docker-compose.monitor.yml', 'observability/docker-compose.monitor-aws.yml',
                            'observability/docker-compose.rule-control.yml', 'observability/docker-compose.resource-safe-monitor.yml'],
@@ -39,7 +39,7 @@ class GuardedStartTest(unittest.TestCase):
                 for key in re.findall(r'\$\{([A-Z_0-9]+):\?', (ROOT/file).read_text()):
                     env[key] = '/nonexistent/soc-config-fixture' if any(part in key for part in ('DIR', 'SECRETS')) else 'fixture-only'
             command = ['docker', 'compose', '--env-file', '/dev/null', '--project-directory', str(ROOT),
-                       '--profile', 'observability', '--profile', 'soc-tracing']
+                       '--profile', 'observability']
             for file in files:
                 command.extend(['-f', str(ROOT/file)])
             result = subprocess.run(command+['config', '--format', 'json'], env=env, capture_output=True, text=True, timeout=30)

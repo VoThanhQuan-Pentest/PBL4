@@ -27,8 +27,6 @@ services:
     restart: "no"
   gateway:
     mem_limit: 512m
-    volumes:
-      - ${SOC_WEB_RESOURCE_DIR:?Set the resolved private Web report directory}:/run/resource-readiness:ro
     logging: *bounded-logging
     restart: "no"
   nginx:

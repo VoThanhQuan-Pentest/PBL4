@@ -1,5 +1,7 @@
 # Resource-safe SOC demo implementation checkpoint
 
+Historical checkpoint. The current candidate removed OpenTelemetry on2026-11-16; Collector, trace API/UI and related deployment files described below are no longer included. V51 remains unchanged for migration-history compatibility. See `soc-demo-local-runbook.md` for current operation.
+
 Baseline: `bbd1a4fab4395933e913dbb5101bbfb8246934a8`, schema48. Isolated branch: `codex/soc-demo-resource-safe`. Original dirty checkout and installed desktop remain untouched. EC2 remains stopped by user instruction; no AWS deployment, resize, production key provisioning or live soak was performed.
 
 ## Completed local implementation

@@ -301,6 +301,11 @@ func TestGatewayOverwritesClientControlledForwardingHeaders(t *testing.T) {
 		forwarded = request.Header.Get("X-Forwarded-For")
 		realIP = request.Header.Get("X-Real-IP")
 		trace = request.Header.Get("X-Request-ID")
+		for _, name := range []string{"traceparent", "tracestate", "baggage"} {
+			if request.Header.Get(name) != "" {
+				t.Errorf("untrusted propagation header reached upstream: %s", name)
+			}
+		}
 		writer.WriteHeader(http.StatusOK)
 	}))
 	defer upstream.Close()
@@ -315,6 +320,9 @@ func TestGatewayOverwritesClientControlledForwardingHeaders(t *testing.T) {
 	request.Header.Set("X-Forwarded-For", "8.8.8.8")
 	request.Header.Set("X-Real-IP", "8.8.8.8")
 	request.Header.Set("X-Request-ID", "attacker-controlled")
+	request.Header.Set("traceparent", "00-"+strings.Repeat("f", 32)+"-"+strings.Repeat("e", 16)+"-01")
+	request.Header.Set("tracestate", "attacker-controlled")
+	request.Header.Set("baggage", "attacker-controlled")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
