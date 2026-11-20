@@ -2,6 +2,7 @@ package com.flarefitness.backend.controller;
 
 import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.service.siem.SecurityEventService;
+import com.flarefitness.backend.service.siem.SocDecoy;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -43,12 +44,13 @@ public class SocDemoDecoyController {
         return observations++ < 2;
     }
 
-    @GetMapping("/api/demo/decoy-admin-backup")
+    @GetMapping({"/api/demo/decoy-admin-backup", "/api/demo/decoy-server-config", "/api/demo/decoy-internal-export"})
     public ResponseEntity<String> decoy(HttpServletRequest request) {
-        if (enabled && budget())
+        var decoy = SocDecoy.at(request.getRequestURI());
+        if (enabled && "GET".equals(request.getMethod()) && decoy != null && budget())
             request.setAttribute(
                     com.flarefitness.backend.service.siem.SocValidationObservation.SOURCE_EVENT,
-                    events.recordDecoy(ips.resolve(request), request.getHeader("User-Agent")));
+                    events.recordDecoy(ips.resolve(request), request.getHeader("User-Agent"), decoy));
         return ResponseEntity.status(404)
                 .cacheControl(CacheControl.noStore())
                 .header("Content-Type", "text/plain;charset=UTF-8")

@@ -173,7 +173,8 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
                 validation.start(
                         new SocValidationService.Start(
                                 UUID.randomUUID().toString(),
-                                SocValidationService.Scenario.SESSION_REVOKE),
+                                SocValidationService.Scenario.SESSION_REVOKE,
+                                com.flarefitness.backend.service.siem.SocDecoy.SERVER_CONFIG),
                         operator);
         for (var entry : Map.of("A1", a1, "A2", a2, "B1", b1).entrySet())
             probe(
@@ -181,8 +182,15 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
                     mint(run.id(), SocValidationService.Kind.BASELINE, entry.getKey()),
                     200);
         var trigger = mint(run.id(), SocValidationService.Kind.DECOY, "A1");
+        http.perform(get("/api/demo/decoy-internal-export")
+                        .header("Authorization", "Bearer " + a1)
+                        .header("X-Flare-Validation-Challenge", trigger.nonce()))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM soc_validation_observations WHERE run_id=? AND kind='DECOY'",
+                Integer.class, run.id())).isZero();
         http.perform(
-                        get("/api/demo/decoy-admin-backup")
+                        get("/api/demo/decoy-server-config")
                                 .header("Authorization", "Bearer " + a1)
                                 .header("X-Flare-Validation-Challenge", trigger.nonce()))
                 .andExpect(status().isNotFound());
@@ -193,6 +201,8 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
                         String.class,
                         run.id());
         assertThat(event).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT decoy_id FROM siem_security_events WHERE id=?", String.class, event))
+                .isEqualTo("SERVER_CONFIG");
         nativeAlertFixture(event);
         run = validation.get(run.id(), operator);
         assertThat(run.incidentId()).isNotNull();

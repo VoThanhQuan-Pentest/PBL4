@@ -85,5 +85,11 @@ class SocResourceReadinessTest {
         remote.put("collected_at", now.toString());
         remote.put("profile", "web-8");
         assertFalse(service.current().canStart());
+        remote.put("profile", "monitor-8");
+        assertFalse(service.current().canStart());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "monitorProfile", "monitor-8");
+        assertTrue(service.current().canStart());
+        remote.put("profile", "monitor-16");
+        assertFalse(service.current().canStart());
     }
 }

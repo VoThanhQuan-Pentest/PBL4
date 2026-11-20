@@ -30,6 +30,8 @@ class GuardedStartTest(unittest.TestCase):
                       'observability/docker-compose.rule-publisher-web.yml', 'observability/docker-compose.soc-v2.yml',
                       'observability/docker-compose.soc-demo.yml',
                       'observability/docker-compose.resource-safe-web.yml'],
+            'monitor-8': ['observability/docker-compose.monitor.yml', 'observability/docker-compose.monitor-aws.yml',
+                          'observability/docker-compose.rule-control.yml', 'observability/docker-compose.resource-safe-monitor-8.yml'],
             'monitor-16': ['observability/docker-compose.monitor.yml', 'observability/docker-compose.monitor-aws.yml',
                            'observability/docker-compose.rule-control.yml', 'observability/docker-compose.resource-safe-monitor.yml'],
         }

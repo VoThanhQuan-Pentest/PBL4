@@ -61,6 +61,11 @@ public class SecurityEventService {
     /** A fixed inert endpoint, never request-provided action, target, route or event ID. */
     @Transactional
     public String recordDecoy(String sourceIp, String userAgent) {
+        return recordDecoy(sourceIp, userAgent, SocDecoy.ADMIN_BACKUP);
+    }
+
+    @Transactional
+    public String recordDecoy(String sourceIp, String userAgent, SocDecoy decoy) {
         if (!enabled) return null;
         var auth = SecurityContextHolder.getContext().getAuthentication();
         String actor = auth != null && auth.isAuthenticated()
@@ -69,7 +74,9 @@ public class SecurityEventService {
                 ? principal.getUser().getId() : null;
         var event = createEvent("DECOY", "DECOY_ACCESS", "FAILURE", actor, null,
                 sourceIp, "demo_decoy", "GET", 404, SecurityEventNormalizer.userAgentFamily(userAgent));
-        if (actor == null) event.setSourceIdentityKind("GUEST");
+        if (actor == null && (auth == null || auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken))
+            event.setSourceIdentityKind("GUEST");
+        event.setDecoyId(decoy.name());
         repository.saveAndFlush(event);
         return event.getId();
     }

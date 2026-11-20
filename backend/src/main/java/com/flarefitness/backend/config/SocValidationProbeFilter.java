@@ -21,7 +21,7 @@ public class SocValidationProbeFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !"GET".equals(request.getMethod())
                 || !("/api/demo/validation-probe".equals(request.getRequestURI())
-                        || "/api/demo/decoy-admin-backup".equals(request.getRequestURI()));
+                        || com.flarefitness.backend.service.siem.SocDecoy.at(request.getRequestURI()) != null);
     }
 
     @Override

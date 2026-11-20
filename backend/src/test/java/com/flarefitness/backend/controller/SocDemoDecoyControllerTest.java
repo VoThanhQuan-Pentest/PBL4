@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.flarefitness.backend.security.IpAddressResolver;
 import com.flarefitness.backend.service.siem.SecurityEventService;
+import com.flarefitness.backend.service.siem.SocDecoy;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -34,6 +35,24 @@ class SocDemoDecoyControllerTest {
         when(ips.resolve(request)).thenReturn("203.0.113.8");
         var response = new SocDemoDecoyController(events, ips, true).decoy(request);
         assertEquals(404, response.getStatusCode().value());
-        verify(events).recordDecoy("203.0.113.8", null);
+        verify(events).recordDecoy("203.0.113.8", null, SocDecoy.ADMIN_BACKUP);
+    }
+    @Test
+    void eachFixedGetRecordsItsOwnIdAndHeadCannotRecord() {
+        String[] paths = SocDecoy.paths();
+        assertEquals(3, paths.length);
+        for (String path : paths) {
+            var events = mock(SecurityEventService.class);
+            var ips = mock(IpAddressResolver.class);
+            when(events.isEnabled()).thenReturn(true);
+            var controller = new SocDemoDecoyController(events, ips, true);
+            var get = new MockHttpServletRequest("GET", path);
+            when(ips.resolve(get)).thenReturn("203.0.113.8");
+            assertEquals(404, controller.decoy(get).getStatusCode().value());
+            assertEquals(404, controller.decoy(new MockHttpServletRequest("HEAD", path)).getStatusCode().value());
+            verify(events).recordDecoy("203.0.113.8", null, SocDecoy.at(path));
+            verify(events).isEnabled();
+            verifyNoMoreInteractions(events);
+        }
     }
 }

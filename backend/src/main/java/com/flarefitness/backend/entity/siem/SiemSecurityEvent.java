@@ -30,6 +30,11 @@ public class SiemSecurityEvent extends BaseEntity {
     private String outcome;
     @Column(name = "route_group", length = 64)
     private String routeGroup;
+    @Column(name = "decoy_id", length = 24)
+    private String decoyId;
+
+    public String getDecoyId() { return decoyId; }
+    public void setDecoyId(String value) { decoyId = value; }
     @Column(name = "http_method", length = 8)
     private String httpMethod;
     @Column(name = "http_status")

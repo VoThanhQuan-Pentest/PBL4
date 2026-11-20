@@ -14,11 +14,19 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+MONITOR8 = os.environ.get('SOC_RULE_LIVE_MONITOR8') == 'true'
 PROJECT = 'soc-v2-test-' + uuid.uuid4().hex[:12]
 COMPOSE = ['docker', 'compose', '-p', PROJECT, '-f', str(ROOT / 'observability/tests/fixtures/soc-rules-live.yml')]
 
 def compose(*args):
-    return subprocess.check_output(COMPOSE + list(args), text=True, stderr=subprocess.STDOUT).strip()
+    environment = dict(os.environ)
+    for name in ('SOC_FIXTURE_ES_HEAP', 'SOC_FIXTURE_ES_LIMIT', 'SOC_FIXTURE_KIBANA_HEAP', 'SOC_FIXTURE_KIBANA_LIMIT'):
+        environment.pop(name, None)
+    if MONITOR8:
+        environment.update(SOC_FIXTURE_ES_HEAP='-Xms1g -Xmx1g', SOC_FIXTURE_ES_LIMIT='2304m',
+                           SOC_FIXTURE_KIBANA_HEAP='--max-old-space-size=1024',
+                           SOC_FIXTURE_KIBANA_LIMIT='1536m')
+    return subprocess.check_output(COMPOSE + list(args), env=environment, text=True, stderr=subprocess.STDOUT).strip()
 
 def port(service, target):
     return 'http://' + compose('port', service, str(target))
@@ -47,7 +55,7 @@ def wait_ready(origin, path):
 def main():
     subprocess.run(['python3',str(ROOT/'observability/scripts/soc-resource-guard.py'),'--profile','local-native-rules','--phase','startup'],check=True,stdout=subprocess.DEVNULL)
     soak=os.environ.get('SOC_RULE_LIVE_SOAK','')=='true'
-    output=ROOT/'observability/runtime'/('soc-demo-native-soak-'+PROJECT.removeprefix('soc-v2-test-') if soak else 'soc-demo-native-local')
+    output=ROOT/'observability/runtime'/('soc-demo-native-soak-'+PROJECT.removeprefix('soc-v2-test-') if soak else 'soc-demo-native-monitor8' if MONITOR8 else 'soc-demo-native-local')
     output.mkdir(parents=True,exist_ok=True)
     output.chmod(0o700)
     try:
@@ -122,7 +130,7 @@ def main():
                     raise RuntimeError('Complete one-hour automation evidence missing')
             for report in (ROOT/'backend/target/surefire-reports').glob('*SocRuleLiveIntegrationTest*'):
                 shutil.copy2(report,output/report.name)
-        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'owned_rule_count':13,'automatic_crs_ip_block':True,'automatic_decoy_session_revoke':not bool(selection),'preview_publish_restore':not bool(selection),'gateway_ack':'simulated private fixture acknowledgement','one_hour_automation_soak':soak,'private_outbox_export_checked':True,'project':PROJECT,'aws_changed':False},indent=2))
+        (output/'native-rule-acceptance.json').write_text(json.dumps({'passed':True,'version':'9.4.2','bootstrap_preserves_operator_changes':True,'scoped_publisher_key':True,'owned_rule_count':13,'automatic_crs_ip_block':True,'automatic_decoy_session_revoke':not bool(selection),'preview_publish_restore':not bool(selection),'gateway_ack':'simulated private fixture acknowledgement','monitor8_es_kibana_limits':MONITOR8,'one_hour_automation_soak':soak,'private_outbox_export_checked':True,'project':PROJECT,'aws_changed':False},indent=2))
         print('Native ELK acceptance passed; evidence: '+str(output))
     finally:
         # Only this process-created random project and its test data are removed.

@@ -11,7 +11,9 @@ import { randomUUID } from 'node:crypto';
 const accounts={A:{username:'fixture_a',password:'fixture-password-a'},B:{username:'fixture_b',password:'fixture-password-b'}};
 const scenario=process.env.SOC_BROWSER_FIXTURE_SCENARIO??'SESSION_REVOKE';
 assert.ok(['SESSION_REVOKE','AUTO_SESSION_REVOKE','AUTO_IP_BLOCK'].includes(scenario));
-const sessions=new Map(),seen=[],network=[];let source,phase='init',attacks=0,blocked=false;
+const decoyId = process.env.SOC_BROWSER_FIXTURE_DECOY ?? 'ADMIN_BACKUP';
+const decoyPath = {ADMIN_BACKUP:'/api/demo/decoy-admin-backup',SERVER_CONFIG:'/api/demo/decoy-server-config',INTERNAL_EXPORT:'/api/demo/decoy-internal-export'}[decoyId];
+const sessions=new Map(),seen=[],network=[];let source,phase='init',rateRequests=0,blocked=false;
 const html=`<!doctype html><title>SOC browser fixture</title><button id="account-icon">Login</button><div id="login-overlay" hidden><form id="login-form"><input id="username"><input id="password" type="password"><button>Login</button></form></div><script>
 document.querySelector('#account-icon').onclick=()=>document.querySelector('#login-overlay').hidden=false;
 document.querySelector('#login-form').onsubmit=async event=>{event.preventDefault();let response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.querySelector('#username').value,password:document.querySelector('#password').value})});await response.json();if(response.ok)document.querySelector('#login-overlay').hidden=true;};</script>`;
@@ -27,8 +29,10 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Set-Cookie',`fixture_session=${id};HttpOnly;SameSite=Strict;Path=/`);res.end('{}');return;
   }
   const id=req.headers.cookie?.match(/fixture_session=([^;]+)/)?.[1];const session=sessions.get(id);
-  if(req.url==='/api/demo/decoy-admin-backup'){source=id;seen.push({kind:'DECOY',id});res.writeHead(404);res.end('Not found');return;}
-  if(req.url.startsWith('/api/demo/validation-probe?')){source=id;attacks++;res.writeHead(200);res.end('OK');if(attacks===3)blocked=true;return;}
+  if(req.url===decoyPath){source=id;seen.push({kind:'DECOY',id});res.writeHead(404);res.end('Not found');return;}
+  if (req.url === '/api/demo/validation-probe' && scenario === 'AUTO_IP_BLOCK' && phase === 'DECOY:A1') {
+    source = id; rateRequests++; res.writeHead(200); res.end('OK'); if (rateRequests === 60) blocked = true; return;
+  }
   if(req.url==='/api/demo/validation-probe'){seen.push({kind:'PROBE',id});res.writeHead(blocked?403:session&&!session.revoked?200:401);res.end('OK');return;}
   res.writeHead(404);res.end();
 });
@@ -40,14 +44,14 @@ try {
   child=spawn(process.execPath,['--max-old-space-size=256',process.env.SOC_BROWSER_FIXTURE_RUNNER??new URL('./runner.mjs',import.meta.url).pathname],{stdio:['pipe','pipe','pipe']});
   exit=once(child,'exit');child.stderr.resume();let output='';const queue=[];let waiter;
   createInterface({input:child.stdout}).on('line',line=>{output+=line;if(output.length>65536)child.kill();const value=JSON.parse(line);if(waiter){const deliver=waiter;waiter=null;deliver(value);}else queue.push(value);});
-  const next=()=>Promise.race([queue.length?Promise.resolve(queue.shift()):new Promise(resolve=>{waiter=resolve;}),new Promise((_,reject)=>{setTimeout(()=>reject(Error('Browser IPC fixture timed out at '+phase+' '+JSON.stringify(network))),45000).unref();})]);
+  const next=()=>Promise.race([queue.length?Promise.resolve(queue.shift()):new Promise(resolve=>{waiter=resolve;}),new Promise((_,reject)=>{setTimeout(()=>reject(Error('Browser IPC fixture timed out at '+phase+' '+JSON.stringify(network))),90000).unref();})]);
   const send=value=>child.stdin.write(JSON.stringify(value)+'\n');
-  send({type:'init',credential_file:file,scenario});
+  send({type:'init',credential_file:file,scenario,...(scenario === 'AUTO_IP_BLOCK' ? {} : {decoy_id:decoyId})});
   assert.deepEqual(await next(),{type:'ready',contexts:['A1','A2','B1']});
   async function request(kind,context,status){phase=kind+':'+context;send({type:'request',kind,context,nonce:'a'.repeat(64)});const value=await next();assert.equal(value.type,'observed');assert.equal(value.kind,kind);assert.equal(value.context,context);assert.equal(value.status,status);}
   for(const label of ['A1','A2','B1'])await request('BASELINE',label,200);
   if(scenario==='AUTO_IP_BLOCK'){
-    await request('DECOY','A1',200);assert.equal(attacks,3);assert.ok(source);
+    await request('DECOY','A1',200);assert.equal(rateRequests,60);assert.ok(source);
     for(const label of ['A1','A2','B1'])await request('AFTER_RESPONSE',label,403);
     blocked=false;await request('AFTER_RESPONSE','A1',200);
     assert.equal(seen[3].id,source);assert.equal(seen[6].id,source);

@@ -18,7 +18,7 @@ public final class BrowserDemoRunner implements AutoCloseable {
     private volatile boolean closed;
 
     public BrowserDemoRunner(
-            Path script, Path credentials, String scenario, Consumer<JsonNode> received)
+            Path script, Path credentials, String scenario, String decoyId, Consumer<JsonNode> received)
             throws IOException {
         if (!script.isAbsolute() || !Files.isRegularFile(script, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Browser runner is not installed.");
@@ -66,7 +66,8 @@ public final class BrowserDemoRunner implements AutoCloseable {
                         "credential_file",
                         credentials.toAbsolutePath().toString(),
                         "scenario",
-                        scenario));
+                        scenario,
+                        "decoy_id", decoyId == null ? ("AUTO_IP_BLOCK".equals(scenario) ? "" : "ADMIN_BACKUP") : decoyId));
     }
 
     static Map<String, String> browserEnvironment(Map<String, String> source) {

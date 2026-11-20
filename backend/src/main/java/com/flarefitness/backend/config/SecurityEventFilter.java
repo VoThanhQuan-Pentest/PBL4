@@ -33,7 +33,7 @@ public class SecurityEventFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            if (events.isEnabled() && !request.getRequestURI().equals("/api/demo/decoy-admin-backup")) {
+            if (events.isEnabled() && com.flarefitness.backend.service.siem.SocDecoy.at(request.getRequestURI()) == null) {
                 Authentication auth = SecurityContextHolder.getContext().getAuthentication();
                 if (auth != null && auth.getPrincipal() instanceof CurrentUserPrincipal principal
                         && "ROLE_CUSTOMER".equals(CurrentUserPrincipal.toAuthority(principal.getUser().getRole()))) {

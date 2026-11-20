@@ -42,7 +42,7 @@ def validate_compose(profile,config):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--profile',required=True,choices=('web-8','monitor-16'))
+    parser.add_argument('--profile',required=True,choices=('web-8','monitor-8','monitor-16'))
     parser.add_argument('--wrapper',required=True,type=Path,help='Previously inspected absolute release Compose wrapper')
     parser.add_argument('--elastic-path',type=Path,default=Path('/srv/elastic'))
     parser.add_argument('--log-path',type=Path,action='append',default=[])

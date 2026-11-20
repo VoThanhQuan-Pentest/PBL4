@@ -1,0 +1,34 @@
+{
+  "name": "monitor-8",
+  "memory_mib": 8192,
+  "host_reserve_mib": 2048,
+  "container_memory_guard": true,
+  "disk_rules": {
+    "root": {
+      "min_free_mib": 5120,
+      "max_used_percent": 85
+    },
+    "elastic": {
+      "min_free_mib": 16384,
+      "max_used_percent": 80
+    }
+  },
+  "services": {
+    "elasticsearch": 2304,
+    "logstash": 1024,
+    "kibana": 1536,
+    "rule-control": 64
+  },
+  "running_services": [
+    "elasticsearch",
+    "logstash",
+    "kibana",
+    "rule-control"
+  ],
+  "required_services": [
+    "elasticsearch",
+    "logstash",
+    "kibana",
+    "rule-control"
+  ]
+}

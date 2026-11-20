@@ -281,7 +281,9 @@ public class SocAutomationEvidence {
                         && (!"DECOY_ACCESS".equals(event.getAction())
                                 || !"GET".equals(event.getHttpMethod())
                                 || !Integer.valueOf(404).equals(event.getHttpStatus())
-                                || !"demo_decoy".equals(event.getRouteGroup())))
+                                || !"demo_decoy".equals(event.getRouteGroup())
+                                || !Objects.equals(event.getDecoyId(), field(s, "flare.decoy_id").asText(null))
+                                || (event.getDecoyId() != null && !Set.of("ADMIN_BACKUP", "SERVER_CONFIG", "INTERNAL_EXPORT").contains(event.getDecoyId()))))
                     throw new ConflictException("SOURCE_PREDICATE_MISMATCH");
                 if (!decoy
                         && (!"LOGIN".equals(event.getAction())

@@ -45,4 +45,20 @@ class ResourceGuardTest(unittest.TestCase):
         sample=self.sample();sample['unix_time']=10000
         self.assertFalse(guard.assess(self.profile('web-8'),sample,previous=bad['sample'])['can_start'])
         self.assertTrue(guard.assess(self.profile('web-8'),self.sample())['can_start'])
+    def test_monitor8_stops_after_sustained_container_pressure(self):
+        profile = self.profile('monitor-8')
+        sample = self.sample()
+        sample.update(memory_total_mib=8192, memory_available_mib=7500)
+        self.assertTrue(guard.assess(profile, sample, 'startup')['can_start'])
+        self.assertIn('CONTAINER_MEMORY_UNKNOWN', guard.assess(profile, sample)['reasons'])
+        previous = None
+        for second in range(100, 131, 5):
+            sample = self.sample()
+            sample.update(unix_time=second, memory_total_mib=8192, memory_available_mib=3000,
+                          container_memory_percent={service: 94 if service == 'kibana' else 60
+                                                    for service in profile['running_services']})
+            result = guard.assess(profile, sample, previous=previous)
+            self.assertEqual(second == 130, result['stop_generation'])
+            previous = result['sample']
+
 if __name__=='__main__':unittest.main()

@@ -89,7 +89,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/internal/v1/prevention/policy").permitAll()
                         .requestMatchers(HttpMethod.POST, "/internal/v1/prevention/ack").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/demo/decoy-admin-backup").permitAll()
+                        .requestMatchers(HttpMethod.GET, com.flarefitness.backend.service.siem.SocDecoy.paths()).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/demo/validation-probe").hasAuthority("ROLE_CUSTOMER")
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/login",

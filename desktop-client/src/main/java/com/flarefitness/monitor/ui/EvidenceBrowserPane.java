@@ -114,6 +114,15 @@ public final class EvidenceBrowserPane extends VBox {
         if(columns.get("Dataset").isSelected())summary.getChildren().add(new Label(value(source,"event.dataset")));
         if(columns.get("IP").isSelected())summary.getChildren().add(new Label(value(source,"source.ip")));
         if(columns.get("Action / message").isSelected())summary.getChildren().add(new Label(value(source,"event.action")+" · "+value(source,"message")));
+        if ("DECOY_ACCESS".equals(value(source,"event.action"))) {
+            String decoy = value(source, "flare.decoy_id");
+            summary.getChildren().add(new Label(switch (decoy) {
+                case "ADMIN_BACKUP", "Chưa có trong log" -> "Mồi backup quản trị";
+                case "SERVER_CONFIG" -> "Mồi cấu hình máy chủ";
+                case "INTERNAL_EXPORT" -> "Mồi xuất dữ liệu nội bộ";
+                default -> "Mồi chưa xác định";
+            }));
+        }
         String actor=value(source,"user.name");if(actor.equals("Chưa có trong log"))actor=value(source,"user.id");
         if(!actor.equals("Chưa có trong log"))summary.getChildren().add(new Label("Tài khoản: "+actor));
         VBox box=new VBox(8,summary);

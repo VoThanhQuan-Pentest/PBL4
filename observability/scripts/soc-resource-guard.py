@@ -60,6 +60,17 @@ def assess(profile, sample, phase='demo', previous=None):
         reasons.append('UNEXPECTED_CONTAINER_RESTART')
     if phase!='startup' and not set(profile.get('running_services',[])).issubset(set(sample.get('container_services',[]))):
         reasons.append('CONTAINER_INVENTORY_UNKNOWN')
+    if profile.get('container_memory_guard') and phase != 'startup':
+        readings = sample.get('container_memory_percent', {})
+        expected = set(profile['running_services'])
+        if set(readings) != expected:
+            reasons.append('CONTAINER_MEMORY_UNKNOWN')
+        else:
+            old_since = (previous or {}).get('container_pressure_since', {})
+            since = {service: old_since.get(service, now) for service, pct in readings.items() if pct > 90}
+            sample['container_pressure_since'] = since
+            if any(now - started >= 30 for started in since.values()):
+                reasons.append('CONTAINER_MEMORY_PRESSURE')
     if 'source_log_budget_mib' in profile:
         usage=sample.get('source_log_mib')
         if usage is None: reasons.append('SOURCE_LOG_USAGE_UNKNOWN')
@@ -136,6 +147,23 @@ def inspect_containers(names, previous=None):
     return containers
 
 
+def inspect_memory(names, containers):
+    result = subprocess.run(['docker', 'stats', '--no-stream', '--format',
+                             '{{.ID}} {{.MemPerc}}', *names],
+                            capture_output=True, text=True, timeout=5, check=True)
+    if len(result.stdout) > 8192:
+        raise ValueError('Container memory report too large')
+    readings = {}
+    for line in result.stdout.splitlines():
+        short_id, value = line.split()
+        matches = [data['service'] for key, data in containers.items()
+                   if key.startswith(short_id)]
+        if len(matches) != 1 or matches[0] in readings or not re.fullmatch(r'\d+(?:\.\d+)?%', value):
+            raise ValueError('Invalid container memory report')
+        readings[matches[0]] = float(value[:-1])
+    return readings
+
+
 def source_log_usage(paths):
     if not paths:return None
     total=0;entries=0
@@ -192,6 +220,8 @@ def probe(profile, args, previous=None):
             # A standalone invocation needs two samples for an actual CPU rate.
             time.sleep(0.2)
             sample = collect(disks, sample, containers, args.log_path)
+        if profile.get('container_memory_guard') and args.phase != 'startup' and containers:
+            sample['container_memory_percent'] = inspect_memory(args.container, containers)
         result = assess(profile, sample, args.phase, previous)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         result = {'state': 'UNKNOWN', 'can_start': False, 'stop_generation': True,
@@ -203,7 +233,7 @@ def probe(profile, args, previous=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--profile', required=True, choices=('web-8', 'monitor-16', 'local-build', 'local-browser', 'local-native-rules'))
+    parser.add_argument('--profile', required=True, choices=('web-8', 'monitor-8', 'monitor-16', 'local-build', 'local-browser', 'local-native-rules'))
     parser.add_argument('--phase', choices=('startup', 'demo', 'browser'), default='demo')
     parser.add_argument('--elastic-path', type=Path, default=Path('/srv/elastic'))
     parser.add_argument('--report', type=Path)

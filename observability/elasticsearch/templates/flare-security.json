@@ -172,6 +172,7 @@
                 }
               }
             },
+            "decoy_id": {"type": "keyword"},
             "identity": {
               "properties": {
                 "kind": {

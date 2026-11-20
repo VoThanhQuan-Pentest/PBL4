@@ -71,8 +71,11 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
         exporter.exportPending();
         assertThat(java.nio.file.Files.isRegularFile(path)).isTrue();
         assertThat(java.nio.file.Files.isSymbolicLink(path)).isFalse();
-        assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM siem_security_events WHERE exported_at IS NULL", Integer.class))
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM siem_security_events WHERE exported_at IS"
+                                    + " NULL",
+                                Integer.class))
                 .as("Security event outbox must drain, rather than silently remain pending")
                 .isZero();
     }
@@ -223,28 +226,36 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
                                 "127.0.0.1",
                                 "Chrome/123")
                         .accessToken();
-        http.perform(
-                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
-                                        "/api/demo/decoy-admin-backup")
-                                .header("Authorization", "Bearer " + token))
-                .andExpect(
-                        org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
-                                .isNotFound());
-        var event =
-                events.findAll().stream()
-                        .filter(
-                                e ->
-                                        "DECOY_ACCESS".equals(e.getAction())
-                                                && user.getId().equals(e.getActorUserId()))
-                        .findFirst()
-                        .orElseThrow();
-        String document =
-                org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                        exporter, "asJson", event);
-        elastic(
-                "PUT",
-                "/logs-flare.security-lab/_create/" + event.getId() + "?refresh=wait_for",
-                document);
+        var expected = new java.util.LinkedHashMap<String, String>();
+        for (String path : SocDecoy.paths()) {
+            var decoy = SocDecoy.at(path);
+            http.perform(
+                            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                                            path)
+                                    .header("Authorization", "Bearer " + token))
+                    .andExpect(
+                            org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                                    .status()
+                                    .isNotFound());
+            var event =
+                    events.findAll().stream()
+                            .filter(
+                                    e ->
+                                            "DECOY_ACCESS".equals(e.getAction())
+                                                    && user.getId().equals(e.getActorUserId())
+                                                    && decoy.name().equals(e.getDecoyId()))
+                            .findFirst()
+                            .orElseThrow();
+            String document =
+                    org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                            exporter, "asJson", event);
+            elastic(
+                    "PUT",
+                    "/logs-flare.security-lab/_create/" + event.getId() + "?refresh=wait_for",
+                    document);
+            expected.put(event.getId(), decoy.name());
+            Thread.sleep(1100);
+        }
         String search =
                 json.writeValueAsString(
                         Map.of(
@@ -262,10 +273,10 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
                                                                         "kibana.alert.rule.rule_id",
                                                                         SocDecoyLineage.RULE)),
                                                         Map.of(
-                                                                "term",
+                                                                "terms",
                                                                 Map.of(
                                                                         "event.id",
-                                                                        event.getId())))))));
+                                                                        expected.keySet())))))));
         com.fasterxml.jackson.databind.JsonNode hits = null;
         long deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos();
         while (System.nanoTime() < deadline) {
@@ -275,25 +286,33 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
                             "/.alerts-security.alerts-flare-lab/_search?ignore_unavailable=true",
                             search);
             hits = result.path("hits").path("hits");
-            if (!hits.isEmpty()) break;
+            if (hits.size() >= expected.size()) break;
             Thread.sleep(2000);
         }
         assertThat(hits).isNotNull();
-        assertThat(hits.size()).isGreaterThan(0);
-        var alert = gateway.parseAlert(hits.get(0));
-        var source = lineage.resolve(alert);
-        assertThat(source).isNotNull();
-        assertThat(source.eventId()).isEqualTo(event.getId());
-        assertThat(source.sessionId()).isEqualTo(event.getSourceSessionId()).isNotNull();
-        ingestion.ingest(List.of(alert));
-        var id =
-                jdbc.queryForObject(
-                        "SELECT incident_id FROM siem_incident_source_events WHERE event_id=?",
-                        String.class,
-                        event.getId());
-        assertThat(workspace.responseTargets(id).accounts())
-                .extracting(SiemWorkspaceService.ResponseAccount::id)
-                .containsExactly(user.getId());
+        assertThat(hits.size()).isEqualTo(expected.size());
+        var observed = new java.util.HashSet<String>();
+        for (var hit : hits) {
+            var alert = gateway.parseAlert(hit);
+            var source = lineage.resolve(alert);
+            assertThat(source).isNotNull();
+            assertThat(observed.add(source.eventId())).isTrue();
+            assertThat(hit.path("_source").path("flare").path("decoy_id").asText())
+                    .isEqualTo(expected.get(source.eventId()));
+            assertThat(source.sessionId())
+                    .isEqualTo(events.findById(source.eventId()).orElseThrow().getSourceSessionId())
+                    .isNotNull();
+            ingestion.ingest(List.of(alert));
+            var id =
+                    jdbc.queryForObject(
+                            "SELECT incident_id FROM siem_incident_source_events WHERE event_id=?",
+                            String.class,
+                            source.eventId());
+            assertThat(workspace.responseTargets(id).accounts())
+                    .extracting(SiemWorkspaceService.ResponseAccount::id)
+                    .containsExactly(user.getId());
+        }
+        assertThat(observed).containsExactlyInAnyOrderElementsOf(expected.keySet());
     }
 
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -410,21 +429,21 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM soc_automation_decisions WHERE session_id=?"
-                                    + " AND state='PUBLISHED'",
+                                        + " AND state='PUBLISHED'",
                                 Integer.class,
                                 demo.get("id")))
                 .as(
                         "Candidate outcomes: %s",
                         jdbc.queryForList(
                                 "SELECT rule_id,state,reason,alerted_at FROM"
-                                    + " soc_automation_candidates WHERE session_id=?",
+                                        + " soc_automation_candidates WHERE session_id=?",
                                 demo.get("id")))
                 .isEqualTo(1);
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM soc_automation_evidence e JOIN"
-                                    + " soc_automation_decisions d ON d.id=e.decision_id WHERE"
-                                    + " d.session_id=?",
+                                        + " soc_automation_decisions d ON d.id=e.decision_id WHERE"
+                                        + " d.session_id=?",
                                 Integer.class,
                                 demo.get("id")))
                 .isEqualTo(3);
@@ -513,7 +532,7 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
             assertThat(
                             jdbc.queryForObject(
                                     "SELECT COUNT(*) FROM soc_automation_decisions WHERE"
-                                        + " session_id=?",
+                                            + " session_id=?",
                                     Integer.class,
                                     fixture.demoId()))
                     .isEqualTo(1);
@@ -527,8 +546,8 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
                 assertThat(
                                 jdbc.queryForObject(
                                         "SELECT COUNT(*) FROM siem_ip_blocks WHERE"
-                                            + " ip_address='8.8.4.4' AND revoked_at IS NULL AND"
-                                            + " (expires_at IS NULL OR expires_at>?)",
+                                                + " ip_address='8.8.4.4' AND revoked_at IS NULL AND"
+                                                + " (expires_at IS NULL OR expires_at>?)",
                                         Integer.class,
                                         now))
                         .isZero();
@@ -698,14 +717,14 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
         assertThat(
                         jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM soc_automation_decisions WHERE session_id=?"
-                                    + " AND action='REVOKE_SESSION' AND state='APPLIED'",
+                                        + " AND action='REVOKE_SESSION' AND state='APPLIED'",
                                 Integer.class,
                                 demo.get("id")))
                 .as(
                         "Candidate outcomes: %s",
                         jdbc.queryForList(
                                 "SELECT state,reason FROM soc_automation_candidates WHERE"
-                                    + " session_id=?",
+                                        + " session_id=?",
                                 demo.get("id")))
                 .isEqualTo(1);
         for (var test : List.of(Map.entry(a1, 401), Map.entry(a2, 200), Map.entry(b1, 200)))

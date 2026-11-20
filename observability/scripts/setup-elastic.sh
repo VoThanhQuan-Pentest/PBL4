@@ -6,6 +6,8 @@ set -Eeuo pipefail
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 SECRETS_DIR=${OBSERVABILITY_SECRETS_DIR:-"${ROOT_DIR}/.secrets/observability"}
 MONITOR_DIR="${SECRETS_DIR}/monitor"
+SPACE_ID=${KIBANA_SPACE_ID:-flare-lab}
+[[ "$SPACE_ID" =~ ^[a-z0-9_-]{1,64}$ ]] || { printf "%s\n" "Invalid Kibana space ID" >&2; exit 2; }
 
 for binary in docker jq; do
   command -v "$binary" >/dev/null 2>&1 || { printf 'Missing required command: %s\n' "$binary" >&2; exit 1; }
@@ -80,9 +82,9 @@ put_file '/_index_template/flare-prevention-errors' "${ROOT_DIR}/observability/e
 
 jq -nc '{cluster:["monitor"],indices:[{names:["logs-nginx.access-lab","logs-nginx.parse_error-lab","logs-flare.security-lab","logs-flare.security_error-lab","logs-flare.prevention-lab","logs-flare.prevention_error-lab"],privileges:["auto_configure","create_doc"]}],applications:[],run_as:[],metadata:{description:"Logstash health monitoring plus write-only access to Flare lab streams"}}' |
   elastic_api PUT '/_security/role/flare_ingest' >/dev/null
-jq -nc '{cluster:[],indices:[{names:["logs-nginx.access-lab","logs-nginx.parse_error-lab","logs-flare.security-lab","logs-flare.security_error-lab","logs-flare.prevention-lab","logs-flare.prevention_error-lab",".alerts-security.alerts-flare-lab",".internal.alerts-security.alerts-flare-lab-*"],privileges:["read","view_index_metadata"]}],applications:[{application:"kibana-.kibana",privileges:["feature_discover.read","feature_dashboard.read","feature_maps.read","feature_securitySolution.read"],resources:["space:flare-lab"]}],run_as:[],metadata:{description:"Read-only Flare Lab analyst for Discover, dashboards, maps and security alerts"}}' |
+jq -nc --arg space "$SPACE_ID" '{cluster:[],indices:[{names:["logs-nginx.access-lab","logs-nginx.parse_error-lab","logs-flare.security-lab","logs-flare.security_error-lab","logs-flare.prevention-lab","logs-flare.prevention_error-lab",(".alerts-security.alerts-" + $space),(".internal.alerts-security.alerts-" + $space + "-*")],privileges:["read","view_index_metadata"]}],applications:[{application:"kibana-.kibana",privileges:["feature_discover.read","feature_dashboard.read","feature_maps.read","feature_securitySolution.read"],resources:[("space:" + $space)]}],run_as:[],metadata:{description:"Read-only Flare Lab analyst for Discover, dashboards, maps and security alerts"}}' |
   elastic_api PUT '/_security/role/flare_analyst' >/dev/null
-jq -nc '{cluster:[],indices:[{names:["logs-nginx.access-lab","logs-flare.security-lab","logs-flare.prevention-lab",".alerts-security.alerts-flare-lab",".internal.alerts-security.alerts-flare-lab-*"],privileges:["read","view_index_metadata"]}],applications:[],run_as:[],metadata:{description:"Read-only backend service account for Flare SIEM APIs"}}' |
+jq -nc --arg space "$SPACE_ID" '{cluster:[],indices:[{names:["logs-nginx.access-lab","logs-flare.security-lab","logs-flare.prevention-lab",(".alerts-security.alerts-" + $space),(".internal.alerts-security.alerts-" + $space + "-*")],privileges:["read","view_index_metadata"]}],applications:[],run_as:[],metadata:{description:"Read-only backend service account for Flare SIEM APIs"}}' |
   elastic_api PUT '/_security/role/flare_siem_reader' >/dev/null
 
 jq -Rrs 'rtrimstr("\n") | {password:.,roles:["flare_ingest"],full_name:"Flare Logstash ingest"}' <"${MONITOR_DIR}/logstash-internal.password" |

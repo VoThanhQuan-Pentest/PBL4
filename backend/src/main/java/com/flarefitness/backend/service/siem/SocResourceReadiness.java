@@ -34,6 +34,9 @@ public class SocResourceReadiness {
     @Value("${soc.demo.require-monitor-readiness:true}")
     private boolean requireMonitor;
 
+    @Value("${soc.demo.monitor-resource-profile:monitor-16}")
+    private String monitorProfile = "monitor-16";
+
     @org.springframework.beans.factory.annotation.Autowired
     public SocResourceReadiness(
             ObjectMapper mapper,
@@ -53,7 +56,9 @@ public class SocResourceReadiness {
         Readiness host = host();
         if (!requireMonitor) return host;
         try {
-            Readiness remote = validate(monitor.monitorResourceReport(), "monitor-16");
+            if (!List.of("monitor-8", "monitor-16").contains(monitorProfile))
+                return unknown("MONITOR_PROFILE_INVALID");
+            Readiness remote = validate(monitor.monitorResourceReport(), monitorProfile);
             var reasons = new java.util.ArrayList<>(host.reasons());
             remote.reasons().forEach(reason -> reasons.add("MONITOR_" + reason));
             String state =

@@ -7,8 +7,8 @@ services:
       xpack.security.enabled: "true"
       xpack.security.authc.api_key.enabled: "true"
       ELASTIC_PASSWORD: isolated-soc-v2-fixture-password
-      ES_JAVA_OPTS: -Xms768m -Xmx768m
-    mem_limit: 1800m
+      ES_JAVA_OPTS: ${SOC_FIXTURE_ES_HEAP:--Xms768m -Xmx768m}
+    mem_limit: ${SOC_FIXTURE_ES_LIMIT:-1800m}
     ports: ["127.0.0.1::9200"]
   kibana:
     image: docker.elastic.co/kibana/kibana:9.4.2@sha256:862c968ad7dc3d4e51af83fa30b25c0556b235f54f5a8917284eab7cf322381f
@@ -19,7 +19,7 @@ services:
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: isolated-fixture-encryption-key-32-characters
       XPACK_SECURITY_ENCRYPTIONKEY: isolated-fixture-security-key-32-characters
       XPACK_REPORTING_ENCRYPTIONKEY: isolated-fixture-reporting-key-32-characters
-      NODE_OPTIONS: --max-old-space-size=1536
+      NODE_OPTIONS: ${SOC_FIXTURE_KIBANA_HEAP:---max-old-space-size=1536}
       TELEMETRY_ENABLED: "false"
-    mem_limit: 2g
+    mem_limit: ${SOC_FIXTURE_KIBANA_LIMIT:-2g}
     ports: ["127.0.0.1::5601"]

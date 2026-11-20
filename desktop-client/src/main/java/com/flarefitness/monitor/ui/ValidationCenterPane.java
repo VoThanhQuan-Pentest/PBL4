@@ -29,6 +29,7 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
             incident = new Button("Mở ca gốc"),
             recover = new Button("Đối chiếu bước chờ");
     private final ComboBox<String> scenario = new ComboBox<>();
+    private final ComboBox<String> decoy = new ComboBox<>();
     private final TableView<JsonNode> observations = new TableView<>();
     private final Timeline timer;
     private BrowserDemoRunner browser;
@@ -47,6 +48,9 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
         getStyleClass().add("panel");
         scenario.getItems().setAll("SESSION_REVOKE", "AUTO_SESSION_REVOKE", "AUTO_IP_BLOCK", "GUEST");
         scenario.setValue("SESSION_REVOKE");
+        decoy.getItems().setAll("ADMIN_BACKUP", "SERVER_CONFIG", "INTERNAL_EXPORT");
+        decoy.setValue("ADMIN_BACKUP");
+        decoy.disableProperty().bind(scenario.valueProperty().isEqualTo("AUTO_IP_BLOCK"));
         start.setDisable(true);
         cancel.setDisable(true);
         incident.setDisable(true);
@@ -71,7 +75,7 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
                                 "A1 và A2 dùng cùng tài khoản; B1 dùng tài khoản thứ hai. Nhận ca"
                                     + " gốc và thu hồi phiên nguồn để kiểm chứng khả năng cô lập"
                                     + " từng phiên."),
-                        new HBox(10, scenario, start, cancel, incident, recover),
+                        new HBox(10, scenario, decoy, start, cancel, incident, recover),
                         state,
                         summary,
                         observations);
@@ -157,7 +161,9 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
         state.setText("Đang tạo lượt kiểm chứng…");
         api.v2Write(
                         "/validation-runs",
-                        Map.of("request_id", startRequest, "scenario", scenario.getValue()))
+                        "AUTO_IP_BLOCK".equals(scenario.getValue())
+                                ? Map.of("request_id", startRequest, "scenario", scenario.getValue())
+                                : Map.of("request_id", startRequest, "scenario", scenario.getValue(), "decoy_id", decoy.getValue()))
                 .whenComplete(
                         (value, error) ->
                                 Platform.runLater(
@@ -205,7 +211,8 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
                                                         new BrowserDemoRunner(
                                                                 script,
                                                                 selected.toPath(),
-                                                                scenario.getValue(),
+                                                                value.path("scenario").asText(),
+                                                                value.path("decoy_id").asText(null),
                                                                 event ->
                                                                         Platform.runLater(
                                                                                 () ->
@@ -441,7 +448,8 @@ public final class ValidationCenterPane extends VBox implements AutoCloseable {
                         + " · "
                         + text(run, "phase")
                         + " · "
-                        + text(run, "result_code"));
+                        + text(run, "result_code")
+                        + (run.path("decoy_id").isTextual() ? " · " + run.path("decoy_id").asText() : ""));
         incident.setDisable(
                 run.path("incident_id").isMissingNode() || run.path("incident_id").isNull());
         cancel.setDisable(!active());

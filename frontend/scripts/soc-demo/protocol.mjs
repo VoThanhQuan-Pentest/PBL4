@@ -1,11 +1,18 @@
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
+export const decoyRoutes = Object.freeze({
+  ADMIN_BACKUP: '/api/demo/decoy-admin-backup',
+  SERVER_CONFIG: '/api/demo/decoy-server-config',
+  INTERNAL_EXPORT: '/api/demo/decoy-internal-export'
+});
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
 export function validateCommand(value) {
   if (!object(value)) throw Error('COMMAND_INVALID');
-  if (value.type === 'init' && keys(value,['type','credential_file','scenario'])
+  if (value.type === 'init' && keys(value,['type','credential_file','scenario','decoy_id'])
+      && (value.scenario === 'AUTO_IP_BLOCK' ? (value.decoy_id === undefined || value.decoy_id === '')
+          : (value.decoy_id === undefined || Object.hasOwn(decoyRoutes, value.decoy_id)))
       && typeof value.credential_file === 'string' && value.credential_file.startsWith('/')
       && value.credential_file.length <= 4096 && ['SESSION_REVOKE','AUTO_SESSION_REVOKE','AUTO_IP_BLOCK','GUEST'].includes(value.scenario)) return value;
   if (value.type === 'request' && keys(value,['type','kind','context','nonce'])

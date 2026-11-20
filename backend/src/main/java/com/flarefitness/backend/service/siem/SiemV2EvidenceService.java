@@ -93,7 +93,7 @@ public class SiemV2EvidenceService {
         var rows =
                 jdbc.query(
                         "SELECT"
-                            + " id,event_timestamp,event_type,action,outcome,actor_user_id,actor_username,source_ip,route_group,http_status,source_session_id,source_identity_kind,auth_request_id,trace_id"
+                            + " id,event_timestamp,event_type,action,outcome,actor_user_id,actor_username,source_ip,route_group,http_status,source_session_id,source_identity_kind,auth_request_id,trace_id,decoy_id"
                             + " FROM siem_security_events WHERE id=? FOR UPDATE",
                         (r, n) -> {
                             Map<String, Object> row = new TreeMap<>();
@@ -106,7 +106,7 @@ public class SiemV2EvidenceService {
                                             "actor_user_id",
                                             "actor_username",
                                             "source_ip",
-                                            "route_group", "source_session_id", "source_identity_kind", "auth_request_id", "trace_id")) row.put(field, r.getString(field));
+                                            "route_group", "source_session_id", "source_identity_kind", "auth_request_id", "trace_id", "decoy_id")) row.put(field, r.getString(field));
                             row.put(
                                     "event_timestamp",
                                     r.getObject("event_timestamp", LocalDateTime.class));

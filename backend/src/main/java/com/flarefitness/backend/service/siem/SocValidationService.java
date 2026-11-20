@@ -36,7 +36,9 @@ public class SocValidationService {
 
     public record Start(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,64}") String requestId,
-            @NotNull Scenario scenario) {}
+            @NotNull Scenario scenario, SocDecoy decoyId) {
+        public Start(String requestId, Scenario scenario) { this(requestId, scenario, null); }
+    }
 
     public record Mint(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{8,64}") String requestId,
@@ -71,7 +73,8 @@ public class SocValidationService {
             String responseRequestId,
             LocalDateTime createdAt,
             LocalDateTime deadlineAt,
-            List<Observation> observations) {}
+            List<Observation> observations,
+            String decoyId) {}
 
     private final JdbcTemplate jdbc;
     private final SocResourceReadiness resources;
@@ -147,15 +150,19 @@ public class SocValidationService {
         requireEnabled();
         String actor = actor(auth);
         jdbc.update("UPDATE siem_prevention_policy_lock SET id=id WHERE id=1");
+        boolean autoIp = input.scenario() == Scenario.AUTO_IP_BLOCK;
+        if (autoIp && input.decoyId() != null) throw new BadRequestException("IP validation does not use a decoy.");
+        String decoyId = autoIp ? null : (input.decoyId() == null ? SocDecoy.ADMIN_BACKUP : input.decoyId()).name();
         var old =
                 SocUtcRows.query(
                         jdbc,
-                        "SELECT id,scenario FROM soc_validation_runs WHERE creator_id=? AND"
+                        "SELECT id,scenario,decoy_id FROM soc_validation_runs WHERE creator_id=? AND"
                                 + " request_id=?",
                         actor,
                         input.requestId());
         if (!old.isEmpty()) {
-            if (!input.scenario().name().equals(old.getFirst().get("scenario")))
+            if (!input.scenario().name().equals(old.getFirst().get("scenario"))
+                    || !autoIp && !decoyId.equals(SocDecoy.storedId(old.getFirst().get("decoy_id"))))
                 throw new ConflictException("Request ID reused.");
             return get(old.getFirst().get("id").toString(), auth);
         }
@@ -179,8 +186,8 @@ public class SocValidationService {
         var at = now();
         jdbc.update(
                 "INSERT INTO"
-                    + " soc_validation_runs(id,request_id,creator_id,scenario,state,phase,user_a,user_b,created_at,deadline_at,updated_at)"
-                    + " VALUES (?,?,?,?,'WAITING','BASELINE',?,?,?,?,?)",
+                    + " soc_validation_runs(id,request_id,creator_id,scenario,state,phase,user_a,user_b,created_at,deadline_at,updated_at,decoy_id)"
+                    + " VALUES (?,?,?,?,'WAITING','BASELINE',?,?,?,?,?,?)",
                 id,
                 input.requestId(),
                 actor,
@@ -189,7 +196,8 @@ public class SocValidationService {
                 b,
                 at,
                 at.plusMinutes(10),
-                at);
+                at,
+                decoyId);
         boolean automatic =
                 input.scenario() == Scenario.AUTO_SESSION_REVOKE
                         || input.scenario() == Scenario.AUTO_IP_BLOCK;
@@ -660,6 +668,7 @@ public class SocValidationService {
                 (String) row.get("response_request_id"),
                 at(row, "created_at"),
                 at(row, "deadline_at"),
-                observations);
+                observations,
+                "AUTO_IP_BLOCK".equals(row.get("scenario")) ? null : SocDecoy.storedId(row.get("decoy_id")));
     }
 }

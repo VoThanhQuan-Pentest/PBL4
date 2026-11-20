@@ -65,11 +65,15 @@ public class SocValidationObservation {
         var now = LocalDateTime.now(ZoneOffset.UTC);
         if (!Set.of("WAITING", "RUNNING").contains(run.get("state"))
                 || !SocValidationService.at(run, "deadline_at").isAfter(now)) return;
-        boolean decoy = "/api/demo/decoy-admin-backup".equals(request.getRequestURI());
+        if (!"GET".equals(request.getMethod())) return;
+        var selected = SocDecoy.at(request.getRequestURI());
+        boolean decoy = selected != null;
         String kind = challenge.get("kind").toString(),
                 label = challenge.get("context_label").toString();
         boolean autoIp = "AUTO_IP_BLOCK".equals(run.get("scenario"));
-        if (autoIp ? decoy : decoy != "DECOY".equals(kind)) return;
+        if (!autoIp && "DECOY".equals(kind)) {
+            if (!decoy || !selected.name().equals(SocDecoy.storedId(run.get("decoy_id")))) return;
+        } else if (!"/api/demo/validation-probe".equals(request.getRequestURI())) return;
         if (jdbc.update(
                         "UPDATE soc_validation_challenges SET consumed_at=? WHERE id=? AND"
                                 + " consumed_at IS NULL AND expires_at>?",
@@ -158,7 +162,7 @@ public class SocValidationObservation {
                 var events =
                         SocUtcRows.query(
                                 jdbc,
-                                "SELECT actor_user_id,source_session_id,source_identity_kind FROM"
+                                "SELECT actor_user_id,source_session_id,source_identity_kind,decoy_id,trace_id FROM"
                                     + " siem_security_events WHERE id=? AND action='DECOY_ACCESS'",
                                 source);
                 if (events.size() == 1 && status == 404) {
@@ -188,7 +192,8 @@ public class SocValidationObservation {
                                     || !Objects.equals(
                                             session, before.getFirst().get("session_id"))))
                         valid = false;
-                    if (valid) {
+                    if (valid && selected.name().equals(SocDecoy.storedId(row.get("decoy_id")))
+                            && row.get("trace_id") != null && row.get("trace_id").equals(org.slf4j.MDC.get("traceId"))) {
                         proof = "DECOY_RECORDED";
                         event = source;
                     } else proof = "DECOY_SOURCE_MISMATCH";
