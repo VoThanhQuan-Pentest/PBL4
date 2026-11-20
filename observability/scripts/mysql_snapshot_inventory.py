@@ -215,7 +215,7 @@ def capture(query, *, schema_export_dir=None):
         tables[name] = {"columns": columns, "row_count": count, "rows_sha256": rows_digest(hashes, count),
                         "schema_sha256": hashlib.sha256(canonical(semantics).encode()).hexdigest(),
                         "raw_ddl_sha256": hashlib.sha256(definition).hexdigest(), "auto_increment_next": next_id[0]}
-    schema = query("SELECT version FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank DESC LIMIT 1").decode()
+    schema = query("SELECT version FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1").decode()
     value = {"format": FORMAT, "schema_fingerprint_format": SCHEMA_FORMAT, "schema_version": schema,
              "tables": tables, "stored_object_counts": objects,
              "observed_at_utc": datetime.now(timezone.utc).isoformat()}
