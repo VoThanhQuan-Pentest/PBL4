@@ -6,7 +6,7 @@ wrapper=/srv/flare/deploy/flare-compose
 output=${1:?Usage: backup-soc-live.sh /absolute/private/new-directory}
 [[ $# == 1 && "$output" == /* && -x "$wrapper" && ! -L "$wrapper" ]]
 [[ "$(realpath -e -- "$(dirname -- "$output")")" == "$(dirname -- "$output")" ]]
-running_writers=$("$wrapper" ps --status running -q app nginx gateway)
+running_writers=$("$wrapper" ps --status running -q app nginx gateway </dev/null)
 [[ -z "$running_writers" ]] || { printf '%s\n' 'Application writers must be quiesced before the checkpoint.' >&2; exit 2; }
 mkdir -m 0700 -- "$output"
 cd -- "$output"
@@ -16,11 +16,11 @@ trap '[[ ! -e mysql.sql.gz.partial ]] || rm -- mysql.sql.gz.partial; [[ ! -e red
     MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -N -B -u root "$MYSQL_DATABASE" -e "
         SELECT version,checksum FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank
     "
-' > flyway.tsv
+' </dev/null > flyway.tsv
 test -s flyway.tsv
 "$wrapper" exec -T db sh -ceu '
     MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump --single-transaction --quick         --no-tablespaces --routines --triggers --events --hex-blob -u root "$MYSQL_DATABASE"
-' | gzip -c > mysql.sql.gz.partial
+' </dev/null | gzip -c > mysql.sql.gz.partial
 gzip -t mysql.sql.gz.partial
 test -s mysql.sql.gz.partial
 mv -- mysql.sql.gz.partial mysql.sql.gz
@@ -28,7 +28,7 @@ mv -- mysql.sql.gz.partial mysql.sql.gz
 "$wrapper" exec -T redis sh -ceu '
     export REDISCLI_AUTH="$REDIS_PASSWORD"
     redis-cli --rdb -
-' > redis.rdb.partial
+' </dev/null > redis.rdb.partial
 [[ "$(head -c 5 -- redis.rdb.partial)" == REDIS ]]
 "$wrapper" exec -T redis redis-check-rdb /dev/stdin < redis.rdb.partial >/dev/null
 mv -- redis.rdb.partial redis.rdb
