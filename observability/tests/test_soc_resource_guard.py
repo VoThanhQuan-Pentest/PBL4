@@ -61,4 +61,16 @@ class ResourceGuardTest(unittest.TestCase):
             self.assertEqual(second == 130, result['stop_generation'])
             previous = result['sample']
 
+    def test_stock_nginx_stdio_aliases_are_not_followed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path/'access.json.log').write_bytes(b'a' * 1024)
+            (path/'access.log').symlink_to('/dev/stdout')
+            (path/'error.log').symlink_to('/dev/stderr')
+            self.assertEqual(guard.source_log_usage([path]), 1024 / guard.MIB)
+            (path/'unexpected').symlink_to('/dev/stdout')
+            with self.assertRaises(ValueError):
+                guard.source_log_usage([path])
+
 if __name__=='__main__':unittest.main()

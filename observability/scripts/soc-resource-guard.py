@@ -172,8 +172,16 @@ def source_log_usage(paths):
             raise ValueError('Invalid source log directory')
         for path in directory.iterdir():
             entries+=1
-            if entries>10000 or path.is_symlink() or not path.is_file():raise ValueError('Source log inventory unknown')
-            total+=path.stat().st_size
+            if entries > 10000:
+                raise ValueError('Source log inventory unknown')
+            if path.is_symlink():
+                # The stock Nginx image keeps these stdout/stderr aliases beside the producer file.
+                if {'access.log': '/dev/stdout', 'error.log': '/dev/stderr'}.get(path.name) == os.readlink(path):
+                    continue
+                raise ValueError('Source log inventory unknown')
+            if not path.is_file():
+                raise ValueError('Source log inventory unknown')
+            total += path.stat().st_size
     return total/MIB
 
 
