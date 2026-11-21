@@ -72,16 +72,27 @@ async function init(command) {
     const done = request => { if (inFlight.delete(request)) active = Math.max(0,active-1); };
     page.on('requestfinished',done); page.on('requestfailed',done);
     page.setDefaultTimeout(20000);
-    await page.goto(origin, { waitUntil:'domcontentloaded',timeout:60000 });
+    const entry = await page.goto(origin + '/api/auth/csrf', {
+      waitUntil: 'domcontentloaded', timeout: 20000
+    });
+    if (!entry?.ok()) throw Error('FIXTURE_ENTRY_FAILED');
     if (label !== 'GUEST') {
       const account = label === 'B1' ? config.B : config.A;
-      await page.locator('#account-icon').click();
-      await page.locator('#username').fill(account.username);
-      await page.locator('#password').fill(account.password);
-      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/login' && r.request().method() === 'POST');
-      await page.locator('#login-form').press('Enter');
-      if (!(await response).ok()) throw Error('FIXTURE_LOGIN_FAILED');
-      await page.locator('#login-overlay').waitFor({state:'hidden'});
+      // Create a real HTTP-only browser session without depending on storefront layout or assets.
+      const loggedIn = await page.evaluate(async ({ username, password }) => {
+        const opts = { credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: AbortSignal.timeout(12000) };
+        const csrf = await fetch('/api/auth/csrf', opts);
+        if (!csrf.ok) return false;
+        const token = (await csrf.json()).token;
+        if (typeof token !== 'string' || !token) return false;
+        const login = await fetch('/api/auth/login', { ...opts, method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+          body: JSON.stringify({ username, password }) });
+        await login.arrayBuffer();
+        return login.ok;
+      }, { username: account.username, password: account.password });
+      if (!loggedIn) throw Error('FIXTURE_LOGIN_FAILED');
     }
     contexts.set(label,context); pages.set(label,page);
   }
@@ -122,5 +133,9 @@ try {
     else if (command.type === 'stop') { await stop('OPERATOR_STOPPED'); break; }
     else throw Error('COMMAND_INVALID');
   }
-} catch { await stop('RUNNER_FAILED'); process.exitCode=1; }
+} catch (error) {
+  const known = ['FIXTURE_ENTRY_FAILED', 'FIXTURE_LOGIN_FAILED', 'COMMAND_INVALID', 'TARGET_NOT_ALLOWED'];
+  await stop(known.includes(error?.message) ? error.message : 'RUNNER_FAILED');
+  process.exitCode = 1;
+}
 finally { await stop('PARENT_DISCONNECTED'); }

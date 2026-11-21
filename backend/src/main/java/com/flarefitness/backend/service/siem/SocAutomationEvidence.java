@@ -26,6 +26,14 @@ public class SocAutomationEvidence {
         this.events = events;
     }
 
+    static boolean matchesSourceTimestamp(LocalDateTime observed, LocalDateTime recorded) {
+        if (recorded == null) return false;
+        // Logstash serializes its timestamp field at millisecond precision.
+        return observed.equals(recorded)
+                || (observed.getNano() % 1_000_000 == 0
+                        && observed.equals(recorded.truncatedTo(java.time.temporal.ChronoUnit.MILLIS)));
+    }
+
     static final Set<String> IP_RULES =
             Set.of(
                     "flare-lab-high-request-rate",
@@ -272,7 +280,7 @@ public class SocAutomationEvidence {
                                 .orElseThrow(() -> new ConflictException("SOURCE_EVENT_MISSING"));
                 if (!id.equals(event.getId())
                         || !ip.equals(SiemPreventionService.canonicalPublicIp(event.getSourceIp()))
-                        || !at.equals(event.getEventTimestamp())
+                        || !matchesSourceTimestamp(at, event.getEventTimestamp())
                         || !request.equals(event.getTraceId())
                         || !text(s, "event.action").equals(event.getAction())
                         || !text(s, "event.outcome").equals(event.getOutcome()))

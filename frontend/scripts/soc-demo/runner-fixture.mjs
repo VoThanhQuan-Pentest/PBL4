@@ -20,8 +20,14 @@ document.querySelector('#login-form').onsubmit=async event=>{event.preventDefaul
 const server=createServer(async(req,res)=>{
   network.push([req.method,req.url]);
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Request-ID','fixture-request-123');
+  if (req.url === '/api/auth/csrf') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ token: 'fixture-csrf' }));
+    return;
+  }
   if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(html);return;}
   if(req.url==='/api/auth/login'&&req.method==='POST'){
+    assert.equal(req.headers['x-xsrf-token'], 'fixture-csrf');
     let bytes='';for await(const chunk of req){bytes+=chunk;if(bytes.length>4096){res.writeHead(413);res.end();return;}}
     const value=JSON.parse(bytes);const account=Object.values(accounts).find(a=>a.username===value.username&&a.password===value.password);
     if(!account){res.writeHead(401);res.end();return;}

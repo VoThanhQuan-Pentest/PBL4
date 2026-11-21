@@ -305,4 +305,16 @@ class SocAutomationEvidenceTest {
         tuned.put("query", "*");
         assertThat(SocAutomationService.reviewed(tuned, template)).isFalse();
     }
+    @org.junit.jupiter.api.Test
+    void durableTimestampMatchesOnlyExactOrKnownLogstashPrecision() {
+        var recorded = java.time.LocalDateTime.parse("2026-11-21T04:05:14.695589");
+        org.assertj.core.api.Assertions.assertThat(SocAutomationEvidence.matchesSourceTimestamp(
+                java.time.LocalDateTime.parse("2026-11-21T04:05:14.695"), recorded)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(SocAutomationEvidence.matchesSourceTimestamp(
+                recorded, recorded)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(SocAutomationEvidence.matchesSourceTimestamp(
+                recorded.plusNanos(1_000), recorded)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(SocAutomationEvidence.matchesSourceTimestamp(
+                java.time.LocalDateTime.parse("2026-11-21T04:05:14.696"), recorded)).isFalse();
+    }
 }
