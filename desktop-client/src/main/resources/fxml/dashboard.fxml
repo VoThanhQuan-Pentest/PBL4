@@ -12,19 +12,39 @@
             fx:controller="com.flarefitness.monitor.controller.DashboardController"
             styleClass="app-root">
     <left>
-        <VBox prefWidth="238" spacing="8" styleClass="sidebar">
-            <padding><Insets top="24" right="16" bottom="20" left="16"/></padding>
-            <Label text="FLARE / SOC" styleClass="brand-mark"/>
-            <Label text="SECURITY MONITOR" styleClass="sidebar-subtitle"/>
-            <Region prefHeight="25"/>
-            <Button text="Dashboard" onAction="#showOverview" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Block account" onAction="#showAccountBlocks" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Rules ELK" onAction="#showRules" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Trung tâm kiểm chứng" onAction="#showValidation" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
-            <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
+        <VBox prefWidth="238" spacing="6" styleClass="sidebar">
+            <padding><Insets top="22" right="15" bottom="16" left="15"/></padding>
+            <HBox spacing="11" alignment="CENTER_LEFT" styleClass="sidebar-brand">
+                <VBox styleClass="brand-tile" alignment="CENTER">
+                    <Region styleClass="brand-shield" mouseTransparent="true"/>
+                </VBox>
+                <VBox spacing="2">
+                    <Label text="FLARE / SOC" styleClass="brand-mark"/>
+                    <Label text="SECURITY MONITOR" styleClass="sidebar-subtitle"/>
+                </VBox>
+            </HBox>
+            <Region prefHeight="10"/>
+            <Button text="Dashboard" onAction="#showOverview" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-overview" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-queue" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-block" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="Block account" onAction="#showAccountBlocks" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-account" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="Rules ELK" onAction="#showRules" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-rules" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button">
+                <graphic><Region styleClass="nav-glyph,nav-history" mouseTransparent="true"/></graphic>
+            </Button>
+            <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true">
+                <graphic><Region styleClass="nav-glyph,nav-geo" mouseTransparent="true"/></graphic>
+            </Button>
             <Region VBox.vgrow="ALWAYS"/>
             <Label fx:id="userLabel" styleClass="sidebar-user" wrapText="true"/>
             <Button text="Sign out" onAction="#logout" maxWidth="Infinity" styleClass="ghost-button"/>
@@ -38,9 +58,9 @@
                 <Label fx:id="refreshedLabel" text="Waiting for first refresh" styleClass="muted"/>
             </VBox>
             <Region HBox.hgrow="ALWAYS"/>
-            <Button text="Kết nối" onAction="#inspectConnection" styleClass="secondary-button"/>
-            <Button text="Thao tác chờ" onAction="#pendingResponses" styleClass="secondary-button"/>
-            <Label fx:id="connectionLabel" text="CONNECTING" styleClass="status-pill"/>
+            <Label fx:id="connectionLabel" text="CONNECTING" styleClass="status-pill">
+                <graphic><Region styleClass="connection-dot" mouseTransparent="true"/></graphic>
+            </Label>
             <Button text="↻ Refresh" onAction="#manualRefresh" styleClass="secondary-button"/>
         </HBox>
     </top>

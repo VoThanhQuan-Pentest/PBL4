@@ -64,7 +64,6 @@ public class DashboardController {
     private CompletableFuture<?> viewRequest,queueEnrichmentRequest,diagnosticsRequest;
     private final List<AutoCloseable> detailV2Components=new ArrayList<>();
     private com.flarefitness.monitor.ui.RuleWorkbenchPane ruleWorkbench;
-    private com.flarefitness.monitor.ui.ValidationCenterPane validationCenter;
     private String preferredResponseAccountId;
     private boolean signingOut;
     private String currentView = "overview";
@@ -73,6 +72,7 @@ public class DashboardController {
     private final Map<String, String> pendingRevocationIds = new HashMap<>();
 
     private OverviewPane overviewPane;
+    private javafx.scene.control.Dialog<Void> automationDialog;
     private CompletableFuture<?> overviewRequest;
     private long overviewGeneration;
     private LocalDateTime overviewFrom;
@@ -110,7 +110,6 @@ public class DashboardController {
     private String incidentScope = "OPEN";
     private LocalDateTime incidentFrom;
     private LocalDateTime incidentTo;
-    private String pendingIncidentId;
     private CompletableFuture<?> incidentRequest;
     private long incidentGeneration;
     private boolean configuringFilters;
@@ -137,11 +136,7 @@ public class DashboardController {
         currentView = "overview";
         pageTitle.setText("Security overview");
         cancelIncidentRequest();
-        overviewPane = new OverviewPane(
-                this::openChartFilter,
-                this::openPriorityIncident,
-                this::refreshOverview,
-                this::refreshOverview);
+        overviewPane = new OverviewPane(this::openChartFilter, this::refreshOverview);
         ScrollPane scroll = new ScrollPane(overviewPane);
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("overview-scroll");
@@ -236,9 +231,36 @@ public class DashboardController {
             Button previous=secondaryButton("← Previous",()->{if(blockPage>0){blockPage--;showIpBlocks();}});
             Button next=secondaryButton("Next →",()->{if(data.blocks().hasNext()){blockPage++;showIpBlocks();}});
             previous.setDisable(data.blocks().page()==0);next.setDisable(!data.blocks().hasNext());
-            pane.getChildren().add(new HBox(8,previous,stateLabel("Page "+(data.blocks().page()+1)+" / "+Math.max(1,data.blocks().totalPages())+" · "+data.blocks().totalElements()+" blocks","muted"),next));
+            HBox controls = new HBox(8, previous, stateLabel("Page " + (data.blocks().page()+1)
+                    + " / " + Math.max(1, data.blocks().totalPages()) + " · " + data.blocks().totalElements()
+                    + " blocks", "muted"), next);
+            if (canRespond()) controls.getChildren().add(secondaryButton("Phản ứng tự động", this::showAutomation));
+            pane.getChildren().add(controls);
             setContent(pane);markRefreshed();
         }));
+    }
+
+    private void showAutomation() {
+        if (signingOut || automationDialog != null) return;
+        var pane = new com.flarefitness.monitor.ui.AutomationPane(api);
+        var scroll = new ScrollPane(pane);
+        scroll.setFitToWidth(true);
+        scroll.setPrefViewportWidth(1000);
+        scroll.setPrefViewportHeight(540);
+        var dialog = new javafx.scene.control.Dialog<Void>();
+        dialog.initOwner(contentHost.getScene().getWindow());
+        dialog.setTitle("Điều khiển phản ứng tự động");
+        dialog.setResizable(true);
+        dialog.getDialogPane().getStylesheets().addAll(contentHost.getScene().getStylesheets());
+        dialog.getDialogPane().getStyleClass().add("root");
+        dialog.getDialogPane().setContent(scroll);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        dialog.setOnHidden(e -> {
+            pane.close();
+            automationDialog = null;
+        });
+        automationDialog = dialog;
+        dialog.show();
     }
 
     private Node ipBlocksPanel(List<SiemModels.IpBlock> items,SiemModels.BlockWorkspace workspace) {
@@ -246,6 +268,7 @@ public class DashboardController {
         panel.getStyleClass().add("panel");
         TableView<SiemModels.IpBlock> table = new TableView<>();
         table.setMinHeight(180);
+        table.getStyleClass().add("soc-cell-grid");
         VBox.setVgrow(table,Priority.ALWAYS);
         table.setFixedCellSize(70);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
@@ -353,7 +376,20 @@ public class DashboardController {
                 feedback.setText(error==null?"Lookup request accepted for "+requestedIp+". Load the cache for current provider status.":message(error));
             }));
         });
-        intelligence.getChildren().addAll(new javafx.scene.layout.FlowPane(8,8,ip,lookup,refresh),feedback,reputationRows);
+        Label providerState = stateLabel("Đang kiểm tra IPinfo và AbuseIPDB…", "muted");
+        refresh.setDisable(true);
+        api.preventionStatus().whenComplete((status, error) -> Platform.runLater(() -> {
+            if (!"geo-intelligence".equals(currentView) || signingOut) return;
+            if (error != null) {
+                providerState.setText("Chưa đọc được trạng thái nhà cung cấp: " + message(error));
+                return;
+            }
+            String ipinfo = status.ipinfoState(), abuse = status.abuseIpDbState();
+            providerState.setText("IPinfo: " + providerStateText(ipinfo)
+                    + " · AbuseIPDB: " + providerStateText(abuse));
+            refresh.setDisable("NOT_CONFIGURED".equals(ipinfo) && "NOT_CONFIGURED".equals(abuse));
+        }));
+        intelligence.getChildren().addAll(providerState, new javafx.scene.layout.FlowPane(8,8,ip,lookup,refresh),feedback,reputationRows);
         Tab locations=new Tab("GeoIP · ELK",geo),reputation=new Tab("IP intelligence",intelligence);locations.setClosable(false);reputation.setClosable(false);setContent(new TabPane(locations,reputation));
         LocalDateTime to=LocalDateTime.now(ZoneOffset.UTC);viewRequest=api.geoSummary(to.minusHours(24),to).whenComplete((data,error)->Platform.runLater(()->{
             if(!"geo-intelligence".equals(currentView)||signingOut)return;
@@ -367,6 +403,10 @@ public class DashboardController {
         }));
     }
 
+
+    private String providerStateText(String state) {
+        return "NOT_CONFIGURED".equals(state) ? "Chưa cấu hình khóa API" : safe(state);
+    }
 
     @FXML private void showGeo() {
         currentView = "geo";
@@ -420,7 +460,7 @@ public class DashboardController {
         table.getColumns().add(column("Người khóa",180,item->safe(item.actorName())));
         table.getColumns().add(column("Khóa lúc · UTC+7",210,item->safeTime(item.action().createdAt())));
         table.getColumns().add(column("Hết hạn · UTC+7",210,item->item.action().expiresAt()==null?"Đến khi gỡ":safeTime(item.action().expiresAt())));
-        table.getColumns().add(column("Ca liên quan",300,item->item.action().incidentId()));
+        table.getColumns().add(column("Ca liên quan",300,item->IncidentPresentation.shortId(item.action().incidentId())));
         Label feedback=stateLabel("Đang tải danh sách khóa tài khoản…","muted");
         Button release=actionButton("Gỡ khóa",()->{
             var selected=table.getSelectionModel().getSelectedItem();if(selected==null||!"APPLIED".equals(selected.effectiveStatus())){feedback.setText("Chọn tài khoản đang bị khóa.");return;}
@@ -496,7 +536,6 @@ public class DashboardController {
         else if ("ip-blocks".equals(currentView)) showIpBlocks();
         else if ("account-blocks".equals(currentView)) showAccountBlocks();
         else if ("rules".equals(currentView)) showRules();
-        else if ("validation".equals(currentView) && validationCenter!=null) validationCenter.poll();
         else refreshCurrentView();
     }
 
@@ -536,29 +575,26 @@ public class DashboardController {
         if(incidentTable!=null)incidentTable.getItems().clear();
         if(refreshExecutor!=null)refreshExecutor.shutdownNow();
         if(refreshLoop!=null)refreshLoop.close();
-        cancelDashboardRequests();closeIncidentWindow();if(ruleWorkbench!=null)ruleWorkbench.close();
+        cancelDashboardRequests();closeIncidentWindow();
         if(searchEvidence!=null)searchEvidence.dispose();
         if(api!=null)api.clearSession();
         signedInUser=null;pendingRevocationIds.clear();queueSummaries.clear();
     }
     private void closeDetailV2(){for(var component:detailV2Components)try{component.close();}catch(Exception ignored){}detailV2Components.clear();}
     private CompletableFuture<?> pendingWave(){var pending=new ArrayList<CompletableFuture<?>>();for(var task:java.util.Arrays.asList(headerRequest,overviewRequest,incidentRequest,settingsRequest,viewRequest,queueEnrichmentRequest,diagnosticsRequest))if(task!=null&&!task.isDone())pending.add(task);return pending.isEmpty()?CompletableFuture.completedFuture(null):CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new));}
-    private CompletableFuture<?> refreshWave(){if(signingOut)return CompletableFuture.completedFuture(null);if("rules".equals(currentView)&&ruleWorkbench!=null)return ruleWorkbench.refreshJobsOnly();var pending=pendingWave();if(!pending.isDone())return pending;refreshCurrentView();return pendingWave();}
+    private CompletableFuture<?> refreshWave(){if(signingOut)return CompletableFuture.completedFuture(null);if("rules".equals(currentView)&&ruleWorkbench!=null)return ruleWorkbench.refresh();var pending=pendingWave();if(!pending.isDone())return pending;refreshCurrentView();return pendingWave();}
     private CompletableFuture<?> reconcileInvalidation(){
         return pendingWave().handle((value,error)->null).thenCompose(ignored->{
             var result=new CompletableFuture<Void>();
             Platform.runLater(()->{
                 if(signingOut){result.complete(null);return;}
-                if("rules".equals(currentView)&&ruleWorkbench!=null){ruleWorkbench.refreshJobsOnly().whenComplete((value,error)->{if(error==null)result.complete(null);else result.completeExceptionally(error);});return;}
+                if("rules".equals(currentView)&&ruleWorkbench!=null){ruleWorkbench.refresh().whenComplete((value,error)->{if(error==null)result.complete(null);else result.completeExceptionally(error);});return;}
                 refreshCurrentView();pendingWave().whenComplete((value,error)->{if(error==null)result.complete(null);else result.completeExceptionally(error);});
             });
             return result;
         });
     }
-    @FXML private void showRules(){cancelDashboardRequests();if(ruleWorkbench!=null)ruleWorkbench.close();currentView="rules";pageTitle.setText("Rules ELK");ruleWorkbench=new com.flarefitness.monitor.ui.RuleWorkbenchPane(api);var scroll=new ScrollPane(ruleWorkbench);scroll.setFitToWidth(true);setContent(scroll);}
-    @FXML private void showValidation(){cancelDashboardRequests();currentView="validation";pageTitle.setText("Trung tâm kiểm chứng");validationCenter=new com.flarefitness.monitor.ui.ValidationCenterPane(api,this::openIncident);setContent(validationCenter);}
-    @FXML private void inspectConnection(){var dialog=new Alert(Alert.AlertType.INFORMATION);dialog.setHeaderText("Kết nối SOC");dialog.setContentText("Đang chẩn đoán…");dialog.show();com.flarefitness.monitor.state.ConnectionDiagnostics.inspect().whenComplete((value,error)->Platform.runLater(()->dialog.setContentText(error==null?value:"Không thực hiện được chẩn đoán.")));}
-    @FXML private void pendingResponses(){var dialog=new Alert(Alert.AlertType.INFORMATION);dialog.setHeaderText("Đối chiếu thao tác chưa xác định");var box=new VBox(8);dialog.getDialogPane().setContent(box);var ids=api.pendingResponses();if(ids.isEmpty())box.getChildren().add(stateLabel("Không có thao tác đang chờ đối chiếu.","muted"));for(String id:ids){var label=stateLabel(id+" · đang đối chiếu…","muted");box.getChildren().add(label);api.v2Read("/operations/"+id).whenComplete((value,error)->Platform.runLater(()->{if(error!=null){label.setText(id+" · "+message(error));return;}String state=value.path("state").asText("UNKNOWN");label.setText(id+" · "+state);if(List.of("APPLIED","RELEASED","SUCCEEDED","FAILED").contains(state))api.acknowledgeResponse(id);}));}dialog.show();}
+    @FXML private void showRules(){cancelDashboardRequests();currentView="rules";pageTitle.setText("Rules ELK");ruleWorkbench=new com.flarefitness.monitor.ui.RuleWorkbenchPane(api);setContent(ruleWorkbench);}
     private void closeIncidentWindow() {
         closeDetailV2();preferredResponseAccountId=null;
         ++detailGeneration;
@@ -575,7 +611,7 @@ public class DashboardController {
         if(headerRequest!=null && !headerRequest.isDone())headerRequest.cancel(true);
         headerRequest=api.status().whenComplete((status,error)->Platform.runLater(()->{
             if(signingOut || generation!=headerGeneration)return;
-            if(error!=null){connectionLabel.setText("KÊNH SOC GIÁN ĐOẠN");connectionLabel.setTooltip(new javafx.scene.control.Tooltip("Mở Kết nối để phân biệt AWS login, SSM và backend. Dữ liệu đang hiển thị có thể đã cũ."));connectionLabel.getStyleClass().setAll("status-pill","status-error");return;}
+            if(error!=null){connectionLabel.setText("KÊNH SOC GIÁN ĐOẠN");connectionLabel.setTooltip(new javafx.scene.control.Tooltip("Kết nối máy chủ SOC bị gián đoạn. Dữ liệu đang hiển thị có thể đã cũ."));connectionLabel.getStyleClass().setAll("status-pill","status-error");return;}
             boolean available=status.enabled() && status.elasticsearchAvailable();
             connectionLabel.setText(!status.enabled()?"PIPELINE DISABLED":available?"ELASTIC ONLINE":"ELASTIC OFFLINE");
             connectionLabel.getStyleClass().setAll("status-pill",available?"status-ok":"status-error");
@@ -612,13 +648,8 @@ public class DashboardController {
         LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime from = to.minusHours(overviewPane.selectedHours());
         overviewPane.setLoading(true);
-        SiemModels.IncidentQuery priorityQuery = new SiemModels.IncidentQuery(
-                0, 10, null, null, null, null, "OPEN", "LATEST", null, null);
         overviewRequest = api.dashboardSummary(from, to)
-                .thenCombine(api.incidents(priorityQuery), SummaryAndPriority::new)
-                .thenCombine(api.status(), OverviewBase::new)
-                .thenCombine(api.preventionStatus(), (data, protection) ->
-                        new OverviewData(data.summaryAndPriority(), data.status(), protection))
+                .thenCombine(api.status(), OverviewData::new)
                 .whenComplete((data, failure) -> Platform.runLater(() -> {
                     if (generation != overviewGeneration || !"overview".equals(currentView)) return;
                     overviewPane.setLoading(false);
@@ -630,12 +661,7 @@ public class DashboardController {
                     }
                     overviewFrom = from;
                     overviewTo = to;
-                    overviewPane.update(data.summaryAndPriority.summary(),
-                            data.summaryAndPriority.priority().content(), data.prevention());
-                    api.queueSummaries(data.summaryAndPriority.priority().content().stream().map(SiemModels.Incident::id).toList()).whenComplete((page,error)->Platform.runLater(()->{
-                        if(generation!=overviewGeneration||!"overview".equals(currentView)||signingOut)return;
-                        if(error==null)overviewPane.updateEvidence(page.content());
-                    }));
+                    overviewPane.update(data.summary());
                     api.investigationMetrics(from,to).whenComplete((metrics,error)->Platform.runLater(()->{
                         if(generation!=overviewGeneration||!"overview".equals(currentView)||signingOut)return;
                         if(error==null)overviewPane.updateMetrics(metrics);
@@ -656,12 +682,6 @@ public class DashboardController {
         selectFilter(originFilter, "origin".equals(filter.dimension()) ? filter.value() : null);
         configuringFilters = false;
         resetPageAndRefresh();
-    }
-
-    private void openPriorityIncident(SiemModels.Incident incident) {
-        pendingIncidentId = incident.id();
-        openIncidentQueue(null, null, null, null, null);
-        openIncident(incident.id());
     }
 
     private void openIncidentQueue(
@@ -696,7 +716,7 @@ public class DashboardController {
         incidentTo = null;
         incidentScope = "OPEN";
         incidentSearch = new TextField();
-        incidentSearch.setPromptText("Search IP, rule or incident title");
+        incidentSearch.setPromptText("Tìm theo ID ca, IP, rule hoặc tình huống");
         incidentSearch.setOnAction(event -> resetPageAndRefresh());
         severityFilter = filterBox(
                 new FilterOption("All severities", null), new FilterOption("Urgent", "URGENT"),
@@ -712,8 +732,11 @@ public class DashboardController {
                 new FilterOption("Potential noise", "POTENTIAL_NOISE"));
         sortFilter = filterBox(new FilterOption("Mới nhất trước", "LATEST"));
         originFilter = filterBox(new FilterOption("All sources", null),
-                new FilterOption("ELK rules", "ELASTIC"),
-                new FilterOption("Gateway protection", "PREVENTION"),new FilterOption("Correlation", "CORRELATION"),new FilterOption("Manual", "MANUAL"),new FilterOption("Unknown", "UNKNOWN"));
+                new FilterOption(IncidentPresentation.sourceName("ELASTIC"), "ELASTIC"),
+                new FilterOption(IncidentPresentation.sourceName("PREVENTION"), "PREVENTION"),
+                new FilterOption(IncidentPresentation.sourceName("CORRELATION"), "CORRELATION"),
+                new FilterOption(IncidentPresentation.sourceName("MANUAL"), "MANUAL"),
+                new FilterOption(IncidentPresentation.sourceName("UNKNOWN"), "UNKNOWN"));
         mineFilter = new CheckBox("Assigned to me");
         severityFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
         statusFilter.setOnAction(event -> {
@@ -781,20 +804,13 @@ public class DashboardController {
                 if(signingOut||generation!=incidentGeneration||!"alerts".equals(currentView))return;
                 if(error==null){enriched.content().forEach(item->queueSummaries.put(item.incident().id(),item));incidentTable.refresh();}
             }));
-            if(pendingIncidentId==null && selectedId!=null)page.content().stream().filter(item->selectedId.equals(item.id())).findFirst().ifPresent(item->incidentTable.getSelectionModel().select(item));
+            if(selectedId!=null)page.content().stream().filter(item->selectedId.equals(item.id())).findFirst().ifPresent(item->incidentTable.getSelectionModel().select(item));
             incidentTotalPages = page.totalPages();
             pageLabel.setText("Page " + (page.page() + 1) + " of " + Math.max(1, page.totalPages())
                     + " · " + page.totalElements() + " incidents");
             previousPage.setDisable(page.page() == 0);
             nextPage.setDisable(!page.hasNext());
-            if (pendingIncidentId != null) {
-                page.content().stream().filter(item -> item.id().equals(pendingIncidentId)).findFirst()
-                        .ifPresent(item -> {
-                            incidentTable.getSelectionModel().select(item);
-                            incidentTable.scrollTo(item);
-                        });
-                pendingIncidentId = null;
-            }
+
             markRefreshed();
         }));
     }
@@ -831,17 +847,17 @@ public class DashboardController {
 
     private TableView<SiemModels.Incident> incidentTable() {
         TableView<SiemModels.Incident> table = new TableView<>();
-        table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        table.getStyleClass().add("soc-cell-grid");
+        table.getColumns().add(column("ID ca",160,IncidentPresentation::displayCode));
         table.getColumns().add(column("Mức độ",85,item->SocFormat.label(item.severity())));
         table.getColumns().add(column("Tình huống",200,item->{var view=queueSummaries.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         table.getColumns().add(column("Nguồn",150,item->queueValue(item,"source.ip",item.sourceIp()==null?"Không ghi nhận":item.sourceIp())));
         table.getColumns().add(column("Đích / server",245,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.target(view==null?null:view.targetContext());}));
         table.getColumns().add(column("Tài khoản",200,item->queueValue(item,"user.name",queueValue(item,"user.id",item.targetUserId()==null?IncidentPresentation.accountContext(queueSummaries.get(item.id())==null?null:queueSummaries.get(item.id()).accountContext()):item.targetUserId()))));
-        table.getColumns().add(column("Trạng thái",115,item->switch(item.status()){case "NEW"->"Mới";case "IN_PROGRESS"->"Đang xử lý";case "CLOSED"->"Đã đóng";default->item.status();}));
-        table.getColumns().add(column("Người nhận",195,IncidentPresentation::assignee));
-        table.getColumns().add(2,column("Thời gian · UTC+7",220,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
-        double[] minimumWidths={85,180,220,150,245,170,105,195};
-        for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
+        table.getColumns().add(column("Xử lý",120,IncidentPresentation::processingStatus));
+        table.getColumns().add(3,column("Thời gian · UTC+7",190,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
+        table.getColumns().getFirst().setMinWidth(150);
         table.setFixedCellSize(52);
         table.setRowFactory(t->{
             javafx.scene.control.TableRow<SiemModels.Incident> row=new javafx.scene.control.TableRow<>();
@@ -886,7 +902,7 @@ public class DashboardController {
                 });
             }
             incidentDetail.getChildren().setAll(stateLabel("Đang tải tình huống…","muted"));
-            incidentStage.setTitle("Incident · "+id);incidentStage.show();incidentStage.toFront();loadIncidentDetail(id);
+            incidentStage.setTitle("Incident · "+IncidentPresentation.shortId(id));incidentStage.show();incidentStage.toFront();loadIncidentDetail(id);
         });
     }
     private void confirmDraft(Runnable next) {
@@ -950,6 +966,7 @@ public class DashboardController {
     }
     private List<Node> incidentDetailNodes(IncidentBundle bundle) {
         SiemModels.Incident incident=bundle.detail.incident();
+        if (incidentStage != null) incidentStage.setTitle("Incident · " + IncidentPresentation.displayCode(incident));
         Label title=stateLabel(IncidentPresentation.scenario(incident),"detail-title");
         Label identity=stateLabel("","detail-meta");
         Label network=stateLabel("Nguồn workflow: "+safe(incident.sourceIp())+"\nĐích / server: chưa có dữ liệu quan sát","detail-meta");
@@ -958,10 +975,10 @@ public class DashboardController {
         Label response=stateLabel(IncidentPresentation.assignment(incident),"detail-meta");
         boolean fixture=incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE");
         String provenance=fixture?"WORKFLOW FIXTURE":safe(incident.origin());
-        identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n"+IncidentPresentation.times(incident)+" (UTC+7) · "+incident.id());
+        identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n"+IncidentPresentation.times(incident)+" (UTC+7) · "+IncidentPresentation.displayCode(incident));
         identity.setTooltip(new javafx.scene.control.Tooltip("UTC+7 "+safeTime(incident.firstSeen())+" → "+safeTime(incident.lastSeen())));
-        signal.setText("Rule: "+safe(incident.ruleId())+(fixture?"\nCa thực hành; không có log phát hiện live.":""));
-        signal.setTooltip(new javafx.scene.control.Tooltip(safe(incident.classificationReason())));
+        signal.setText("Rule: "+IncidentPresentation.ruleName(incident.ruleId())+(fixture?"\nCa thực hành; không có log phát hiện live.":""));
+        signal.setTooltip(new javafx.scene.control.Tooltip(safe(incident.ruleId()) + "\n" + safe(incident.classificationReason())));
         Label evidenceState=stateLabel("Đang đối chiếu bằng chứng…","muted");
         HBox facts=new HBox(16,network,accounts,signal);facts.getChildren().forEach(n->{HBox.setHgrow(n,Priority.ALWAYS);((javafx.scene.layout.Region)n).setPrefWidth(380);});
         VBox summary=new VBox(8,title,identity,facts,evidenceState);summary.getStyleClass().add("investigation-header");
@@ -975,7 +992,7 @@ public class DashboardController {
             if(error!=null){evidenceState.setText("Chưa tải được ELK summary; giữ thông tin workflow.");return;}
             title.setText(IncidentPresentation.scenario(incident,view.observed(),view.sourceStatus()));
             var observedAt=view.firstObservedAt();
-            identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n" +IncidentPresentation.times(incident)+"\nLog đầu tiên: "+SocFormat.time(observedAt)+" (UTC+7) · "+incident.id());
+            identity.setText(SocFormat.label(incident.severity())+" · "+SocFormat.label(incident.status())+" · "+SocFormat.label(provenance)+"\n" +IncidentPresentation.times(incident)+"\nLog đầu tiên: "+SocFormat.time(observedAt)+" (UTC+7) · "+IncidentPresentation.displayCode(incident));
             identity.setTooltip(new javafx.scene.control.Tooltip("Mốc ca: "+localBusinessTime(incident.firstSeen())+" (VN). Thời gian log là log trực tiếp sớm nhất còn lưu trong phạm vi bằng chứng."));
             String observedSource=observedValues(view,"source.ip");
             boolean sourceMissing="Không ghi nhận".equals(observedSource);
@@ -987,7 +1004,7 @@ public class DashboardController {
             String accountText="Người thực hiện: "+observedValues(view,"user.name")+" ["+actorId+"]\nTài khoản bị tác động: "+target;
             if(incident.targetUserId()!=null&&!incident.targetUserId().equals(target))accountText+="\nWorkflow: "+incident.targetUserId();
             accounts.setText(accountText+"\nSession: "+(session.length()>20?session.substring(0,16)+"…":session));
-            signal.setText("Rule: "+safe(incident.ruleId())+"\nAction: "+observedValues(view,"event.action")
+            signal.setText("Rule: "+IncidentPresentation.ruleName(incident.ruleId())+"\nAction: "+observedValues(view,"event.action")
                 +" · "+observedValues(view,"event.outcome")+"\nHTTP: "+observedValues(view,"http.response.status_code")
 );
             String clues=java.util.stream.Stream.of("event.reason","error.message","message").filter(key->view.observed().containsKey(key)&&!view.observed().get(key).values().isEmpty()).map(key->observedValues(view,key)).collect(java.util.stream.Collectors.joining(" · "));
@@ -995,7 +1012,7 @@ public class DashboardController {
             if("NO_DETECTION_LOG".equals(view.sourceStatus())||"UNAVAILABLE".equals(view.sourceStatus())||"DISABLED".equals(view.sourceStatus())){
                 network.setText("IP nguồn (workflow): "+safe(incident.sourceIp())+"\nĐích / server: chưa có bằng chứng quan sát");
                 accounts.setText("Tài khoản liên quan (workflow): "+safe(incident.targetUserId())+"\nPrincipal / session: chưa có bằng chứng quan sát");
-                signal.setText("Rule: "+safe(incident.ruleId()));
+                signal.setText("Rule: "+IncidentPresentation.ruleName(incident.ruleId()));
             }
             if(view.accountContext()!=null && view.accountContext().accounts()!=null && !view.accountContext().accounts().isEmpty())
                 accounts.setText(accounts.getText()+"\nTài khoản đã xác thực cùng IP / khoảng thời gian: "+IncidentPresentation.accountContext(view.accountContext())
@@ -1041,6 +1058,12 @@ public class DashboardController {
         ComboBox<SiemModels.ResponseAccount> accountChoice=new ComboBox<>();accountChoice.setPromptText("Chọn tài khoản");accountChoice.setId("response-account-choice");
         Label targetState=stateLabel("Đang xác định tài khoản…","muted");
         boolean accountPermission=responder && assigned && "IN_PROGRESS".equals(incident.status()) && !fixture;
+        if (accountPermission && incident.sourceIp() != null && !incident.sourceIp().isBlank()) {
+            var blockIp = actionButton("Chặn IP nguồn", () -> blockIncidentIp(incident, actionReason, draftError));
+            blockIp.setId("block-incident-ip");
+            responseOptions.getChildren().add(blockIp);
+        }
+
         Button revokeSessions=actionButton("Thu hồi toàn bộ phiên",()->{var target=accountChoice.getValue();if(target!=null)confirmSessionRevocation(incident,draftError,target);});
         revokeSessions.setId("revoke-customer-sessions");revokeSessions.setDisable(true);
         ComboBox<String> duration=filterBox("15_MINUTES","1_HOUR","24_HOURS","UNTIL_REVOKED");duration.setDisable(true);
@@ -1067,8 +1090,18 @@ public class DashboardController {
             if(preferredResponseAccountId!=null)targets.accounts().stream().filter(a->preferredResponseAccountId.equals(a.id())).findFirst().ifPresent(accountChoice::setValue);
             if(accountChoice.getValue()==null&&targets.accounts().size()==1&&!targets.hasMore())accountChoice.setValue(targets.accounts().getFirst());
             accountChoice.setVisible(targets.accounts().size()>1||targets.hasMore());accountChoice.setManaged(accountChoice.isVisible());
-            targetState.setText(targets.accounts().isEmpty()?"Chưa có tài khoản xác thực để xử lý.":targets.accounts().size()==1&&!targets.hasMore()?"Tài khoản: "+targets.accounts().getFirst().username():"Chọn tài khoản cần xử lý ngay trong ca này."+(targets.hasMore()?" Danh sách hiển thị tối đa 100 tài khoản.":""));
-            if(!accountPermission)targetState.setText(targetState.getText()+" Nhận ca đang xử lý trước khi thao tác.");
+            if (targets.accounts().isEmpty()) {
+                targetState.setText("Ca chưa có bằng chứng đăng nhập của tài khoản khách. Có thể xử lý IP nguồn sau khi nhận ca.");
+            } else if ("CLOSED".equals(incident.status())) {
+                targetState.setText("Ca đã đóng. Mở lại và nhận ca để xử lý tài khoản.");
+            } else if (!accountPermission) {
+                targetState.setText("Nhận ca trước khi xử lý tài khoản.");
+            } else if (targets.accounts().size() == 1 && !targets.hasMore()) {
+                targetState.setText("Tài khoản: " + targets.accounts().getFirst().username());
+            } else {
+                targetState.setText("Chọn tài khoản cần xử lý trong ca này."
+                        + (targets.hasMore() ? " Danh sách hiển thị tối đa 100 tài khoản." : ""));
+            }
             accountChoice.setDisable(!accountPermission);updateAccountButtons.run();
         }));
         VBox sessionsHost=new VBox(8);responseOptions.getChildren().add(sessionsHost);var currentSessions=new java.util.concurrent.atomic.AtomicReference<com.flarefitness.monitor.ui.SessionPane>();
@@ -1120,11 +1153,37 @@ public class DashboardController {
         details.setId("incident-information-tab");details.setClosable(false);
         TabPane body=new TabPane(details);body.setId("incident-tabs");body.setMinWidth(0);body.setMinHeight(0);VBox.setVgrow(body,Priority.ALWAYS);
         Button refresh=secondaryButton("↻ Làm mới ca",()->loadIncidentDetail(incident.id()));
-        Button copy=secondaryButton("Copy ID",()->{var data=new javafx.scene.input.ClipboardContent();data.putString(incident.id());javafx.scene.input.Clipboard.getSystemClipboard().setContent(data);});
+        Button copy=secondaryButton("Sao chép ID đầy đủ",()->{var data=new javafx.scene.input.ClipboardContent();data.putString(incident.id());javafx.scene.input.Clipboard.getSystemClipboard().setContent(data);});
         Button fullscreen=secondaryButton("Toàn màn hình",()->{if(incidentStage!=null)incidentStage.setFullScreen(!incidentStage.isFullScreen());});
         fullscreen.setId("incident-fullscreen");fullscreen.setAccessibleText("Bật hoặc thoát toàn màn hình incident (F11)");
         return List.of(new HBox(8,refresh,copy,fullscreen),body);
     }
+    private void blockIncidentIp(SiemModels.Incident incident, TextArea reasonInput, Label feedback) {
+        String reason = reasonInput.getText().trim();
+        if (reason.length() < 10 || reason.length() > 500) {
+            feedback.setText("Nhập lý do chặn IP từ 10 đến 500 ký tự.");
+            return;
+        }
+        var confirm = new javafx.scene.control.ChoiceDialog<>(15, List.of(15, 60, 1440));
+        if (incidentStage != null) confirm.initOwner(incidentStage);
+        confirm.setTitle("Chặn IP nguồn");
+        confirm.setHeaderText("Chặn " + incident.sourceIp()
+                + "? Thao tác ảnh hưởng các thiết bị dùng chung IP.");
+        confirm.setContentText("Thời hạn (phút)");
+        long generation = detailGeneration;
+        confirm.showAndWait().ifPresent(minutes -> {
+            if (signingOut || generation != detailGeneration) return;
+            feedback.setText("Đang gửi yêu cầu chặn IP…");
+            api.createIpBlock(incident.sourceIp(), reason, minutes, incident.id())
+                    .whenComplete((result, failure) -> Platform.runLater(() -> {
+                        if (signingOut || generation != detailGeneration) return;
+                        feedback.setText(failure == null
+                                ? "Đã tạo lượt chặn IP. Xem trạng thái áp dụng trong Block IP."
+                                : message(failure));
+                    }));
+        });
+    }
+
     private String localBusinessTime(LocalDateTime value){return SocFormat.time(value);}
     private String observedValues(SiemModels.InvestigationSummary view,String field) {
         var group=view.observed().get(field);if(group==null||group.values().isEmpty())return "Không ghi nhận";
@@ -1256,6 +1315,7 @@ public class DashboardController {
 
     private Node geoTable(List<SiemModels.GeoBucket> items) {
         TableView<SiemModels.GeoBucket> table = new TableView<>();
+        table.getStyleClass().add("soc-cell-grid");
         table.getColumns().add(column("Quốc gia", 250, item -> item.countryName() + " (" + item.countryCode() + ")"));
         table.getColumns().add(column("Vĩ độ", 160, item->SocFormat.coordinate(item.latitude(),true)));
         table.getColumns().add(column("Kinh độ", 160, item->SocFormat.coordinate(item.longitude(),false)));
@@ -1271,7 +1331,7 @@ public class DashboardController {
         table.getColumns().add(column("Time", 150, item -> SocFormat.time(item.createdAt())));
         table.getColumns().add(column("Action", 180, SiemModels.History::action));
         table.getColumns().add(column("Actor", 180, SiemModels.History::actorUserId));
-        table.getColumns().add(column("Incident", 260, SiemModels.History::incidentId));
+        table.getColumns().add(column("Incident", 260, item -> IncidentPresentation.shortId(item.incidentId())));
         table.getColumns().add(column("Detail", 350, item -> safe(item.detail())));
         table.getItems().setAll(items);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
@@ -1351,7 +1411,7 @@ public class DashboardController {
         column.setSortable(false);
         column.setCellFactory(ignored -> new javafx.scene.control.TableCell<T,R>() {
             private final Label label=new Label();
-            {label.setWrapText(true);label.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);label.maxWidthProperty().bind(column.widthProperty().subtract(16));}
+            {setAlignment(Pos.CENTER);label.setAlignment(Pos.CENTER);label.setWrapText(true);label.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);label.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);label.maxWidthProperty().bind(column.widthProperty().subtract(16));}
             @Override protected void updateItem(R value,boolean empty){super.updateItem(value,empty);setText(null);
                 if(empty || value==null){setGraphic(null);setTooltip(null);}else{label.setText(String.valueOf(value));setGraphic(label);setTooltip(new javafx.scene.control.Tooltip(String.valueOf(value)));}}
         });
@@ -1412,7 +1472,7 @@ public class DashboardController {
     private void markRefreshed() { refreshedLabel.setText("Cập nhật " + SocFormat.time(LocalDateTime.now(ZoneOffset.UTC)) + " · UTC+7"); }
 
     private void cancelDashboardRequests() {
-        if(validationCenter!=null){validationCenter.close();validationCenter=null;}
+        if (automationDialog != null) automationDialog.close();
         if(ruleWorkbench!=null){ruleWorkbench.close();ruleWorkbench=null;}
         settingsGeneration++;
         if(viewRequest!=null&&!viewRequest.isDone())viewRequest.cancel(true);
@@ -1446,15 +1506,7 @@ public class DashboardController {
         @Override public String toString() { return label; }
     }
 
-    private record SummaryAndPriority(
-            SiemModels.DashboardSummary summary,
-            SiemModels.Page<SiemModels.Incident> priority
-    ) { }
-
-    private record OverviewBase(SummaryAndPriority summaryAndPriority, SiemModels.Status status) { }
-    private record OverviewData(SummaryAndPriority summaryAndPriority,
-                                SiemModels.Status status,
-                                SiemModels.PreventionStatus prevention) { }
+    private record OverviewData(SiemModels.DashboardSummary summary, SiemModels.Status status) { }
     private record SettingsData(SiemModels.Status status, List<SiemModels.TestWindow> windows) { }
     private record IncidentBundle(
             SiemModels.IncidentDetail detail,

@@ -2,85 +2,151 @@ package com.flarefitness.monitor.ui;
 
 import com.flarefitness.monitor.model.SiemModels;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
-import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Pos;
-import javafx.scene.chart.*;
-import javafx.scene.control.*;
-import javafx.scene.input.KeyCode;
-import javafx.scene.layout.*;
+import javafx.scene.chart.BarChart;
+import javafx.scene.chart.CategoryAxis;
+import javafx.scene.chart.NumberAxis;
+import javafx.scene.chart.XYChart;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 
-/** Operational overview: actionable queue first; distributions retain every category. */
+/** Operational metrics and distributions for the selected interval. */
 public class OverviewPane extends VBox {
+    private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("dd/MM HH:mm")
+            .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+    private static final Map<String, String> SEVERITY_COLORS = Map.of(
+            "URGENT", "#f4829d", "HIGH", "#ffc190", "MEDIUM", "#b8a5f5", "LOW", "#79d9c7");
+    private static final Map<String, String> ORIGIN_COLORS = Map.of(
+            "ELASTIC", "#84c8ff", "PREVENTION", "#75d9c7", "CORRELATION", "#beabff", "MANUAL", "#f2c487");
+
     private final ComboBox<RangeOption> range=new ComboBox<>();
     private final Label staleLabel=new Label();
     private final Label open=value(),high=value(),unassigned=value(),pending=value();
-    private final TableView<SiemModels.Incident> priorityTable=new TableView<>();
-    private final Map<String,SiemModels.InvestigationQueueEntry> evidence=new HashMap<>();
-    private final VBox severity=new VBox(8),origin=new VBox(8);
-    private final BarChart<String,Number> trend=new BarChart<>(new CategoryAxis(),new NumberAxis());
-    private final Consumer<ChartFilter> onFilter;
-    public OverviewPane(Consumer<ChartFilter> onFilter,Consumer<SiemModels.Incident> onIncident,Runnable onRefresh,Runnable onRangeChanged){
-        super(12);this.onFilter=onFilter;getStyleClass().add("overview-pane");
+    private final DonutChartCard severity, origin;
+    private final CategoryAxis timeAxis = new CategoryAxis();
+    private final NumberAxis countAxis = new NumberAxis(0, 5, 1);
+    private final BarChart<String, Number> trend = new BarChart<>(timeAxis, countAxis);
+    private final Label noTrend = new Label("Chưa có dữ liệu theo giờ");
+    private final BorderPane timeLabels = new BorderPane();
+    private List<SiemModels.InvestigationTrend> displayedTrend = List.of();
+
+    public OverviewPane(Consumer<ChartFilter> onFilter, Runnable onRangeChanged){
+        super(12);
+        getStyleClass().add("overview-pane");
         range.getItems().addAll(new RangeOption("1 giờ",1),new RangeOption("24 giờ",24),new RangeOption("7 ngày",168));range.getSelectionModel().select(1);range.setOnAction(e->onRangeChanged.run());
         staleLabel.getStyleClass().add("stale-banner");staleLabel.setManaged(false);staleLabel.setVisible(false);
-        HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("CHƯA CÓ NGƯỜI NHẬN",unassigned),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
-        Label heading=new Label("10 ca đang mở mới nhất");heading.getStyleClass().add("section-title");
-        priorityTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);priorityTable.setPrefHeight(260);priorityTable.setFixedCellSize(52);
-        priorityTable.getColumns().add(column("Mức độ",90,item->SocFormat.label(item.severity())));priorityTable.getColumns().add(column("Tình huống",320,item->{var view=evidence.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
-        priorityTable.getColumns().add(column("IP nguồn",140,SiemModels.Incident::sourceIp));priorityTable.getColumns().add(column("Trạng thái",130,item->SocFormat.label(item.status())));
-        priorityTable.getColumns().add(column("Người nhận",195,IncidentPresentation::assignee));
-        priorityTable.getColumns().add(column("Thời gian · UTC+7",220,item->{var view=evidence.get(item.id());return IncidentPresentation.occurredAt(item,view==null?null:view.firstObservedAt());}));
-        double[] minimumWidths={90,180,140,115,190,220};
-        for(int i=0;i<minimumWidths.length;i++)priorityTable.getColumns().get(i).setMinWidth(minimumWidths[i]);
-        priorityTable.setPlaceholder(new Label("Không có ca mở trong hàng đợi này."));
-        priorityTable.setRowFactory(t->{TableRow<SiemModels.Incident> row=new TableRow<>();row.setOnMouseClicked(e->{if(e.getClickCount()==2&&!row.isEmpty())onIncident.accept(row.getItem());});return row;});
-        priorityTable.setOnKeyPressed(e->{if(e.getCode()==KeyCode.ENTER&&priorityTable.getSelectionModel().getSelectedItem()!=null){onIncident.accept(priorityTable.getSelectionModel().getSelectedItem());e.consume();}});
-        trend.setAnimated(false);trend.setLegendVisible(false);trend.setTitle("Tình huống theo thời gian · giờ Việt Nam");trend.setPrefHeight(220);
-        HBox distributions=new HBox(12,panel("Mức độ — tất cả ca trong khoảng",severity),panel("Nguồn phát hiện — tất cả ca trong khoảng",origin));distributions.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
-        getChildren().addAll(new HBox(10,new Label("Khoảng thời gian"),range),staleLabel,metrics,heading,priorityTable,trend,distributions);
+        HBox metrics=new HBox(12,card("CA ĐANG MỞ",open),card("HIGH / URGENT ĐANG MỞ",high),card("CA MỞ CHƯA CÓ NGƯỜI XỬ LÝ",unassigned),card("RESPONSE CHỜ / LỖI",pending));metrics.getChildren().forEach(n->HBox.setHgrow(n,Priority.ALWAYS));
+        severity = new DonutChartCard("Mức độ", "overview-severity-pie", SocFormat::label,
+                SEVERITY_COLORS, key -> onFilter.accept(new ChartFilter("severity", key)));
+        origin = new DonutChartCard("Nguồn phát hiện", "overview-origin-pie", IncidentPresentation::sourceName,
+                ORIGIN_COLORS, key -> onFilter.accept(new ChartFilter("origin", key)));
+        GridPane distributions = new GridPane();
+        distributions.setHgap(12);
+        for (int index = 0; index < 2; index++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(50);
+            distributions.getColumnConstraints().add(column);
+        }
+        distributions.addRow(0, severity, origin);
+        getChildren().addAll(new HBox(10,new Label("Khoảng thời gian"),range), staleLabel,
+                metrics, distributions, trendPanel());
     }
+
+    private VBox trendPanel() {
+        trend.setAnimated(false);
+        trend.setLegendVisible(false);
+        trend.setVerticalGridLinesVisible(false);
+        trend.setHorizontalZeroLineVisible(false);
+        trend.setBarGap(0);
+        trend.setMinWidth(0);
+        trend.setPrefHeight(214);
+        trend.setAccessibleText("Số ca ghi nhận theo từng giờ, giờ Việt Nam");
+        timeAxis.setTickMarkVisible(false);
+        countAxis.setMinorTickVisible(false);
+        noTrend.getStyleClass().add("trend-empty");
+        noTrend.setMouseTransparent(true);
+        trend.setOpacity(.36);
+        timeLabels.getStyleClass().add("trend-time-labels");
+        timeLabels.setVisible(false);
+        timeLabels.setManaged(false);
+        Label title = new Label("Ca ghi nhận theo giờ");
+        title.getStyleClass().add("section-title");
+        Label zone = new Label("Giờ Việt Nam · UTC+7");
+        zone.getStyleClass().add("muted");
+        HBox header = new HBox(10, title);
+        var space = new javafx.scene.layout.Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        header.getChildren().addAll(space, zone);
+        header.setAlignment(Pos.CENTER_LEFT);
+        VBox panel = new VBox(6, header, new StackPane(trend, noTrend), timeLabels);
+        panel.getStyleClass().add("trend-card");
+        return panel;
+    }
+
     public int selectedHours(){return range.getValue()==null?24:range.getValue().hours();}
     public void setLoading(boolean loading){range.setDisable(loading);}
-    public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority){update(summary,priority,null);}
-    public void update(SiemModels.DashboardSummary summary,List<SiemModels.Incident> priority,SiemModels.PreventionStatus prevention){
-        open.setText(SocFormat.count(summary.byStatus().entrySet().stream().filter(e->!e.getKey().equals("CLOSED")).mapToLong(Map.Entry::getValue).sum()));
-        high.setText("—");unassigned.setText("—");pending.setText("—");
-        distribution(severity,summary.bySeverity(),"severity");distribution(origin,summary.byOrigin()==null?Map.of():summary.byOrigin(),"origin");
-        evidence.clear();priorityTable.getItems().setAll(priority.stream().filter(i->!"CLOSED".equals(i.status())).limit(10).toList());staleLabel.setVisible(false);staleLabel.setManaged(false);
+    public void update(SiemModels.DashboardSummary summary) {
+        open.setText(SocFormat.count(summary.byStatus().entrySet().stream()
+                .filter(e -> !"CLOSED".equals(e.getKey())).mapToLong(Map.Entry::getValue).sum()));
+        severity.update(summary.bySeverity());
+        origin.update(summary.byOrigin());
+        staleLabel.setVisible(false);
+        staleLabel.setManaged(false);
     }
-    public void updateEvidence(List<SiemModels.InvestigationQueueEntry> page){evidence.clear();page.forEach(item->evidence.put(item.incident().id(),item));priorityTable.refresh();}
-    public void updateMetrics(SiemModels.InvestigationMetrics metrics){
+    public void updateMetrics(SiemModels.InvestigationMetrics metrics) {
         open.setText(SocFormat.count(metrics.open()));high.setText(SocFormat.count(metrics.highOpen()));unassigned.setText(SocFormat.count(metrics.unassignedOpen()));pending.setText(SocFormat.count(metrics.responsePendingFailed()));
-        XYChart.Series<String,Number> series=new XYChart.Series<>();
-        for(var point:metrics.trend()){
-            String label=LocalDateTime.parse(point.hour()).atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"));
-            series.getData().add(new XYChart.Data<>(label,point.count()));
+        List<SiemModels.InvestigationTrend> points = metrics.trend() == null ? List.of() : metrics.trend();
+        if (displayedTrend.equals(points)) return;
+        displayedTrend = List.copyOf(points);
+        noTrend.setVisible(points.isEmpty());
+        trend.setOpacity(points.isEmpty() ? .36 : 1);
+        long peak = points.stream().mapToLong(SiemModels.InvestigationTrend::count).max().orElse(0);
+        double tick = Math.max(1, Math.ceil(peak / 5.0));
+        countAxis.setUpperBound(tick * 5);
+        countAxis.setTickUnit(tick);
+        trend.setCategoryGap(points.size() > 48 ? 1 : 5);
+        XYChart.Series<String, Number> series = new XYChart.Series<>();
+        for (var point : points) {
+            String time = HOUR.format(LocalDateTime.parse(point.hour()).toInstant(ZoneOffset.UTC));
+            var bar = new XYChart.Data<String, Number>(time, point.count());
+            String value = time + " · " + SocFormat.count(point.count()) + " ca";
+            bar.nodeProperty().addListener((observable, previous, node) -> {
+                if (node == null) return;
+                Tooltip.install(node, new Tooltip(value));
+                node.setAccessibleHelp(value);
+            });
+            series.getData().add(bar);
+        }
+        boolean compactLabels = points.size() > 5;
+        timeAxis.setTickLabelsVisible(!compactLabels);
+        timeLabels.setVisible(compactLabels);
+        timeLabels.setManaged(compactLabels);
+        if (compactLabels) {
+            var bars = series.getData();
+            timeLabels.setLeft(new Label(bars.getFirst().getXValue()));
+            timeLabels.setCenter(new Label(bars.get(bars.size() / 2).getXValue()));
+            timeLabels.setRight(new Label(bars.getLast().getXValue()));
         }
         trend.getData().setAll(List.of(series));
     }
+
     public void showRefreshError(String message){staleLabel.setText("Dữ liệu lần tải thành công trước · "+message);staleLabel.setVisible(true);staleLabel.setManaged(true);}
-    private void distribution(VBox target,Map<String,Long> counts,String dimension){
-        target.getChildren().clear();long total=counts.values().stream().mapToLong(Long::longValue).sum();
-        counts.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e->{
-            Button name=new Button(SocFormat.label(e.getKey())+" · "+SocFormat.count(e.getValue()));name.getStyleClass().add("distribution-label");name.setOnAction(event->onFilter.accept(new ChartFilter(dimension,e.getKey())));
-            ProgressBar bar=new ProgressBar(total==0?0:(double)e.getValue()/total);bar.setMaxWidth(Double.MAX_VALUE);HBox.setHgrow(bar,Priority.ALWAYS);
-            HBox line=new HBox(12,name,bar);line.setAlignment(Pos.CENTER_LEFT);target.getChildren().add(line);
-        });
-        if(total==0)target.getChildren().add(new Label("Chưa có dữ liệu."));
-    }
     private static Label value(){Label label=new Label("—");label.getStyleClass().add("metric-value");return label;}
     private static VBox card(String title,Label value){Label caption=new Label(title);caption.getStyleClass().add("metric-label");VBox box=new VBox(8,caption,value);box.setMaxWidth(Double.MAX_VALUE);box.getStyleClass().add("metric-card");return box;}
-    private static VBox panel(String title,VBox content){Label label=new Label(title);label.getStyleClass().add("section-title");VBox box=new VBox(12,label,content);box.getStyleClass().add("panel");box.setMaxWidth(Double.MAX_VALUE);return box;}
-    private static <T,R> TableColumn<T,R> column(String title,double width,java.util.function.Function<T,R> getter){TableColumn<T,R> c=new TableColumn<>(title);c.setPrefWidth(width);c.setMinWidth(width);c.setSortable(false);c.setCellValueFactory(v->new ReadOnlyObjectWrapper<>(getter.apply(v.getValue())));c.setCellFactory(ignored -> new TableCell<T,R>() {
-        private final Label label=new Label();
-        {label.setWrapText(true);label.maxWidthProperty().bind(c.widthProperty().subtract(16));}
-        @Override protected void updateItem(R item,boolean empty){super.updateItem(item,empty);setText(null);if(empty||item==null){setGraphic(null);setTooltip(null);}else{label.setText(String.valueOf(item));setGraphic(label);setTooltip(new Tooltip(String.valueOf(item)));}}
-    });return c;}
     public record ChartFilter(String dimension,String value) { }
     private record RangeOption(String label,int hours){@Override public String toString(){return label;}}
 }

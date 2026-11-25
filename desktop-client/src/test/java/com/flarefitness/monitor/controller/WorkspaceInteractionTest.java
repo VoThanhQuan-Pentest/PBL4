@@ -112,7 +112,7 @@ class WorkspaceInteractionTest {
             FXMLLoader workspace=new FXMLLoader(FlareSecurityApp.class.getResource("/fxml/dashboard.fxml"));Parent dashboard=workspace.load();
             Stage stage=new Stage();stage.setScene(new Scene(dashboard,1366,768));stage.getScene().getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());stage.show();dashboard.applyCss();dashboard.layout();
             Set<String> labels=new LinkedHashSet<>();dashboard.lookupAll(".nav-button").forEach(n->labels.add(((Button)n).getText()));
-            assertEquals(Set.of("Dashboard","Incident queue","Block IP","Block account","Rules ELK","Trung tâm kiểm chứng","History","GeoIP & IP intelligence"),labels);
+            assertEquals(Set.of("Dashboard","Incident queue","Block IP","Block account","Rules ELK","History","GeoIP & IP intelligence"),labels);
             var hit=new ObjectMapper().readTree("{\"_index\":\"logs-flare.security-lab\",\"_id\":\"demo\",\"_source\":{\"unicode\":\"Tiếng Việt\",\"nested\":[true,null,3]}}");
             for(int[] size:new int[][]{{1366,768},{1920,1080}}){
                 VBox viewer=new VBox(10,new CheckBox("Selected column"),EvidenceBrowserPane.json(hit));((CheckBox)viewer.getChildren().getFirst()).setSelected(true);

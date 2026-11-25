@@ -53,7 +53,7 @@ public final class AutomationPane extends VBox implements AutoCloseable {
                 .getColumns()
                 .addAll(
                         column("Thời gian · UTC+7", 190, n -> time(n, "created_at")),
-                        column("Rule", 225, n -> text(n, "rule_id")),
+                        column("Rule", 225, n -> IncidentPresentation.ruleName(text(n, "rule_id"))),
                         column("Mục tiêu", 250, n -> text(n, "target")),
                         column("Hành động", 140, n -> text(n, "action")),
                         column("Trạng thái", 160, n -> text(n, "state")),
@@ -261,7 +261,7 @@ public final class AutomationPane extends VBox implements AutoCloseable {
                                                             ? "SYSTEM · "
                                                                     + text(data, "reason")
                                                                     + "\nCa gốc: "
-                                                                    + text(data, "incident_id")
+                                                                    + IncidentPresentation.shortId(text(data, "incident_id"))
                                                                     + "\n"
                                                                     + evidenceSummary(
                                                                             data.path("evidence"))

@@ -175,7 +175,7 @@ public final class InvestigationPane extends VBox implements AutoCloseable {
                                             evidence.getChildren().clear();
                                             String previous = text(detail, "previous_incident_id");
                                             if (!previous.equals("—")) {
-                                                Button previousCase = new Button("Xem ca trước");
+                                                Button previousCase = new Button("Xem ca trước · " + IncidentPresentation.shortId(previous));
                                                 previousCase.setOnAction(
                                                         e -> open.accept(previous));
                                                 evidence.getChildren().add(previousCase);
@@ -203,7 +203,7 @@ public final class InvestigationPane extends VBox implements AutoCloseable {
                                                             new Button(
                                                                     target.equals(incident)
                                                                             ? "Ca hiện tại"
-                                                                            : target);
+                                                                            : IncidentPresentation.shortId(target));
                                                     button.setDisable(target.equals(incident));
                                                     button.setOnAction(e -> open.accept(target));
                                                     members.getChildren().add(button);
@@ -247,7 +247,7 @@ public final class InvestigationPane extends VBox implements AutoCloseable {
                                                 if (!detection.isMissingNode())
                                                     text +=
                                                             "\nRule: "
-                                                                    + text(body, "rule_id")
+                                                                    + IncidentPresentation.ruleName(text(body, "rule_id"))
                                                                     + " · Revision: "
                                                                     + text(detection, "revision")
                                                                     + "\nCửa sổ: "

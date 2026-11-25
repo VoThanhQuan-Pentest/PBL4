@@ -20,25 +20,17 @@ public final class IncidentPresentation {
         if (!"AVAILABLE".equals(sourceStatus)) observed = Map.of();
         if (incident.classificationReason() != null && incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE"))
             return "Thực hành quy trình SOC";
-        String name = switch (incident.ruleId() == null ? "" : incident.ruleId()) {
-            case "flare-lab-auth-bruteforce", "AUTH_BRUTE_TARGET" -> "Sign in brute force";
-            case "flare-lab-crs-sqli" -> "SQL injection signal";
-            case "flare-lab-crs-xss" -> "XSS signal";
-            case "flare-lab-crs-traversal" -> "Path traversal signal";
-            case "flare-lab-auth-spraying" -> "Password spraying";
-            case "flare-lab-auth-distributed" -> "Distributed sign in failures";
-            case "flare-lab-sensitive-paths" -> "Sensitive path probes";
-            case "flare-lab-authz-denied" -> "Authorization denials";
-            case "flare-lab-decoy-access" -> "Decoy endpoint access";
+        String id = incident.ruleId() == null ? "" : incident.ruleId();
+        String name = id.startsWith("flare-lab-") && !"flare-lab-high-web-heuristic".equals(id)
+                ? ruleName(id) : switch (id) {
+            case "AUTH_BRUTE_TARGET" -> "Sign in brute force";
             case "AUTH_PASSWORD_SPRAY" -> "Password spraying";
             case "AUTH_LOGIN_SENSITIVE_CHAIN" -> "Đăng nhập và thao tác nhạy cảm bất thường";
             case "AUTH_SESSION_CONTEXT" -> "Phiên đăng nhập bất thường";
             case "AUTH_OTP_SENSITIVE_ABUSE" -> "Lạm dụng OTP / thao tác nhạy cảm";
             case "AUTH_REVOKED_SESSION_REUSE" -> "Tái sử dụng phiên đã thu hồi";
-            case "FLARE_PREVENTION_HTTP_FLOOD", "flare-lab-high-request-rate" -> "HTTP flood";
-            case "FLARE_PREVENTION_ENDPOINT_SCAN", "flare-lab-web-scan-404" -> "Endpoint scanning";
-            case "flare-lab-scanner-user-agent" -> "Scanner User-Agent";
-            case "flare-lab-server-errors" -> "Lỗi máy chủ lặp lại";
+            case "FLARE_PREVENTION_HTTP_FLOOD" -> "HTTP flood";
+            case "FLARE_PREVENTION_ENDPOINT_SCAN" -> "Endpoint scanning";
             case "flare-lab-high-web-heuristic" -> webSignal(observed);
             case "FLARE_PREVENTION_SIGNATURE" -> signature(incident.title());
             default -> cleanTitle(incident.title());
@@ -77,6 +69,86 @@ public final class IncidentPresentation {
     private static String cleanTitle(String title) {
         if (title == null || title.isBlank()) return "Tình huống cần điều tra";
         return title.replaceFirst("^Flare Lab:\\s*", "").replaceAll("[\\r\\n\\t]+", " ").trim();
+    }
+
+    public static String ruleName(String id) {
+        if (id == null || id.isBlank() || "—".equals(id)) return "—";
+        return switch (id) {
+            case "flare-lab-high-request-rate" -> "High Request Rate";
+            case "flare-lab-web-scan-404" -> "Endpoint Scanning";
+            case "flare-lab-auth-bruteforce" -> "Login Brute Force";
+            case "flare-lab-auth-spraying" -> "Password Spraying";
+            case "flare-lab-auth-distributed" -> "Distributed Login Failures";
+            case "flare-lab-crs-sqli" -> "SQL Injection";
+            case "flare-lab-crs-xss" -> "Cross-Site Scripting";
+            case "flare-lab-crs-traversal" -> "Path Traversal";
+            case "flare-lab-sensitive-paths" -> "Sensitive Path Access";
+            case "flare-lab-authz-denied" -> "Authorization Denials";
+            case "flare-lab-server-errors" -> "Repeated Server Errors";
+            case "flare-lab-scanner-user-agent" -> "Scanner User-Agent";
+            case "flare-lab-decoy-access" -> "Decoy Endpoint Access";
+            case "flare-lab-high-web-heuristic" -> "Legacy Web Detection";
+            default -> {
+                String label = id.replaceFirst("(?i)^flare-(?:lab|prevention)[-_]", "");
+                yield java.util.Arrays.stream(label.split("[_-]+"))
+                        .filter(word -> !word.isBlank())
+                        .map(word -> word.length() <= 3 && word.equals(word.toUpperCase(java.util.Locale.ROOT))
+                                ? word : Character.toUpperCase(word.charAt(0)) + word.substring(1).toLowerCase(java.util.Locale.ROOT))
+                        .collect(java.util.stream.Collectors.joining(" "));
+            }
+        };
+    }
+
+    public static String displayCode(SiemModels.Incident incident) {
+        String code = incident.displayCode();
+        return code == null || code.isBlank() ? shortId(incident.id()) : code;
+    }
+
+    public static String ruleDescription(String id) {
+        return switch (id == null ? "" : id) {
+            case "flare-lab-high-request-rate" -> "Nhiều yêu cầu trong thời gian ngắn";
+            case "flare-lab-web-scan-404" -> "Quét các endpoint";
+            case "flare-lab-auth-bruteforce" -> "Thử đăng nhập sai nhiều lần vào một tài khoản";
+            case "flare-lab-auth-spraying" -> "Thử đăng nhập vào nhiều tài khoản từ một IP";
+            case "flare-lab-auth-distributed" -> "Nhiều IP đăng nhập sai vào cùng một tài khoản";
+            case "flare-lab-crs-sqli" -> "Phát hiện dấu hiệu chèn lệnh SQL";
+            case "flare-lab-crs-xss" -> "Phát hiện dấu hiệu chèn mã vào trang web";
+            case "flare-lab-crs-traversal" -> "Phát hiện dấu hiệu truy cập ngoài thư mục cho phép";
+            case "flare-lab-sensitive-paths" -> "Yêu cầu đến các đường dẫn nhạy cảm";
+            case "flare-lab-authz-denied" -> "Tài khoản bị từ chối quyền nhiều lần";
+            case "flare-lab-server-errors" -> "Máy chủ trả lỗi 5xx nhiều lần";
+            case "flare-lab-scanner-user-agent" -> "Nhận diện tên trình khách của công cụ quét";
+            case "flare-lab-decoy-access" -> "Có yêu cầu đến endpoint mồi";
+            default -> "—";
+        };
+    }
+
+    public static String shortId(String id) {
+        if (id == null || id.isBlank() || "—".equals(id)) return "—";
+        String prefix = "siem-incident-";
+        if (!id.startsWith(prefix)) return id;
+        String value = id.substring(prefix.length());
+        if (!value.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) return id;
+        return "INC-" + value.substring(0, 13).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    public static String sourceName(String origin) {
+        return switch (origin == null ? "" : origin) {
+            case "ELASTIC" -> "Cảnh báo ELK";
+            case "PREVENTION" -> "Gateway";
+            case "CORRELATION" -> "Tương quan sự kiện";
+            case "MANUAL" -> "Tạo thủ công";
+            default -> "Chưa xác định";
+        };
+    }
+
+    public static String processingStatus(SiemModels.Incident incident) {
+        return switch (incident.status() == null ? "" : incident.status()) {
+            case "NEW" -> "Chưa xử lý";
+            case "IN_PROGRESS" -> "Đang xử lý";
+            case "CLOSED" -> "Đã xử lý";
+            default -> SocFormat.label(incident.status());
+        };
     }
 
     public static String assignee(SiemModels.Incident incident) {

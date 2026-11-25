@@ -64,7 +64,7 @@ class IncidentLayoutTest {
             return new Workspace(controller, stage);
         });
     }
-    @Test void queueShowsShortScenarioOnlySourceIpAssigneeIdentityAndOccurrenceTime() throws Exception {
+    @Test void queueShowsDetectorSourceIpProcessingStatusAndOccurrenceTime() throws Exception {
         try (var workspace = workspace(new Api())) {
             fx(() -> null);
             fx(() -> {
@@ -77,9 +77,10 @@ class IncidentLayoutTest {
                 Map<String, TableColumn<?, ?>> columns = new LinkedHashMap<>(); table.getColumns().forEach(c -> columns.put(c.getText(), c));
                 assertEquals("Sign in brute force", columns.get("Tình huống").getCellData(0));
                 assertEquals("192.0.2.25", columns.get("Nguồn").getCellData(0));
-                assertEquals("Chưa có người nhận", columns.get("Người nhận").getCellData(0));
-                assertEquals("James-SOC", columns.get("Người nhận").getCellData(1));
-                assertSame(TableView.UNCONSTRAINED_RESIZE_POLICY, table.getColumnResizePolicy());
+                assertFalse(columns.containsKey("Người nhận"));
+                assertEquals("Chưa xử lý", columns.get("Xử lý").getCellData(0));
+                assertEquals("Đang xử lý", columns.get("Xử lý").getCellData(1));
+                assertSame(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS, table.getColumnResizePolicy());
                 assertFalse(columns.containsKey("Lần cuối")); assertEquals("24/10/2026 08:02:03",columns.get("Thời gian · UTC+7").getCellData(0)); snapshot(workspace.stage().getScene().getRoot(), "queue-requested-layout-1366x768"); return null;
             });
         }

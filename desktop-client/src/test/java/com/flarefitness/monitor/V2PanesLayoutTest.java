@@ -156,7 +156,9 @@ class V2PanesLayoutTest {
                                         pane.get().getWidth()
                                                 <= scroll.get().getViewportBounds().getWidth() + 2,
                                         "Workbench must fit content width");
-                                assertNotNull(root.get().lookup(".scroll-bar:vertical"));
+                                assertEquals(1, pane.get().lookupAll(".table-view").size());
+                                assertNotNull(pane.get().lookup("#elk-rule-list"));
+                                assertNull(pane.get().lookup("#automation-pane"));
                                 String output = System.getProperty("flare.soc.v2.screenshots");
                                 if (output != null)
                                     try {
