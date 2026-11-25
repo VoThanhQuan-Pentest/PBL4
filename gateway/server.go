@@ -143,6 +143,11 @@ func newServer(upstream, policyURL, tokenFile string, events io.Writer) (*server
 		proxied.Out.Header.Set("X-Request-ID", proxied.In.Context().Value(traceIDKey{}).(string))
 		stripPublicTraceHeaders(proxied.Out.Header)
 	}
+	proxy.ModifyResponse = func(response *http.Response) error {
+		// Both gateway listeners already set the request ID used to correlate upstream logs.
+		response.Header.Del("X-Request-ID")
+		return nil
+	}
 	proxy.ErrorHandler = func(writer http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(writer, "Upstream unavailable", http.StatusBadGateway)
 	}

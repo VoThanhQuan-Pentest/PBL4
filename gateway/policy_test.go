@@ -301,6 +301,7 @@ func TestGatewayOverwritesClientControlledForwardingHeaders(t *testing.T) {
 		forwarded = request.Header.Get("X-Forwarded-For")
 		realIP = request.Header.Get("X-Real-IP")
 		trace = request.Header.Get("X-Request-ID")
+		writer.Header().Set("X-Request-ID", trace)
 		for _, name := range []string{"traceparent", "tracestate", "baggage"} {
 			if request.Header.Get(name) != "" {
 				t.Errorf("untrusted propagation header reached upstream: %s", name)
@@ -331,6 +332,9 @@ func TestGatewayOverwritesClientControlledForwardingHeaders(t *testing.T) {
 	if forwarded != "127.0.0.1" || realIP != "127.0.0.1" ||
 		trace == "attacker-controlled" || len(trace) != 32 {
 		t.Fatalf("forwarded=%q real=%q trace=%q", forwarded, realIP, trace)
+	}
+	if values := response.Header.Values("X-Request-ID"); len(values) != 1 || values[0] != trace {
+		t.Fatalf("response request IDs=%q, want only %q", values, trace)
 	}
 }
 
