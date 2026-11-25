@@ -74,6 +74,7 @@ public class SiemAuthCorrelationService {
             item.setSourceIp(current.source());item.setTargetUserId(current.target()!=null?current.target():current.actor());item.setOrigin(IncidentOrigin.CORRELATION);item.setNature(IncidentNature.SECURITY_DETECTION);
             item.setBucketStart(current.at().withSecond(0).withNano(0));item.setTitle("Điều tra tài khoản · "+signal.rule());item.setSourceSeverity(signal.severity());item.setScore(0);item.setSeverity(IncidentSeverity.valueOf(signal.severity()));item.setClassification(IncidentClassification.INVESTIGATE);
             item.setClassificationReason("Server-observed correlation "+AuthInvestigationRules.VERSION+"; requires investigation, does not assert account compromise or model confidence.");item.setStatus(IncidentStatus.NEW);item.setConclusion(IncidentConclusion.UNREVIEWED);item.setFirstSeen(first);item.setLastSeen(current.at());item.setCreatedAt(now);item.setUpdatedAt(now);item.setDistinctRuleCount(1);item.setAlertCount(1);
+            IncidentDisplayCodes.assign(jdbc, item);
             incident=incidents.saveAndFlush(item).getId();
             jdbc.update("INSERT INTO siem_incident_history(id,incident_id,actor_user_id,action,detail,ngay_tao) VALUES (?,?,NULL,'AUTH_CORRELATION_CREATED',?,?)","auth-history-"+UUID.randomUUID(),incident,signal.rule()+" / "+AuthInvestigationRules.VERSION,now);
         }

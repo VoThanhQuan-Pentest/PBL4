@@ -187,6 +187,7 @@ public class SiemPreventionEventIngestionService {
         created.setLastSeen(event.occurredAt());
         created.setCreatedAt(now);
         created.setUpdatedAt(now);
+        IncidentDisplayCodes.assign(jdbc, created);
         incidents.saveAndFlush(created);
         SiemIncidentHistory detected = new SiemIncidentHistory();
         detected.setId("siem-history-" + UUID.randomUUID());

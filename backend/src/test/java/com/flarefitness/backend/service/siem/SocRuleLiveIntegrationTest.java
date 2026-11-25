@@ -469,6 +469,16 @@ class SocRuleLiveIntegrationTest extends ContainerizedIntegrationTest {
                             UUID.randomUUID().toString(),
                             "Native fixture release after verified ACK"),
                     auth);
+            // Feed the original native alerts again while enforcement remains armed.
+            for (int replay = 0; replay < 3; replay++) {
+                ingestion.ingest(alerts);
+                automation.tick();
+            }
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM soc_automation_decisions WHERE session_id=?",
+                    Integer.class, demo.get("id"))).isEqualTo(1);
+            assertThat(automation.decision(current.get("id").toString(), auth).get("state"))
+                    .isEqualTo("RELEASED");
             var active = automation.session(demo.get("id").toString(), auth);
             automation.stop(
                     demo.get("id").toString(),

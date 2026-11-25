@@ -37,6 +37,8 @@ class SiemAlertIngestionServiceTest {
         service = new SiemAlertIngestionService(
                 incidents, alerts, history, windows, checkpoints, new SiemClassificationEngine());
         org.springframework.test.util.ReflectionTestUtils.setField(service,"jdbc",jdbc);
+        org.mockito.Mockito.lenient().when(jdbc.queryForObject(
+                org.mockito.ArgumentMatchers.startsWith("SELECT last_number"), org.mockito.ArgumentMatchers.eq(Integer.class), any(java.time.LocalDate.class))).thenReturn(1);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"snapshots",snapshots);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"decoyLineage",org.mockito.Mockito.mock(SocDecoyLineage.class));
     }
@@ -62,6 +64,7 @@ class SiemAlertIngestionServiceTest {
         verify(incidents).save(captor.capture());
         SiemIncident incident = captor.getValue();
         assertThat(result.createdIncidents()).isEqualTo(1);
+        assertThat(incident.getDisplayCode()).matches("INC-[0-9]{6}-00001");
         assertThat(incident.getGroupingKey()).startsWith("group:").hasSize(70);
         assertThat(incident.getBucketStart().getMinute()).isEqualTo(15);
         assertThat(incident.getScore()).isEqualTo(65);

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Bảng điều khiển · Flare Operations</title>
+    <link rel="stylesheet" href="/assets/operations-console-v2.css">
+    <script defer src="/assets/operations-console-v2.js"></script>
+</head>
+<body data-initial-view="{{INITIAL_VIEW}}">
+    <aside>
+        <div class="brand"><span class="mark" aria-hidden="true">F</span><span>Flare Operations</span></div>
+        <nav aria-label="Quản lý vận hành">
+            <button type="button" data-view="OVERVIEW">Tổng quan</button>
+            <p>Bán hàng</p>
+            <button type="button" data-view="PRODUCTS">Sản phẩm</button>
+            <button type="button" data-view="CATEGORIES">Danh mục</button>
+            <button type="button" data-view="ORDERS">Đơn hàng</button>
+            <button type="button" data-view="RETURNS">Đổi trả</button>
+            <button type="button" data-view="PROMOTIONS">Ưu đãi</button>
+            <p>Người dùng</p>
+            <button type="button" data-view="CUSTOMERS">Khách hàng</button>
+            <button type="button" data-view="ACCOUNTS">Tài khoản</button>
+            <p>Dữ liệu nội bộ</p>
+            <button type="button" data-view="INTERNAL_EXPORT">Bản xuất dữ liệu</button>
+            <button type="button" data-view="ADMIN_BACKUP">Bản sao lưu</button>
+            <button type="button" data-view="SERVER_CONFIG">Cấu hình dịch vụ</button>
+            <button type="button" data-view="ACTIVITY">Nhật ký vận hành</button>
+        </nav>
+    </aside>
+    <main>
+        <header>
+            <h1 id="view-title">Kho dữ liệu</h1>
+            <button type="button" class="primary" id="add-record" hidden>Thêm bản ghi</button>
+        </header>
+        <section id="overview" aria-label="Tổng quan vận hành" hidden>
+            <div id="metrics" class="metrics"></div>
+            <div class="panel recent">
+                <h2>Hoạt động gần đây</h2>
+                <ul id="recent-activity"></ul>
+                <button type="button" id="open-activity">Xem nhật ký</button>
+            </div>
+        </section>
+        <section id="catalog-panel" class="panel" aria-labelledby="view-title" hidden>
+            <div class="toolbar">
+                <label>Tìm bản ghi
+                    <input id="record-search" type="search" maxlength="100" placeholder="Tìm theo mã hoặc nội dung" autocomplete="off">
+                </label>
+                <label id="status-label">Trạng thái
+                    <select id="status-filter"></select>
+                </label>
+                <button type="button" id="clear-filters">Xóa bộ lọc</button>
+            </div>
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="view-title">
+                <table>
+                    <thead><tr id="record-columns"></tr></thead>
+                    <tbody id="records"></tbody>
+                </table>
+            </div>
+            <p id="empty" hidden>Không tìm thấy bản ghi.</p>
+            <div class="table-footer">
+                <span id="record-count" aria-live="polite"></span>
+                <div class="pagination" aria-label="Phân trang">
+                    <button type="button" id="prev-page">Trước</button>
+                    <button type="button" id="next-page">Tiếp</button>
+                </div>
+            </div>
+        </section>
+        <p id="feedback" role="status"></p>
+    </main>
+    <dialog id="record-dialog" aria-labelledby="dialog-title">
+        <form id="record-form" method="dialog" autocomplete="off">
+            <h2 id="dialog-title">Chi tiết bản ghi</h2>
+            <p id="record-id"></p>
+            <div id="record-fields"></div>
+            <label>Trạng thái<select id="record-status"></select></label>
+            <div class="dialog-actions">
+                <button type="button" id="remove-record" class="danger" hidden>Xóa bản ghi</button>
+                <button type="button" id="cancel-edit">Đóng</button>
+                <button type="submit" class="primary">Lưu bản ghi</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

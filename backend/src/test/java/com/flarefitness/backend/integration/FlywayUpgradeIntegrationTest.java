@@ -55,7 +55,7 @@ class FlywayUpgradeIntegrationTest {
             Flyway latestFlyway = flyway(mysql, null);
             latestFlyway.migrate();
 
-            assertThat(latestFlyway.info().current().getVersion().getVersion()).isEqualTo("53");
+            assertThat(latestFlyway.info().current().getVersion().getVersion()).isEqualTo("54");
             try (Connection connection = connection(mysql)) {
                 try (var statement = connection.createStatement()) {
                     statement.executeUpdate("INSERT INTO tbl_khach_hang (id,ten_khach,sdt) VALUES "
@@ -136,6 +136,9 @@ class FlywayUpgradeIntegrationTest {
                         .isZero();
                 String bridgeId = readString(connection,
                         "SELECT incident_id FROM siem_containment_actions WHERE id='v43-containment'");
+                assertThat(readString(connection, "SELECT display_code FROM siem_incidents WHERE id='" + bridgeId + "'"))
+                        .matches("INC-[0-9]{6}-[0-9]{5}");
+                assertThat(readCount(connection, "SELECT COUNT(*) FROM siem_incidents WHERE display_code IS NULL")).isZero();
                 assertThat(bridgeId).startsWith("sc-");
                 assertThat(readCount(connection,
                         "SELECT COUNT(*) FROM siem_incidents WHERE id='" + bridgeId

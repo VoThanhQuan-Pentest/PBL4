@@ -103,6 +103,7 @@ public class SiemAlertIngestionService {
                 throw new IllegalStateException("Incident ID must be assigned before alert reference");
             }
             if (existingIncident.isEmpty()) {
+                IncidentDisplayCodes.assign(jdbc, incident);
                 incidentRepository.saveAndFlush(incident);
                 created++;
             }

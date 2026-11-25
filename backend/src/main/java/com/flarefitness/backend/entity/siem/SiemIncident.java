@@ -26,6 +26,12 @@ public class SiemIncident extends BaseEntity {
     @Column(name = "id", nullable = false, length = 64)
     private String id;
 
+    @Column(name = "display_code", length = 16, updatable = false)
+    private String displayCode;
+
+    public String getDisplayCode() { return displayCode; }
+    public void setDisplayCode(String displayCode) { this.displayCode = displayCode; }
+
     @Column(name = "grouping_key", nullable = false, unique = true, length = 255)
     private String groupingKey;
 

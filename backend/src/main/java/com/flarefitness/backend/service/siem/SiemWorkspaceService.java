@@ -275,6 +275,7 @@ public class SiemWorkspaceService {
         incident.setMissingData(false);incident.setStatus(IncidentStatus.NEW);incident.setConclusion(IncidentConclusion.UNREVIEWED);
         incident.setFirstSeen(times.getFirst());incident.setLastSeen(times.getLast());incident.setBucketStart(times.getFirst().truncatedTo(ChronoUnit.HOURS));
         incident.setAlertCount(0);incident.setDistinctRuleCount(0);incident.setCreatedAt(now);incident.setUpdatedAt(now);
+        IncidentDisplayCodes.assign(jdbc, incident);
         incidents.saveAndFlush(incident);
         for(JsonNode hit:hits) jdbc.update("INSERT IGNORE INTO siem_evidence_refs (incident_id,elastic_index,elastic_id,trace_id,created_at) VALUES (?,?,?,?,?)",
                 incident.getId(),hit.path("_index").asText(),hit.path("_id").asText(),hit.path("_source").path("trace").path("id").asText(null),now);

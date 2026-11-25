@@ -25,7 +25,11 @@ if docker run --rm -e 'NGINX_TRUSTED_PROXY_CIDR=0.0.0.0/0' "$IMAGE" nginx -t >/d
   exit 1
 fi
 docker network create "$NETWORK" >/dev/null
-docker run -d --rm --name "$MOCK_APP" --network "$NETWORK" --network-alias app nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 >/dev/null
+# Configure the mock before starting its listener to avoid racing PID creation.
+docker run -d --rm --name "$MOCK_APP" --network "$NETWORK" --network-alias app --entrypoint sh     nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 -ec '
+    sed -i -e "/listen /s/80;/8080;/" /etc/nginx/conf.d/default.conf
+    exec /docker-entrypoint.sh nginx -g "daemon off;"
+  ' >/dev/null
 docker run -d --rm --name "$WEB" --network "$NETWORK" -p 127.0.0.1::80 "$IMAGE" >/dev/null
 TRUSTED_PROXY_CIDR=$(docker network inspect "$NETWORK" --format '{{(index .IPAM.Config 0).Subnet}}')
 docker run -d --rm --name "$TRUSTED_WEB" --network "$NETWORK" --network-alias trusted-web \
@@ -94,6 +98,44 @@ assert_security_headers "$index_response" /index.html
 assert_security_headers "$asset_response" /assets/svg/twitter.svg
 assert_security_headers "$api_response" /api/health
 assert_security_headers "$spoof_response" HTTPS-redirect
+
+# The storefront lives at /. Unknown paths must not render its product view.
+for path in /missing-storefront-page /users/extra; do
+  missing_response=$(headers -H 'Host: localhost' "${BASE_URL}${path}")
+  if ! printf '%s\n' "$missing_response" | grep -q '^HTTP/.* 404'; then
+    printf 'Expected HTTP 404 for %s\n' "$path" >&2
+    exit 1
+  fi
+  assert_security_headers "$missing_response" "$path"
+done
+
+# Check each alias reaches its canonical backend route without a redirect.
+for route in \
+  /users:/api/demo/decoy-internal-export \
+  /internal/export:/api/demo/decoy-internal-export \
+  /var:/api/demo/decoy-admin-backup \
+  /backup:/api/demo/decoy-admin-backup \
+  /etc/passwd:/api/demo/decoy-server-config \
+  /server-config:/api/demo/decoy-server-config; do
+  alias_path=${route%%:*}
+  backend_path=${route#*:}
+  status=$(curl --silent --show-error --max-time 5 --output /dev/null \
+    --write-out '%{http_code}' "${BASE_URL}${alias_path}?alias-smoke=${alias_path}")
+  if [ "$status" != 404 ]; then
+    printf 'Expected HTTP 404 for alias %s, got %s\n' "$alias_path" "$status" >&2
+    exit 1
+  fi
+  if ! docker logs "$MOCK_APP" 2>&1 | grep -Fq "GET ${backend_path}?alias-smoke=${alias_path} HTTP/"; then
+    printf 'The alias %s did not reach %s\n' "$alias_path" "$backend_path" >&2
+    exit 1
+  fi
+done
+
+returned_home=$(curl --fail --silent --show-error -H 'Host: localhost' "${BASE_URL}/")
+if ! printf '%s\n' "$returned_home" | grep -qi '<title>.*Flare Fitness'; then
+  printf '%s\n' 'The storefront did not load after visiting unknown paths' >&2
+  exit 1
+fi
 
 if ! printf '%s\n' "$spoof_response" | grep -q '^HTTP/.* 301'; then
   printf 'An untrusted X-Forwarded-Proto header bypassed the HTTPS redirect\n' >&2

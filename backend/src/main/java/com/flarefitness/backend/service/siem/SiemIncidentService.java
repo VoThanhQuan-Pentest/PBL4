@@ -200,7 +200,8 @@ public class SiemIncidentService {
                 predicates.add(builder.or(
                         builder.like(builder.lower(root.get("title")), term),
                         builder.like(builder.lower(root.get("sourceIp")), term),
-                        builder.like(builder.lower(root.get("ruleId")), term)));
+                        builder.like(builder.lower(root.get("ruleId")), term),
+                        builder.like(builder.lower(root.get("displayCode")), term)));
             }
             if (!Long.class.equals(criteriaQuery.getResultType()) && !long.class.equals(criteriaQuery.getResultType())) {
                 if (effectiveSort == SiemDtos.IncidentSort.COMPLETED) {
@@ -545,7 +546,7 @@ public class SiemIncidentService {
                 value.getAssigneeUserId(), Boolean.TRUE.equals(value.getManualInvestigateOverride()),
                 value.getAlertCount(), value.getDistinctRuleCount(), value.getFirstSeen(), value.getLastSeen(),
                 value.getUpdatedAt(), value.getVersion(), value.getOrigin(),
-                value.getTargetUserId(), value.getNature());
+                value.getTargetUserId(), value.getNature(), null, null, value.getDisplayCode());
     }
 
     private SiemDtos.Note toNote(SiemIncidentNote value) {

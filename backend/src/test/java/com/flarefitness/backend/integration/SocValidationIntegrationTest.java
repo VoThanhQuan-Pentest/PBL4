@@ -191,9 +191,12 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
                 Integer.class, run.id())).isZero();
         http.perform(
                         get("/api/demo/decoy-server-config")
+                                .accept(org.springframework.http.MediaType.TEXT_HTML)
                                 .header("Authorization", "Bearer " + a1)
                                 .header("X-Flare-Validation-Challenge", trigger.nonce()))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentTypeCompatibleWith(org.springframework.http.MediaType.TEXT_HTML));
         String event =
                 jdbc.queryForObject(
                         "SELECT source_event_id FROM soc_validation_observations WHERE run_id=? AND"
@@ -207,6 +210,7 @@ class SocValidationIntegrationTest extends ContainerizedIntegrationTest {
         run = validation.get(run.id(), operator);
         assertThat(run.incidentId()).isNotNull();
         var incident = workflow.incidentProjection(run.incidentId());
+        assertThat(incident.displayCode()).matches("INC-[0-9]{6}-[0-9]{5}");
         workflow.transitionIncident(
                 incident.id(),
                 new SiemDtos.TransitionIncident(

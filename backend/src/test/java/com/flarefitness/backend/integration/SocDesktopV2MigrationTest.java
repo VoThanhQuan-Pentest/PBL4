@@ -64,7 +64,8 @@ class SocDesktopV2MigrationTest {
             String url = db.getJdbcUrl().replace("/source44", "/restored44");
             var upgrade = Flyway.configure().dataSource(url, "root", db.getPassword()).load();
             assertThat(upgrade.info().current().getVersion().toString()).isEqualTo("44");
-            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(8);
+            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(10);
+            assertThat(upgrade.info().current().getVersion().toString()).isEqualTo("54");
             upgrade.validate();
             assertThat(upgrade.migrate().migrationsExecuted).isZero();
             try (var c = DriverManager.getConnection(url, "root", db.getPassword());
