@@ -8,6 +8,7 @@ import {
     orderBelongsToUserId
 } from '../core/order-identity.js';
 import {
+    clearPrivateCache,
     getCacheStorage,
     purgeLegacySensitiveLocalStorage,
     readCacheValue,
@@ -651,6 +652,11 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentDetailImageIndex = 0;
     let currentReviewOrderId = '';
     let currentCheckoutAddressId = '';
+    let addressFormEpoch = 0;
+    let addressFormInstance = 0;
+    const privateSyncGenerations = new Map();
+    const privateSyncLoadedKeys = new Set();
+    let recentSearchSave = Promise.resolve();
     let administrativeUnitsCache = [];
     let administrativeUnitsPromise = null;
     let productRenderToken = 0;
@@ -1336,6 +1342,7 @@ document.addEventListener('DOMContentLoaded', () => {
         addressWardSelect?.addEventListener('change', () => {
             addressFormError?.classList.add('hidden');
         });
+        addressForm.addEventListener('input', () => { addressFormEpoch += 1; });
         addressForm.addEventListener('submit', event => {
             event.preventDefault();
             saveAddressFromForm();
@@ -4894,27 +4901,60 @@ document.addEventListener('DOMContentLoaded', () => {
         scheduleSyncStatePush('me', key, value, options);
     }
 
+    async function savePrivateUserState(key, value) {
+        if (!currentUser || canAccessWorkspace()) throw createStaleAuthContextError();
+        if (!privateSyncLoadedKeys.has(key)) throw new Error('Cần tải dữ liệu từ máy chủ trước khi lưu.');
+        const context = captureAuthContext();
+        const timerKey = `me:${key}`;
+        if (syncWritePendingKeys.has(timerKey)) {
+            throw new Error('Đang lưu thay đổi trước đó. Vui lòng chờ rồi thử lại.');
+        }
+        const version = (syncWriteVersions.get(timerKey) || 0) + 1;
+        privateSyncGenerations.set(key, (privateSyncGenerations.get(key) || 0) + 1);
+        syncWriteVersions.set(timerKey, version);
+        syncWritePendingKeys.add(timerKey);
+        try {
+            await apiRequest(`/sync/me/${key}`, { method: 'PUT', body: { payload: JSON.stringify(value) } });
+            assertAuthContextCurrent(context);
+            return context;
+        } finally {
+            if (isAuthContextCurrent(context) && syncWriteVersions.get(timerKey) === version) {
+                syncWritePendingKeys.delete(timerKey);
+                syncWriteVersions.delete(timerKey);
+            }
+        }
+    }
+
     async function syncScopedArrayFromApi(syncKey, storageKey, fallback = []) {
         if (!currentUser || canAccessWorkspace() || !storageKey) {
             return false;
         }
         const requestAuthContext = captureAuthContext();
+        const privateGeneration = privateSyncGenerations.get(syncKey) || 0;
         if (syncWritePendingKeys.has(`me:${syncKey}`) || syncWriteTimers.has(`me:${syncKey}`)) {
             return false;
         }
 
         try {
             const response = await apiRequest(`/sync/me/${syncKey}`);
-            if (!isAuthContextCurrent(requestAuthContext)) {
+            if (!isAuthContextCurrent(requestAuthContext)
+                    || syncWritePendingKeys.has(`me:${syncKey}`)
+                    || privateGeneration !== (privateSyncGenerations.get(syncKey) || 0)) {
                 return false;
             }
             const remoteValue = parseSyncPayload(response, null);
             if (Array.isArray(remoteValue)) {
+                privateSyncLoadedKeys.add(syncKey);
                 if (remoteValue.length) {
                     writeStorage(storageKey, remoteValue);
                 } else {
                     removeStorage(storageKey);
                 }
+                return true;
+            }
+            if (['address-book', 'search-history'].includes(syncKey) && response?.payload === null) {
+                privateSyncLoadedKeys.add(syncKey);
+                removeStorage(storageKey);
                 return true;
             }
 
@@ -4929,6 +4969,16 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         return false;
+    }
+
+    async function ensurePrivateUserStateLoaded(key, storageKey) {
+        const context = captureAuthContext();
+        if (!privateSyncLoadedKeys.has(key)) {
+            await syncScopedArrayFromApi(key, storageKey, []);
+        }
+        assertAuthContextCurrent(context);
+        if (!privateSyncLoadedKeys.has(key)) throw new Error('Không thể tải dữ liệu hiện có. Vui lòng thử lại.');
+        return context;
     }
 
     function applyVoucherAssignmentSyncResponse(accountKey, response) {
@@ -5597,10 +5647,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return Array.isArray(addresses) ? addresses : [];
     }
 
-    function saveAddressBook(addresses) {
+    async function saveAddressBook(addresses) {
         const storageKey = getCurrentAddressBookStorageKey();
         if (!storageKey) {
-            return;
+            throw createStaleAuthContextError();
         }
 
         const normalizedAddresses = (Array.isArray(addresses) ? addresses : [])
@@ -5631,8 +5681,10 @@ document.addEventListener('DOMContentLoaded', () => {
             normalizedAddresses[0].isDefault = true;
         }
 
+        const context = await savePrivateUserState('address-book', normalizedAddresses);
+        assertAuthContextCurrent(context);
         writeStorage(storageKey, normalizedAddresses);
-        pushCurrentUserSyncState('address-book', normalizedAddresses, { delay: 0 });
+        return context;
     }
 
     function getDefaultAddress() {
@@ -7170,6 +7222,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function openAddressForm(addressId = '') {
+        addressFormEpoch += 1;
+        addressFormInstance += 1;
         if (!hasAuthenticatedSession() || canAccessWorkspace()) {
             return;
         }
@@ -7199,13 +7253,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function closeAddressForm() {
+        addressFormEpoch += 1;
+        addressFormInstance += 1;
         addressForm.reset();
         addressFormError.classList.add('hidden');
         addressForm.classList.add('hidden');
         document.getElementById('address-id').value = '';
     }
 
-    function saveAddressFromForm() {
+    async function saveAddressFromForm() {
         if (!ensureCustomerAccess('Hãy đăng nhập để quản lý sổ địa chỉ.')) {
             return;
         }
@@ -7242,6 +7298,18 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        const epoch = addressFormEpoch;
+        const instance = addressFormInstance;
+        try {
+            const context = await ensurePrivateUserStateLoaded('address-book', getCurrentAddressBookStorageKey());
+            assertAuthContextCurrent(context);
+        } catch (error) {
+            if (!isStaleAuthContextError(error) && addressFormEpoch === epoch) {
+                addressFormError.textContent = 'Không thể tải sổ địa chỉ hiện có. Hãy kiểm tra kết nối rồi thử lại.';
+                addressFormError.classList.remove('hidden');
+            }
+            return;
+        }
         const addresses = getAddressBook();
         const nextAddresses = addresses.filter(address => address.id !== nextAddress.id);
 
@@ -7252,12 +7320,29 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         nextAddresses.unshift(nextAddress);
-        saveAddressBook(nextAddresses);
-        renderAddressBookView();
-        closeAddressForm();
+        try {
+            const context = await saveAddressBook(nextAddresses);
+            assertAuthContextCurrent(context);
+            if (addressFormInstance === instance && !addressId && !document.getElementById('address-id').value) {
+                document.getElementById('address-id').value = nextAddress.id;
+            }
+            renderAddressBookView();
+            if (addressFormEpoch === epoch) closeAddressForm();
+        } catch (error) {
+            if (!isStaleAuthContextError(error) && addressFormEpoch === epoch) {
+                addressFormError.textContent = 'Không thể xác nhận lưu địa chỉ. Hãy kiểm tra kết nối rồi thử lại.';
+                addressFormError.classList.remove('hidden');
+            }
+        }
     }
 
-    function removeAddress(addressId) {
+    async function removeAddress(addressId) {
+        try {
+            assertAuthContextCurrent(await ensurePrivateUserStateLoaded('address-book', getCurrentAddressBookStorageKey()));
+        } catch (error) {
+            if (!isStaleAuthContextError(error)) showCenteredMessage('Không thể tải sổ địa chỉ. Vui lòng thử lại.', 'error');
+            return;
+        }
         const addresses = getAddressBook();
         const targetAddress = addresses.find(address => address.id === addressId);
         if (!targetAddress) {
@@ -7272,11 +7357,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (targetAddress.isDefault && nextAddresses.length) {
             nextAddresses[0].isDefault = true;
         }
-        if (String(currentCheckoutAddressId || '') === String(addressId)) {
-            currentCheckoutAddressId = '';
+        try {
+            const context = await saveAddressBook(nextAddresses);
+            assertAuthContextCurrent(context);
+        } catch (error) {
+            if (!isStaleAuthContextError(error)) showCenteredMessage('Không thể xác nhận xóa địa chỉ. Vui lòng thử lại.', 'error');
+            return;
         }
-
-        saveAddressBook(nextAddresses);
+        if (String(currentCheckoutAddressId || '') === String(addressId)) currentCheckoutAddressId = '';
         renderAddressBookView();
         if (currentView === 'checkout') {
             renderCheckoutView();
@@ -7286,12 +7374,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function setDefaultAddress(addressId) {
+    async function setDefaultAddress(addressId) {
+        try {
+            assertAuthContextCurrent(await ensurePrivateUserStateLoaded('address-book', getCurrentAddressBookStorageKey()));
+        } catch (error) {
+            if (!isStaleAuthContextError(error)) showCenteredMessage('Không thể tải sổ địa chỉ. Vui lòng thử lại.', 'error');
+            return;
+        }
         const addresses = getAddressBook().map(address => ({
             ...address,
             isDefault: address.id === addressId
         }));
-        saveAddressBook(addresses);
+        try {
+            const context = await saveAddressBook(addresses);
+            assertAuthContextCurrent(context);
+        } catch (error) {
+            if (!isStaleAuthContextError(error)) showCenteredMessage('Không thể xác nhận lưu địa chỉ mặc định. Vui lòng thử lại.', 'error');
+            return;
+        }
         renderAddressBookView();
     }
 
@@ -11926,10 +12026,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     function purgeRoleScopedClientState() {
+        clearPrivateCache(window);
+        purgeLegacySensitiveLocalStorage(window);
         syncWriteTimers.forEach(timerId => window.clearTimeout(timerId));
         syncWriteTimers.clear();
         syncWritePendingKeys.clear();
         syncWriteVersions.clear();
+        privateSyncGenerations.clear();
+        privateSyncLoadedKeys.clear();
+        recentSearchSave = Promise.resolve();
         workspaceTextRenderTimers.forEach(timerId => window.clearTimeout(timerId));
         workspaceTextRenderTimers.clear();
 
@@ -11979,7 +12084,9 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (error) {
                 return;
             }
-            removableKeys.forEach(key => removeStorage(key));
+            removableKeys.forEach(key => {
+                try { storage.removeItem(key); } catch { /* Storage access may be denied. */ }
+            });
         });
         analyticsSessionId = ensureAnalyticsSessionId();
         trackedPageContext = {
@@ -16745,7 +16852,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .slice(0, 10);
     }
 
-    function saveRecentSearches(queries) {
+    async function saveRecentSearches(queries) {
         const storageKey = getSearchHistoryStorageKey();
         if (!storageKey) {
             return;
@@ -16765,20 +16872,26 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         const nextQueries = normalizedQueries.slice(0, 10);
+        const context = await savePrivateUserState('search-history', nextQueries);
+        assertAuthContextCurrent(context);
         writeStorage(storageKey, nextQueries);
-        pushCurrentUserSyncState('search-history', nextQueries);
     }
 
-    function rememberSearchQuery(query) {
+    async function rememberSearchQuery(query) {
         const trimmedQuery = String(query || '').trim();
         if (!trimmedQuery) {
             return;
         }
 
-        saveRecentSearches([
-            trimmedQuery,
-            ...getRecentSearches()
-        ]);
+        const context = captureAuthContext();
+        const save = recentSearchSave.catch(() => {}).then(async () => {
+            assertAuthContextCurrent(context);
+            await ensurePrivateUserStateLoaded('search-history', getSearchHistoryStorageKey());
+            assertAuthContextCurrent(context);
+            await saveRecentSearches([trimmedQuery, ...getRecentSearches()]);
+        });
+        recentSearchSave = save;
+        await save;
     }
 
     function renderRecentSearchSuggestions() {
@@ -16820,7 +16933,9 @@ document.addEventListener('DOMContentLoaded', () => {
         closeSearchSuggestions();
         closeMegaMenu();
         if (currentQuery) {
-            rememberSearchQuery(currentQuery);
+            void rememberSearchQuery(currentQuery).catch(() => {
+                console.warn('Không thể lưu lịch sử tìm kiếm trên máy chủ.');
+            });
             trackBehaviorEvent({
                 eventType: 'PRODUCT_SEARCH',
                 pageType: 'SEARCH_RESULTS',

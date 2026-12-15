@@ -70,17 +70,11 @@ test('public reviews render without requesting or caching legacy metadata', asyn
   await page.locator('.product-card').first().click();
   await expect(page.locator('.product-reviewer')).toHaveText('Khách kiểm thử');
 
-  const cachedReviews = await page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem('pbl3_managed_reviews') || '[]')
-  );
-  expect(cachedReviews).toEqual([
-    expect.objectContaining({
-      id: 'public-review-e2e',
-      status: 'Hiển thị'
-    })
-  ]);
-  expect(cachedReviews[0]).not.toHaveProperty('orderId');
-  expect(cachedReviews[0]).not.toHaveProperty('userId');
+  const persisted = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
+  expect(persisted).not.toContain('pbl3_managed_reviews');
+  expect(persisted).not.toContain('other-customers-order');
+  expect(persisted).not.toContain('other-customer');
+  expect(await page.locator('body').innerHTML()).not.toContain('other-customers-order');
   expect(legacySyncRequests).toEqual([]);
 });
 

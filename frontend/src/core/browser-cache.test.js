@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getCacheStorage,
+  clearPrivateCache,
   isPrivateCacheKey,
   purgeLegacySensitiveLocalStorage,
   readCacheValue,
@@ -83,18 +84,56 @@ describe('browser cache boundary', () => {
     }
 
     expect(isPrivateCacheKey('pbl3_cart_user-1')).toBe(false);
-    expect(isPrivateCacheKey('pbl3_recommendation_cache_v1')).toBe(false);
+    expect(isPrivateCacheKey('pbl3_recommendation_cache_v1')).toBe(true);
   });
 
-  it('routes private JSON caches to sessionStorage and public UI caches to localStorage', () => {
+  it('keeps private JSON only in page memory and public product caches in localStorage', () => {
     const storages = createStorages();
     writeJsonCache('pbl3_support_threads', [{ text: 'private' }], storages);
     writeJsonCache('pbl3_cart_user-1', [{ productId: 'product-1' }], storages);
 
     expect(readJsonCache('pbl3_support_threads', [], storages)).toEqual([{ text: 'private' }]);
     expect(storages.localStorage.getItem('pbl3_support_threads')).toBeNull();
-    expect(storages.sessionStorage.getItem('pbl3_support_threads')).not.toBeNull();
+    expect(storages.sessionStorage.getItem('pbl3_support_threads')).toBeNull();
     expect(getCacheStorage('pbl3_cart_user-1', storages)).toBe(storages.localStorage);
+  });
+
+  it('isolates pages, supports enumeration and clears captured private handles on account changes', () => {
+    const first = createStorages();
+    const nextPage = { ...first };
+    writeJsonCache('pbl3_address_book_a', [{ recipient: 'owned private' }], first);
+    writeJsonCache('pbl3_recommendation_cache_v1', { account: 'owned' }, first);
+    const handle = getCacheStorage('pbl3_address_book_scan', first);
+    expect(handle.length).toBe(2);
+    expect(handle.key(0)).toBe('pbl3_address_book_a');
+    expect(handle.key(-1)).toBeNull();
+    expect(readJsonCache('pbl3_address_book_a', [], nextPage)).toEqual([]);
+    clearPrivateCache(first);
+    expect(handle.length).toBe(0);
+    expect(readJsonCache('pbl3_address_book_a', [], first)).toEqual([]);
+    expect(first.localStorage.length).toBe(0);
+    expect(first.sessionStorage.length).toBe(0);
+    clearPrivateCache({});
+  });
+
+  it('purges known legacy private values from both stores without reading or importing them', () => {
+    const storages = createStorages();
+    for (const storage of [storages.localStorage, storages.sessionStorage]) {
+      storage.setItem('pbl3_address_book_a', 'private');
+      storage.setItem('pbl3_recommendation_cache_v1', 'linked private');
+      storage.setItem('pbl3_cart_a', 'public product ids');
+    }
+    expect(purgeLegacySensitiveLocalStorage(storages)).toHaveLength(4);
+    for (const storage of [storages.localStorage, storages.sessionStorage]) {
+      expect(storage.getItem('pbl3_address_book_a')).toBeNull();
+      expect(storage.getItem('pbl3_recommendation_cache_v1')).toBeNull();
+      expect(storage.getItem('pbl3_cart_a')).toBe('public product ids');
+    }
+    expect(readJsonCache('pbl3_address_book_a', [], storages)).toEqual([]);
+    const denied = { get localStorage() { throw new Error('denied'); }, get sessionStorage() { throw new Error('denied'); } };
+    expect(purgeLegacySensitiveLocalStorage(denied)).toEqual([]);
+    expect(writeJsonCache('pbl3_support_threads', ['owned'], denied)).toBe(true);
+    expect(readJsonCache('pbl3_support_threads', [], denied)).toEqual(['owned']);
   });
 
   it('purges legacy token, identity and private records instead of migrating them', () => {

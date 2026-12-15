@@ -4,7 +4,7 @@
  * `localStorage` is deliberately reserved for non-sensitive presentation data
  * (for example a cart's product identifiers or UI preferences).  Identity,
  * addresses, orders, support conversations, entitlements and behavioural
- * events are kept only for the current tab in sessionStorage.  None of these
+ * events are kept only in page memory. Reloads rehydrate from the API. None of these
  * caches are an authority; the API remains the source of truth.
  */
 
@@ -21,7 +21,8 @@ const PRIVATE_EXACT_KEYS = new Set([
   'pbl3_support_threads',
   'pbl3_voucher_assignments',
   'pbl3_voucher_assignments_version',
-  'pbl3_workspace_orders'
+  'pbl3_workspace_orders',
+  'pbl3_recommendation_cache_v1'
 ]);
 
 const PRIVATE_PREFIXES = [
@@ -39,7 +40,27 @@ export function isPrivateCacheKey(key) {
 }
 
 export function getCacheStorage(key, storages = globalThis) {
-  return isPrivateCacheKey(key) ? storages.sessionStorage : storages.localStorage;
+  if (!isPrivateCacheKey(key)) return storages.localStorage;
+  if (!privateStores.has(storages)) privateStores.set(storages, memoryStorage());
+  return privateStores.get(storages);
+}
+
+const privateStores = new WeakMap();
+
+function memoryStorage() {
+  const values = new Map();
+  return {
+    get length() { return values.size; },
+    key(index) { return Array.from(values.keys())[index] ?? null; },
+    getItem(key) { return values.get(String(key)) ?? null; },
+    setItem(key, value) { values.set(String(key), String(value)); },
+    removeItem(key) { values.delete(String(key)); },
+    clear() { values.clear(); }
+  };
+}
+
+export function clearPrivateCache(storages = globalThis) {
+  privateStores.get(storages)?.clear();
 }
 
 export function readCacheValue(key, fallback = null, storages = globalThis) {
@@ -91,26 +112,25 @@ export function removeCacheValue(key, storages = globalThis) {
 }
 
 /**
- * Removes legacy sensitive values that older frontend releases put in
- * localStorage.  We intentionally do not migrate these values: an old local
+ * Removes known legacy sensitive values from both browser stores.
+ * We intentionally do not migrate these values: an old local
  * value must never be trusted as an account, order, entitlement or message.
  */
 export function purgeLegacySensitiveLocalStorage(storages = globalThis) {
-  const local = storages.localStorage;
-  if (!local) {
-    return [];
-  }
-
   const removed = [];
-  for (let index = local.length - 1; index >= 0; index -= 1) {
-    const key = local.key(index);
-    if (!key) {
-      continue;
-    }
-
-    if (key === 'pbl3_token' || key === 'pbl3_user' || isPrivateCacheKey(key)) {
-      local.removeItem(key);
-      removed.push(key);
+  for (const name of ['localStorage', 'sessionStorage']) {
+    try {
+      const storage = storages[name];
+      if (!storage) continue;
+      for (let index = storage.length - 1; index >= 0; index -= 1) {
+        const key = storage.key(index);
+        if (key && (key === 'pbl3_token' || key === 'pbl3_user' || isPrivateCacheKey(key))) {
+          storage.removeItem(key);
+          removed.push(key);
+        }
+      }
+    } catch {
+      // Denied browser storage must not prevent memory-only operation.
     }
   }
   return removed;

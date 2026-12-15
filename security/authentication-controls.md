@@ -151,3 +151,16 @@ giữ OTP/rate limit, chỉ cho hold có phạm vi tài khoản/phiên/thao tác
 600 giây khi đủ các gate đã công bố. COLD/thiếu coverage/lỗi worker không tạo
 hold mới từ ML. Giải phóng hold không tắt OTP. Các bằng chứng vận hành và
 model vẫn phải đánh giá riêng; tài liệu này không yêu cầu chạy model hoặc rollout.
+
+## Cache riêng tư của storefront
+
+Sổ địa chỉ, đơn hàng, hội thoại, dữ liệu tài khoản và đề xuất gắn với tài khoản/
+phiên chỉ giữ trong RAM của trang; đổi tài khoản xóa cache này. Tải lại trang
+cần lấy dữ liệu từ API, không khôi phục bản riêng tư khi mất mạng. Dữ liệu
+riêng tư cũ trong hai browser store được loại bỏ theo tên khóa đã biết, không
+nhập lại làm dữ liệu tin cậy. Giỏ hàng chỉ chứa định danh sản phẩm và tùy chọn
+giao diện không nhạy cảm vẫn có thể lưu cục bộ.
+
+Lưu/xóa/chọn địa chỉ mặc định chỉ cập nhật giao diện sau xác nhận từ server;
+khi không xác nhận được, giữ nội dung nhập để thử lại. Lịch sử tìm kiếm cũng
+chỉ cập nhật cache sau xác nhận; lỗi lưu lịch sử không chặn xem kết quả tìm kiếm.
