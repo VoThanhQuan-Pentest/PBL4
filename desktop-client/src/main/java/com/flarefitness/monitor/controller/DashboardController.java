@@ -7,6 +7,7 @@ import com.flarefitness.monitor.ui.OverviewPane;
 import com.flarefitness.monitor.ui.EvidenceBrowserPane;
 import com.flarefitness.monitor.ui.InvestigationTimelinePane;
 import com.flarefitness.monitor.ui.IncidentPresentation;
+import com.flarefitness.monitor.ui.SocIcon;
 import com.flarefitness.monitor.ui.AuthShadowAssessmentsPane;
 import javafx.stage.Stage;
 import javafx.scene.Scene;
@@ -28,14 +29,15 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
 import javafx.geometry.Pos;
+import javafx.geometry.VPos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Alert;
@@ -46,6 +48,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SplitPane;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
@@ -54,18 +57,28 @@ import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.TitledPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 
 public class DashboardController {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("dd/MM HH:mm:ss");
+    private static final PseudoClass CURRENT_NAV = PseudoClass.getPseudoClass("current");
     @FXML private VBox contentHost;
+    @FXML private VBox navigation;
     @FXML private Label pageTitle;
     @FXML private Label userLabel;
+    @FXML private Label roleLabel;
     @FXML private Label connectionLabel;
     @FXML private Label refreshedLabel;
+    @FXML private StackPane brandIcon;
+    @FXML private StackPane profileIcon;
+    @FXML private Button refreshButton;
+    @FXML private Button logoutButton;
     private SiemApiClient api;
     private SiemModels.User signedInUser;
-    private ScheduledExecutorService refreshExecutor;
+    private Timeline refreshTimer;
     private boolean signingOut;
     private String currentView = "overview";
     private SiemModels.UebaTrainingJob lastTrainingJob;
@@ -77,6 +90,7 @@ public class DashboardController {
 
     private OverviewPane overviewPane;
     private CompletableFuture<?> overviewRequest;
+    private int overviewRequestedHours;
     private long overviewGeneration;
     private LocalDateTime overviewFrom;
     private LocalDateTime overviewTo;
@@ -86,6 +100,7 @@ public class DashboardController {
     private long accountDetailGeneration;
 
     private TextField incidentSearch;
+    private String appliedIncidentSearch = "";
     private ComboBox<FilterOption> severityFilter;
     private ComboBox<FilterOption> statusFilter;
     private ComboBox<FilterOption> classificationFilter;
@@ -95,12 +110,17 @@ public class DashboardController {
     private CheckBox mineFilter;
     private TableView<SiemModels.Incident> incidentTable;
     private VBox incidentDetail;
+    private VBox incidentBody;
+    private Label incidentDetailFeedback;
+    private Button incidentRefreshButton;
     private Stage incidentStage;
     private String openIncidentId;
     private long detailGeneration;
     private InvestigationTimelinePane detailTimeline;
     private AuthShadowAssessmentsPane authShadowPane;
     private TextArea draftNote;
+    private TextArea incidentActionReason;
+    private ComboBox<String> incidentConclusion;
     private Label draftError;
     private boolean noteSaving;
     private EvidenceBrowserPane detailEvidence;
@@ -122,34 +142,60 @@ public class DashboardController {
     private boolean configuringFilters;
     private long headerGeneration;
     private CompletableFuture<?> headerRequest;
+    private CompletableFuture<?> historyRequest;
+    private TableView<SiemModels.History> historyRows;
+    private Label historyFeedback;
+
+    @FXML private void initialize() {
+        brandIcon.getChildren().add(SocIcon.SHIELD.tile(38, 22, "tile-mint"));
+        profileIcon.getChildren().add(SocIcon.USER.tile(31, 16, "tile-neutral"));
+        refreshButton.setGraphic(SocIcon.REFRESH.glyph(14));
+        logoutButton.setGraphic(SocIcon.EXIT.glyph(14));
+        Region connectionDot = new Region();
+        connectionDot.getStyleClass().add("connection-dot");
+        connectionLabel.setGraphic(connectionDot);
+
+        Map<String, SocIcon> icons = Map.of("overview", SocIcon.OVERVIEW, "alerts", SocIcon.QUEUE,
+                "ip-blocks", SocIcon.BLOCK, "history", SocIcon.HISTORY, "geo-intelligence", SocIcon.GEO);
+        for (Node item : navigation.getChildren()) {
+            if (item instanceof Button button && icons.containsKey(button.getId())) {
+                button.setGraphic(icons.get(button.getId()).glyph(16));
+            }
+        }
+    }
 
     public void initializeSession(SiemApiClient api, SiemModels.User user) {
         this.api = api;
         this.signedInUser = user;
-        userLabel.setText(user.hoTen() + "  ·  " + user.role());
+        userLabel.setText(user.hoTen() == null || user.hoTen().isBlank() ? user.username() : user.hoTen());
+        userLabel.setTooltip(new javafx.scene.control.Tooltip(userLabel.getText()));
+        roleLabel.setText(user.role());
         api.setOnSessionExpired(() -> Platform.runLater(() -> {
             if(signingOut)return;dispose();
             try {FlareSecurityApp.showLogin();}catch(Exception e){throw new IllegalStateException(e);}
         }));
         if(defaultQueueTier()==null) showOverview();else showAlerts();
         refreshHeaderHealth();
-        refreshExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "flare-siem-refresh");
-            thread.setDaemon(true);
-            return thread;
-        });
-        refreshExecutor.scheduleWithFixedDelay(
-                () -> Platform.runLater(this::refreshCurrentView), 15, 15, TimeUnit.SECONDS);
+        refreshTimer = new Timeline(new KeyFrame(Duration.seconds(15), event -> {
+            if (contentHost.getScene() != null
+                    && contentHost.getScene().getWindow() instanceof Stage stage
+                    && stage.isShowing() && !stage.isIconified()) {
+                refreshCurrentView();
+            }
+        }));
+        refreshTimer.setCycleCount(Timeline.INDEFINITE);
+        refreshTimer.play();
     }
 
     @FXML private void showOverview() {
+        if ("overview".equals(currentView) && overviewPane != null) return;
         currentView = "overview";
         pageTitle.setText("Security overview");
         cancelIncidentRequest();
         overviewPane = new OverviewPane(
                 this::openChartFilter,
                 this::openPriorityIncident,
-                this::refreshOverview,
+                this::showAlerts,
                 this::refreshOverview);
         ScrollPane scroll = new ScrollPane(overviewPane);
         scroll.setFitToWidth(true);
@@ -159,7 +205,8 @@ public class DashboardController {
     }
 
     @FXML private void showAlerts() {
-        openIncidentQueue(null, null, null, null, null);
+        if ("alerts".equals(currentView) && incidentTable != null) return;
+        openIncidentQueue(null, null, null);
     }
 
     @FXML private void showWatchlist() {
@@ -629,16 +676,36 @@ public class DashboardController {
     }
 
     @FXML private void showHistory() {
+        if ("history".equals(currentView)) return;
         currentView = "history";
         pageTitle.setText("Analyst history");
         cancelDashboardRequests();
-        setContent(stateLabel("Đang tải audit history…", "muted"));
-        api.history().whenComplete((page, failure) -> Platform.runLater(() -> {
-            if (!"history".equals(currentView)) return;
-            if (failure != null) showError(failure); else {
-                setContent(historyTable(page.content()));
-                markRefreshed();
+        historyRows = historyTable();
+        historyRows.setPlaceholder(new Label("Đang tải lịch sử…"));
+        historyFeedback = stateLabel("", "stale-banner");
+        historyFeedback.setVisible(false);
+        historyFeedback.setManaged(false);
+        VBox pane = new VBox(10, historyFeedback, historyRows);
+        VBox.setVgrow(historyRows, Priority.ALWAYS);
+        setContent(pane);
+        refreshHistory();
+    }
+
+    private void refreshHistory() {
+        if (historyRequest != null && !historyRequest.isDone()) return;
+        var table = historyRows;
+        historyRequest = api.history().whenComplete((page, failure) -> Platform.runLater(() -> {
+            if (signingOut || !"history".equals(currentView) || table != historyRows) return;
+            historyFeedback.setVisible(failure != null);
+            historyFeedback.setManaged(failure != null);
+            if (failure != null) {
+                historyFeedback.setText("Chưa cập nhật được lịch sử · " + message(failure));
+                table.setPlaceholder(new Label("Chưa có dữ liệu."));
+                return;
             }
+            table.setPlaceholder(new Label("Không có mục lịch sử."));
+            updateTableRows(table, page.content(), SiemModels.History::id);
+            markRefreshed();
         }));
     }
 
@@ -706,23 +773,25 @@ public class DashboardController {
     }
 
     @FXML private void manualRefresh() {
+        switch (currentView) {
+            case "postlogin-decisions" -> showPostloginDecisions();
+            case "settings" -> showSettings();
+            case "signatures" -> showSignatures();
+            case "ip-blocks" -> showIpBlocks();
+            default -> { refreshCurrentView(); return; }
+        }
         refreshHeaderHealth();
-        if ("postlogin-decisions".equals(currentView)) { showPostloginDecisions();return; }
-        if ("settings".equals(currentView)) showSettings();
-        else if ("signatures".equals(currentView)) showSignatures();
-        else if ("ip-blocks".equals(currentView)) showIpBlocks();
-        else refreshCurrentView();
     }
 
     @FXML private void logout() {
         if (signingOut) return;
         signingOut = true;currentView="signed-out";
         ++headerGeneration;if(headerRequest!=null)headerRequest.cancel(true);
-        closeIncidentWindow();
+        disposeIncidentWindow();
         if(incidentTable!=null)incidentTable.getItems().clear();
-        contentHost.getChildren().clear();userLabel.setText("");pendingRevocationIds.clear();signedInUser=null;
+        contentHost.getChildren().clear();userLabel.setText("");roleLabel.setText("");pendingRevocationIds.clear();signedInUser=null;
         if (searchEvidence!=null)searchEvidence.dispose();
-        if (refreshExecutor != null) refreshExecutor.shutdownNow();
+        if (refreshTimer != null) refreshTimer.stop();
         cancelDashboardRequests();
         api.logout().whenComplete((ignored, failure) -> Platform.runLater(() -> {
             try {
@@ -746,8 +815,9 @@ public class DashboardController {
         ++headerGeneration;if(headerRequest!=null)headerRequest.cancel(true);
         if(contentHost!=null)contentHost.getChildren().clear();
         if(incidentTable!=null)incidentTable.getItems().clear();
-        if(refreshExecutor!=null)refreshExecutor.shutdownNow();
-        cancelDashboardRequests();closeIncidentWindow();
+        if (refreshTimer != null) refreshTimer.stop();
+        cancelDashboardRequests();
+        disposeIncidentWindow();
         if(searchEvidence!=null)searchEvidence.dispose();
         if(api!=null)api.clearSession();
         signedInUser=null;pendingRevocationIds.clear();queueSummaries.clear();
@@ -757,14 +827,31 @@ public class DashboardController {
         if(detailEvidence!=null)detailEvidence.dispose();
         if(detailTimeline!=null)detailTimeline.dispose();
         detailTimeline=null;detailEvidence=null;
-        if(incidentStage!=null){incidentStage.setOnCloseRequest(null);incidentStage.close();incidentStage.setScene(null);}
-        incidentStage=null;incidentDetail=null;openIncidentId=null;draftNote=null;draftError=null;
+        if (incidentStage != null) {
+            incidentStage.hide();
+            incidentBody.getChildren().clear();
+        }
+        openIncidentId = null;
+        draftNote = null;
+        incidentActionReason = null;
+        incidentConclusion = null;
+        draftError = null;
+    }
+
+    private void disposeIncidentWindow() {
+        closeIncidentWindow();
+        if (incidentStage != null) {
+            incidentStage.setOnCloseRequest(null);
+            incidentStage.setScene(null);
+        }
+        incidentStage = null;
+        incidentDetail = null;
+        incidentBody = null;
     }
 
     private void refreshHeaderHealth() {
-        if(signingOut || api==null)return;
+        if (signingOut || api == null || (headerRequest != null && !headerRequest.isDone())) return;
         long generation=++headerGeneration;
-        if(headerRequest!=null && !headerRequest.isDone())headerRequest.cancel(true);
         headerRequest=api.status().whenComplete((status,error)->Platform.runLater(()->{
             if(signingOut || generation!=headerGeneration)return;
             if(error!=null){connectionLabel.setText("BACKEND UNAVAILABLE");connectionLabel.getStyleClass().setAll("status-pill","status-error");return;}
@@ -779,11 +866,13 @@ public class DashboardController {
         refreshHeaderHealth();
         switch (currentView) {
             case "overview" -> refreshOverview();
-            case "alerts" -> refreshIncidents();
+            case "alerts" -> {
+                if (incidentRequest == null || incidentRequest.isDone()) refreshIncidents();
+            }
             case "watchlist" -> refreshWatchlist();
             case "logs" -> { }
             case "geo" -> showGeo();
-            case "history" -> showHistory();
+            case "history" -> refreshHistory();
             // These views have user-entered form state and an explicit refresh action.
             case "signatures", "ip-intelligence", "ip-blocks" -> { }
             // Do not discard an Admin's in-progress model/test-window form.
@@ -795,71 +884,61 @@ public class DashboardController {
 
     private void refreshOverview() {
         if (overviewPane == null || !"overview".equals(currentView)) return;
-        if (overviewRequest != null && !overviewRequest.isDone()) overviewRequest.cancel(true);
+        int hours = overviewPane.selectedHours();
+        if (overviewRequest != null && !overviewRequest.isDone()) {
+            if (hours == overviewRequestedHours) return;
+            overviewRequest.cancel(true);
+        }
+        overviewRequestedHours = hours;
         long generation = ++overviewGeneration;
         LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC);
-        LocalDateTime from = to.minusHours(overviewPane.selectedHours());
-        overviewPane.setLoading(true);
+        LocalDateTime from = to.minusHours(hours);
         SiemModels.IncidentQuery priorityQuery = new SiemModels.IncidentQuery(
                 0, 10, null, null, null, null, "OPEN", "PRIORITY", null, null);
+        var metricsRequest = api.investigationMetrics(from, to);
         overviewRequest = api.dashboardSummary(from, to)
                 .thenCombine(api.incidents(priorityQuery), SummaryAndPriority::new)
-                .thenCombine(api.status(), OverviewBase::new)
-                .thenCombine(api.preventionStatus(), (data, protection) ->
-                        new OverviewData(data.summaryAndPriority(), data.status(), protection))
                 .whenComplete((data, failure) -> Platform.runLater(() -> {
-                    if (generation != overviewGeneration || !"overview".equals(currentView)) return;
-                    overviewPane.setLoading(false);
+                    if (generation != overviewGeneration || !"overview".equals(currentView) || signingOut) return;
                     if (failure != null) {
                         overviewPane.showRefreshError(message(failure));
-                        connectionLabel.setText("DEGRADED");
-                        connectionLabel.getStyleClass().setAll("status-pill", "status-error");
                         return;
                     }
                     overviewFrom = from;
                     overviewTo = to;
-                    overviewPane.update(data.summaryAndPriority.summary(),
-                            data.summaryAndPriority.priority().content(), data.prevention());
-                    api.queueSummaries(data.summaryAndPriority.priority().content().stream().map(SiemModels.Incident::id).toList()).whenComplete((page,error)->Platform.runLater(()->{
-                        if(generation!=overviewGeneration||!"overview".equals(currentView)||signingOut)return;
-                        if(error==null)overviewPane.updateEvidence(page.content());
+                    var incidents = data.priority().content();
+                    overviewPane.update(data.summary(), incidents);
+                    if (!incidents.isEmpty()) {
+                        api.queueSummaries(incidents.stream().map(SiemModels.Incident::id).toList())
+                                .whenComplete((page, error) -> Platform.runLater(() -> {
+                                    if (generation == overviewGeneration && "overview".equals(currentView)
+                                            && !signingOut && error == null) overviewPane.updateEvidence(page.content());
+                                }));
+                    }
+                    metricsRequest.whenComplete((metrics, error) -> Platform.runLater(() -> {
+                        if (generation != overviewGeneration || !"overview".equals(currentView) || signingOut) return;
+                        if (error == null) {
+                            overviewPane.updateMetrics(metrics);
+                            overviewPane.clearRefreshError();
+                        } else {
+                            overviewPane.showRefreshError("Chỉ số tổng quan · " + message(error));
+                        }
                     }));
-                    api.investigationMetrics(from,to).whenComplete((metrics,error)->Platform.runLater(()->{
-                        if(generation!=overviewGeneration||!"overview".equals(currentView)||signingOut)return;
-                        if(error==null)overviewPane.updateMetrics(metrics);
-                    }));
-                    connectionLabel.setText(data.status.elasticsearchAvailable() ? "ELASTIC ONLINE" : "ELASTIC OFFLINE");
-                    connectionLabel.getStyleClass().setAll("status-pill",
-                            data.status.elasticsearchAvailable() ? "status-ok" : "status-error");
                     markRefreshed();
                 }));
     }
 
     private void openChartFilter(OverviewPane.ChartFilter filter) {
-        String status = "status".equals(filter.dimension()) ? filter.value() : null;
-        String severity = "severity".equals(filter.dimension()) ? filter.value() : null;
-        String classification = "classification".equals(filter.dimension()) ? filter.value() : null;
-        openIncidentQueue(status, severity, classification, overviewFrom, overviewTo);
-        configuringFilters = true;
-        selectFilter(queueTierFilter, "queueTier".equals(filter.dimension()) ? filter.value() : null);
-        selectFilter(originFilter, "origin".equals(filter.dimension()) ? filter.value() : null);
-        configuringFilters = false;
-        resetPageAndRefresh();
+        openIncidentQueue(filter, overviewFrom, overviewTo);
     }
 
     private void openPriorityIncident(SiemModels.Incident incident) {
         pendingIncidentId = incident.id();
-        openIncidentQueue(null, null, null, null, null);
+        openIncidentQueue(null, null, null);
         openIncident(incident.id());
     }
 
-    private void openIncidentQueue(
-            String status,
-            String severity,
-            String classification,
-            LocalDateTime from,
-            LocalDateTime to
-    ) {
+    private void openIncidentQueue(OverviewPane.ChartFilter filter, LocalDateTime from, LocalDateTime to) {
         currentView = "alerts";
         pageTitle.setText("Incident queue");
         cancelOverviewRequest();
@@ -868,12 +947,16 @@ public class DashboardController {
         incidentFrom = from;
         incidentTo = to;
         incidentScope = from == null ? "OPEN" : "ALL";
+        String dimension = filter == null ? "" : filter.dimension();
+        String value = filter == null ? null : filter.value();
+        String status = "status".equals(dimension) ? value : null;
         selectFilter(statusFilter, status == null ? (from == null ? "OPEN" : "ALL") : status);
-        selectFilter(severityFilter, severity);
-        selectFilter(classificationFilter, classification);
+        selectFilter(severityFilter, "severity".equals(dimension) ? value : null);
+        selectFilter(classificationFilter, "classification".equals(dimension) ? value : null);
         selectFilter(sortFilter, from == null ? "PRIORITY" : "LATEST");
-        selectFilter(queueTierFilter, defaultQueueTier());
-        selectFilter(originFilter, null);
+        String queueTier = "queueTier".equals(dimension) ? value : null;
+        selectFilter(queueTierFilter, filter == null ? defaultQueueTier() : queueTier);
+        selectFilter(originFilter, "origin".equals(dimension) ? value : null);
         mineFilter.setSelected(false);
         configuringFilters = false;
         refreshIncidents();
@@ -885,8 +968,11 @@ public class DashboardController {
         incidentFrom = null;
         incidentTo = null;
         incidentScope = "OPEN";
+        appliedIncidentSearch = "";
+        queueSummaries.clear();
         incidentSearch = new TextField();
         incidentSearch.setPromptText("Search IP, rule or incident title");
+        incidentSearch.setAccessibleText("Search IP, rule or incident title");
         incidentSearch.setOnAction(event -> resetPageAndRefresh());
         severityFilter = filterBox(
                 new FilterOption("All severities", null), new FilterOption("Urgent", "URGENT"),
@@ -919,25 +1005,40 @@ public class DashboardController {
         mineFilter.setOnAction(event -> { if (!configuringFilters) resetPageAndRefresh(); });
 
         Button searchButton = secondaryButton("Search", this::resetPageAndRefresh);
+        searchButton.setGraphic(SocIcon.SEARCH.glyph(14));
         Button clearButton = secondaryButton("Clear filters", this::clearIncidentFilters);
         HBox searchRow = new HBox(8, incidentSearch, searchButton, clearButton);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(incidentSearch, Priority.ALWAYS);
-        javafx.scene.layout.FlowPane filters=new javafx.scene.layout.FlowPane(8,8,new Label("Mức độ"),severityFilter,new Label("Trạng thái"),statusFilter,new Label("Tier"),queueTierFilter,mineFilter);
-        javafx.scene.layout.FlowPane ownershipFilters=new javafx.scene.layout.FlowPane(8,8);
-        javafx.scene.layout.FlowPane advanced=new javafx.scene.layout.FlowPane(8,8,new Label("Phân loại"),classificationFilter,new Label("Sắp xếp"),sortFilter,new Label("Nguồn"),originFilter);
+        javafx.scene.layout.FlowPane filters = new javafx.scene.layout.FlowPane(8, 8,
+                filterGroup("Mức độ", severityFilter), filterGroup("Trạng thái", statusFilter),
+                filterGroup("Tier", queueTierFilter), mineFilter);
+        filters.setRowValignment(VPos.CENTER);
+        javafx.scene.layout.FlowPane advanced = new javafx.scene.layout.FlowPane(8, 8,
+                filterGroup("Phân loại", classificationFilter), filterGroup("Sắp xếp", sortFilter),
+                filterGroup("Nguồn", originFilter));
         advanced.setVisible(false);advanced.setManaged(false);
         Button more=secondaryButton("Bộ lọc thêm",()->{boolean show=!advanced.isManaged();advanced.setManaged(show);advanced.setVisible(show);});filters.getChildren().add(more);
+        VBox filterPanel = new VBox(10, searchRow, filters, advanced);
+        filterPanel.getStyleClass().add("queue-filters");
         incidentError = stateLabel("", "stale-banner");
         incidentError.setVisible(false);
         incidentError.setManaged(false);
 
         incidentTable = incidentTable();
-        Button open=secondaryButton("Mở xử lý",()->{
+        Button open=actionButton("Mở xử lý",()->{
             var selected=incidentTable.getSelectionModel().getSelectedItem();if(selected!=null)openIncident(selected.id());
         });
+        open.setContentDisplay(javafx.scene.control.ContentDisplay.RIGHT);
+        open.setGraphic(SocIcon.ARROW.glyph(14));
+        open.disableProperty().bind(incidentTable.getSelectionModel().selectedItemProperty().isNull());
         Button discover=secondaryButton("ELK Discover",this::showLogs);
         Button accounts=secondaryButton("Account watchlist",this::showWatchlist);
-        ownershipFilters.getChildren().addAll(open,discover,accounts);
+        Region toolsSpacer = new Region();
+        HBox.setHgrow(toolsSpacer, Priority.ALWAYS);
+        HBox queueTools = new HBox(8, discover, accounts, toolsSpacer, open);
+        queueTools.setAlignment(Pos.CENTER_LEFT);
+        queueTools.getStyleClass().add("panel-heading");
 
         previousPage = secondaryButton("← Previous", () -> { if (incidentPage > 0) { incidentPage--; refreshIncidents(); } });
         nextPage = secondaryButton("Next →", () -> {
@@ -945,11 +1046,18 @@ public class DashboardController {
         });
         pageLabel = new Label("Page 1");
         pageLabel.getStyleClass().add("muted");
+        previousPage.setDisable(true);
+        nextPage.setDisable(true);
         HBox pagination = new HBox(9, previousPage, pageLabel, nextPage);
         pagination.setAlignment(Pos.CENTER_RIGHT);
+        pagination.getStyleClass().add("panel-footer");
 
-        VBox root = new VBox(10, searchRow, filters, advanced, ownershipFilters, incidentError, incidentTable, pagination);
+        incidentTable.getStyleClass().add("inset-table");
+        VBox results = new VBox(queueTools, incidentTable, pagination);
+        results.getStyleClass().add("workspace-panel");
         VBox.setVgrow(incidentTable, Priority.ALWAYS);
+        VBox root = new VBox(14, filterPanel, incidentError, results);
+        VBox.setVgrow(results, Priority.ALWAYS);
         setContent(root);
     }
 
@@ -960,7 +1068,7 @@ public class DashboardController {
         String statusValue = filterValue(statusFilter);
         String apiStatus = "OPEN".equals(statusValue) || "ALL".equals(statusValue) ? null : statusValue;
         SiemModels.IncidentQuery query = new SiemModels.IncidentQuery(
-                incidentPage, 50, incidentSearch.getText(), apiStatus, filterValue(severityFilter),
+                incidentPage, 50, appliedIncidentSearch, apiStatus, filterValue(severityFilter),
                 filterValue(classificationFilter), incidentScope, filterValue(sortFilter), incidentFrom, incidentTo,
                 filterValue(queueTierFilter), filterValue(originFilter), null, mineFilter.isSelected());
         incidentRequest = api.incidents(query).whenComplete((page, failure) -> Platform.runLater(() -> {
@@ -973,15 +1081,21 @@ public class DashboardController {
             }
             incidentError.setVisible(false);
             incidentError.setManaged(false);
-            var selectedBefore=incidentTable.getSelectionModel().getSelectedItem();
-            String selectedId=selectedBefore==null?null:selectedBefore.id();
-            queueSummaries.clear();
-            incidentTable.getItems().setAll(page.content());
-            if(!page.content().isEmpty())api.queueSummaries(page.content().stream().map(SiemModels.Incident::id).toList()).whenComplete((enriched,error)->Platform.runLater(()->{
+            var ids = page.content().stream().map(SiemModels.Incident::id).toList();
+            queueSummaries.keySet().retainAll(ids);
+            updateTableRows(incidentTable, page.content(), SiemModels.Incident::id);
+            if(!ids.isEmpty())api.queueSummaries(ids).whenComplete((enriched,error)->Platform.runLater(()->{
                 if(signingOut||generation!=incidentGeneration||!"alerts".equals(currentView))return;
-                if(error==null){enriched.content().forEach(item->queueSummaries.put(item.incident().id(),item));incidentTable.refresh();}
+                if (error == null) {
+                    Map<String, SiemModels.InvestigationQueueEntry> updated = new HashMap<>();
+                    enriched.content().forEach(item -> updated.put(item.incident().id(), item));
+                    if (!queueSummaries.equals(updated)) {
+                        queueSummaries.clear();
+                        queueSummaries.putAll(updated);
+                        incidentTable.refresh();
+                    }
+                }
             }));
-            if(pendingIncidentId==null && selectedId!=null)page.content().stream().filter(item->selectedId.equals(item.id())).findFirst().ifPresent(item->incidentTable.getSelectionModel().select(item));
             incidentTotalPages = page.totalPages();
             pageLabel.setText("Page " + (page.page() + 1) + " of " + Math.max(1, page.totalPages())
                     + " · " + page.totalElements() + " incidents");
@@ -1013,6 +1127,7 @@ public class DashboardController {
     private void clearIncidentFilters() {
         configuringFilters = true;
         incidentSearch.clear();
+        appliedIncidentSearch = "";
         selectFilter(severityFilter, null);
         selectFilter(statusFilter, "OPEN");
         selectFilter(classificationFilter, null);
@@ -1028,7 +1143,32 @@ public class DashboardController {
         refreshIncidents();
     }
 
-    private void resetPageAndRefresh() { incidentPage = 0; refreshIncidents(); }
+    private void resetPageAndRefresh() {
+        appliedIncidentSearch = incidentSearch.getText().trim();
+        incidentPage = 0;
+        refreshIncidents();
+    }
+
+    private HBox filterGroup(String name, ComboBox<FilterOption> filter) {
+        Label label = new Label(name);
+        label.setLabelFor(filter);
+        HBox group = new HBox(6, label, filter);
+        group.setAlignment(Pos.CENTER_LEFT);
+        return group;
+    }
+
+    private static <T> void updateTableRows(TableView<T> table, List<T> rows, Function<T, String> key) {
+        var comparator = table.getComparator();
+        var ordered = comparator == null ? rows : rows.stream().sorted(comparator).toList();
+        if (table.getItems().equals(ordered)) return;
+        T selected = table.getSelectionModel().getSelectedItem();
+        table.getItems().setAll(ordered);
+        if (selected != null) {
+            var restored = ordered.stream().filter(row -> Objects.equals(key.apply(selected), key.apply(row))).findFirst();
+            if (restored.isPresent()) table.getSelectionModel().select(restored.get());
+            else table.getSelectionModel().clearSelection();
+        }
+    }
 
     private String defaultQueueTier() {
         String role=SiemModels.socRole(signedInUser);
@@ -1037,8 +1177,18 @@ public class DashboardController {
 
     private TableView<SiemModels.Incident> incidentTable() {
         TableView<SiemModels.Incident> table = new TableView<>();
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.getColumns().add(column("Mức độ",85,SiemModels.Incident::severity));
+        table.setPlaceholder(new Label("Không có ca phù hợp."));
+        var severity = column("Mức độ", 85, SiemModels.Incident::severity);
+        severity.setCellFactory(ignored -> new TableCell<>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty ? null : item);
+                pseudoClassStateChanged(PseudoClass.getPseudoClass("high-severity"),
+                        !empty && ("HIGH".equals(item) || "URGENT".equals(item)));
+                pseudoClassStateChanged(PseudoClass.getPseudoClass("medium-severity"), !empty && "MEDIUM".equals(item));
+            }
+        });
+        table.getColumns().add(severity);
         table.getColumns().add(column("Tình huống",270,item->{var view=queueSummaries.get(item.id());return view==null?IncidentPresentation.scenario(item):IncidentPresentation.scenario(item,view.observed(),view.sourceStatus());}));
         table.getColumns().add(column("Nguồn",140,item->queueValue(item,"source.ip",item.sourceIp()==null?"Không ghi nhận":item.sourceIp())));
         table.getColumns().add(column("Đích / server",160,item->{String destination=queueValue(item,"destination.ip",null);return destination!=null?destination:queueValue(item,"server.ip","Không ghi nhận").equals("Không ghi nhận")?"Không ghi nhận":"server "+queueValue(item,"server.ip","");}));
@@ -1046,8 +1196,16 @@ public class DashboardController {
         table.getColumns().add(column("Trạng thái",115,item->switch(item.status()){case "NEW"->"Mới";case "IN_PROGRESS"->"Đang xử lý";case "CLOSED"->"Đã đóng";default->item.status();}));
         table.getColumns().add(column("Người nhận",180,IncidentPresentation::assignee));
         table.getColumns().add(column("Thời gian xảy ra",150,item->{var view=queueSummaries.get(item.id());return IncidentPresentation.occurredAt(item,view!=null&&"AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null);}));
-        double[] minimumWidths={70,180,120,140,110,105,180,150};
-        for(int i=0;i<minimumWidths.length;i++)table.getColumns().get(i).setMinWidth(minimumWidths[i]);
+        double[] minimumWidths = {86, 172, 120, 140, 110, 105, 172, 150};
+        for (int index = 0; index < minimumWidths.length; index++) {
+            table.getColumns().get(index).setMinWidth(minimumWidths[index]);
+        }
+        double fittedWidth = java.util.Arrays.stream(minimumWidths).sum() + 24; // Includes table chrome.
+        table.widthProperty().addListener((observable, before, width) -> {
+            var policy = width.doubleValue() >= fittedWidth
+                    ? TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN : TableView.UNCONSTRAINED_RESIZE_POLICY;
+            if (table.getColumnResizePolicy() != policy) table.setColumnResizePolicy(policy);
+        });
         table.setFixedCellSize(46);
         table.setRowFactory(t->{
             javafx.scene.control.TableRow<SiemModels.Incident> row=new javafx.scene.control.TableRow<>();
@@ -1071,11 +1229,39 @@ public class DashboardController {
         confirmDraft(()->{
             if(detailEvidence!=null)detailEvidence.dispose();
             if(detailTimeline!=null)detailTimeline.dispose();
-            openIncidentId=id;draftNote=null;draftError=null;
+            detailEvidence = null;
+            detailTimeline = null;
+            openIncidentId = id;
+            draftNote = null;
+            incidentActionReason = null;
+            incidentConclusion = null;
+            draftError = null;
             if(incidentStage==null){
                 incidentStage=new Stage();incidentStage.initOwner(contentHost.getScene().getWindow());
                 incidentStage.setResizable(true);
-                incidentDetail=new VBox(12);incidentDetail.getStyleClass().add("detail-panel");
+                incidentRefreshButton = secondaryButton("Làm mới ca", () -> loadIncidentDetail(openIncidentId));
+                incidentRefreshButton.setGraphic(SocIcon.REFRESH.glyph(14));
+                Button copy = secondaryButton("Sao chép ID", () -> {
+                    if (openIncidentId == null) return;
+                    var data = new javafx.scene.input.ClipboardContent();
+                    data.putString(openIncidentId);
+                    javafx.scene.input.Clipboard.getSystemClipboard().setContent(data);
+                });
+                copy.setGraphic(SocIcon.COPY.glyph(14));
+                Button fullscreen = secondaryButton("Toàn màn hình", () -> incidentStage.setFullScreen(!incidentStage.isFullScreen()));
+                fullscreen.setGraphic(SocIcon.EXPAND.glyph(14));
+                fullscreen.setId("incident-fullscreen");
+                fullscreen.setAccessibleText("Bật hoặc thoát toàn màn hình incident (F11)");
+                incidentDetailFeedback = stateLabel("", "muted");
+                incidentBody = new VBox();
+                incidentBody.setMinHeight(0);
+                VBox.setVgrow(incidentBody, Priority.ALWAYS);
+                Region toolbarSpacer = new Region();
+                HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
+                HBox toolbar = new HBox(8, incidentRefreshButton, toolbarSpacer, copy, fullscreen);
+                toolbar.setAlignment(Pos.CENTER_LEFT);
+                incidentDetail = new VBox(12, toolbar, incidentDetailFeedback, incidentBody);
+                incidentDetail.getStyleClass().add("detail-panel");
                 incidentDetail.setMinHeight(0);incidentDetail.setFillWidth(true);
                 Scene scene=new Scene(incidentDetail);scene.getStylesheets().add(FlareSecurityApp.class.getResource("/css/siem.css").toExternalForm());
                 incidentStage.setScene(scene);
@@ -1090,7 +1276,7 @@ public class DashboardController {
                     if(event.getCode()==KeyCode.F11){incidentStage.setFullScreen(!incidentStage.isFullScreen());event.consume();}
                 });
             }
-            incidentDetail.getChildren().setAll(stateLabel("Đang tải tình huống…","muted"));
+            incidentBody.getChildren().clear();
             incidentStage.setTitle("Incident · "+id);incidentStage.show();incidentStage.toFront();loadIncidentDetail(id);
         });
     }
@@ -1116,8 +1302,10 @@ public class DashboardController {
         }));
     }
     private void loadIncidentDetail(String id) {
-        if(signingOut || incidentDetail==null || !Objects.equals(openIncidentId,id))return;
+        if (id == null || signingOut || incidentDetail == null || !Objects.equals(openIncidentId, id)) return;
         long generation=++detailGeneration;
+        setIncidentFeedback(incidentBody.getChildren().isEmpty() ? "Đang tải tình huống…" : "");
+        incidentRefreshButton.setDisable(true);
         var future=api.incident(id).thenCompose(detail->{
             var history="CLOSED".equals(detail.incident().status())?api.incidentHistory(id):CompletableFuture.<List<SiemModels.History>>completedFuture(List.of());
             return history.thenApply(items->new IncidentBundle(detail,List.of(),List.of(),items,List.of(),List.of(),0,List.of()));
@@ -1130,19 +1318,21 @@ public class DashboardController {
                 new IncidentBundle(bundle.detail,bundle.alerts,bundle.logs,bundle.history,bundle.behaviorWindows,bundle.securityEvents,bundle.totalSecurityEvents,intel));
         future.whenComplete((bundle,failure)->Platform.runLater(()->{
             if(signingOut || generation!=detailGeneration || !Objects.equals(openIncidentId,id) || incidentDetail==null)return;
-            if(failure!=null){
-                if(incidentDetail.getChildren().isEmpty())incidentDetail.getChildren().add(stateLabel(message(failure),"error-text"));
-                else if(draftError!=null)draftError.setText(message(failure));
+            incidentRefreshButton.setDisable(false);
+            if (failure != null) {
+                setIncidentFeedback("Chưa tải được ca · " + message(failure));
                 return;
             }
-            String draft=draftNote==null?"":draftNote.getText();
-            String selectedTab=incidentDetail.lookup("#incident-tabs") instanceof TabPane tabs&&tabs.getSelectionModel().getSelectedItem()!=null?tabs.getSelectionModel().getSelectedItem().getId():null;
-            if(detailEvidence!=null)detailEvidence.dispose();
-            if(detailTimeline!=null)detailTimeline.dispose();
-            incidentDetail.getChildren().setAll(incidentDetailNodes(bundle));draftNote.setText(draft);
-            if(selectedTab!=null&&incidentDetail.lookup("#incident-tabs") instanceof TabPane tabs)
-                tabs.getTabs().stream().filter(tab->selectedTab.equals(tab.getId())).findFirst().ifPresent(tab->tabs.getSelectionModel().select(tab));
+            setIncidentFeedback("");
+            var nodes = incidentDetailNodes(bundle);
+            if (!incidentBody.getChildren().equals(nodes)) incidentBody.getChildren().setAll(nodes);
         }));
+    }
+
+    private void setIncidentFeedback(String message) {
+        incidentDetailFeedback.setText(message);
+        incidentDetailFeedback.setVisible(!message.isEmpty());
+        incidentDetailFeedback.setManaged(!message.isEmpty());
     }
     private TitledPane section(String title,Node body,boolean expanded) {
         TitledPane pane=new TitledPane();pane.setContent(body);pane.setExpanded(expanded);pane.setAnimated(false);
@@ -1159,23 +1349,31 @@ public class DashboardController {
         Label response=stateLabel(IncidentPresentation.assignee(incident),"detail-meta");
         boolean fixture=incident.classificationReason()!=null&&incident.classificationReason().contains("DEMO_ONLY_WORKFLOW_FIXTURE");
         String provenance=fixture?"WORKFLOW FIXTURE":"UEBA".equals(incident.origin())?"MODEL / PROJECT_LIMITED":safe(incident.origin());
-        identity.setText(incident.severity()+" · "+incident.status()+" · "+provenance+"\nThời gian xảy ra: "+IncidentPresentation.occurredAt(incident)+" (VN) · "+incident.id());
+        Label severity = stateLabel(safe(incident.severity()), "status-pill");
+        severity.getStyleClass().add("severity-" + safe(incident.severity()).toLowerCase(java.util.Locale.ROOT));
+        Label workflow = stateLabel(safe(incident.status()) + " · " + provenance, "incident-provenance");
+        HBox classification = new HBox(8, severity, workflow);
+        classification.setAlignment(Pos.CENTER_LEFT);
+        identity.setText("Thời gian xảy ra: "+IncidentPresentation.occurredAt(incident)+" (VN) · "+incident.id());
         identity.setTooltip(new javafx.scene.control.Tooltip("UTC "+safeTime(incident.firstSeen())+" → "+safeTime(incident.lastSeen())));
         signal.setText("Rule: "+safe(incident.ruleId())+(fixture?"\nCa thực hành; không có log phát hiện live.":""));
         signal.setTooltip(new javafx.scene.control.Tooltip(safe(incident.classificationReason())));
         Label evidenceState=stateLabel("Đang đối chiếu bằng chứng…","muted");
-        HBox facts=new HBox(16,network,accounts,signal);facts.getChildren().forEach(n->{HBox.setHgrow(n,Priority.ALWAYS);((javafx.scene.layout.Region)n).setPrefWidth(380);});
-        VBox summary=new VBox(8,title,identity,facts,evidenceState);summary.getStyleClass().add("investigation-header");
+        HBox facts = new HBox(10, incidentFact("Kết nối", network),
+                incidentFact("Tài khoản", accounts), incidentFact("Phát hiện", signal));
+        facts.getChildren().forEach(node -> HBox.setHgrow(node, Priority.ALWAYS));
+        VBox summary = new VBox(10, classification, title, identity, facts, evidenceState);
+        summary.getStyleClass().add("investigation-header");
         for(Label label:List.of(title,identity,network,accounts,signal,evidenceState)){label.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);label.setMaxWidth(Double.MAX_VALUE);}
         summary.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);facts.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
-        detailTimeline=new InvestigationTimelinePane(api,incident.id());
+        if (detailTimeline == null) detailTimeline = new InvestigationTimelinePane(api, incident.id());
         long summaryGeneration=detailGeneration;
         api.investigationSummary(incident.id()).whenComplete((view,error)->Platform.runLater(()->{
             if(signingOut||summaryGeneration!=detailGeneration||!Objects.equals(openIncidentId,incident.id()))return;
             if(error!=null){evidenceState.setText("Chưa tải được ELK summary; giữ thông tin workflow.");return;}
             title.setText(IncidentPresentation.scenario(incident,view.observed(),view.sourceStatus()));
             var observedAt="AVAILABLE".equals(view.sourceStatus())?view.firstObservedAt():null;
-            identity.setText(incident.severity()+" · "+incident.status()+" · "+provenance+"\nThời gian xảy ra: "+IncidentPresentation.occurredAt(incident,observedAt)+" (VN) · "+incident.id());
+            identity.setText("Thời gian xảy ra: "+IncidentPresentation.occurredAt(incident,observedAt)+" (VN) · "+incident.id());
             identity.setTooltip(new javafx.scene.control.Tooltip("Mốc ca: "+localBusinessTime(incident.firstSeen())+" (VN). Thời gian log: log trực tiếp sớm nhất còn lưu trong phạm vi bằng chứng; mốc ca ELK/model có thể là lúc phát hiện hoặc đầu cửa sổ."));
             String observedSource=observedValues(view,"source.ip");
             boolean sourceMissing="Không ghi nhận".equals(observedSource);
@@ -1207,11 +1405,23 @@ public class DashboardController {
         if("UEBA".equals(incident.origin()))analysis.getChildren().addAll(stateLabel("MySQL workflow / model context · separate from original ELK documents","muted"),context);
         for(var intel:bundle.ipIntelligence)analysis.getChildren().add(stateLabel(intel.ipAddress()+" · "+intel.provider()+" · "+intel.status()+" · "+safe(intel.dataProvenance()),"note-card"));
         for(var window:bundle.behaviorWindows)analysis.getChildren().add(section("Model snapshot · "+safeTime(window.windowStart()),stateLabel(BehaviorSignalSummary.describe(window)+"\nModel "+safe(window.modelVersion())+"\nFeatures "+window.features()+"\nSignals "+safe(window.riskReasons()),"note-card"),false));
-        draftNote=new TextArea();draftNote.setPromptText("Ghi chú điều tra · tối đa 2000 ký tự");draftNote.setPrefRowCount(4);
-        TextArea actionReason=new TextArea();actionReason.setPromptText("Lý do xử lý / cô lập / kiểm tra — tách khỏi ghi chú");actionReason.setPrefRowCount(3);
-        draftError=stateLabel("","error-text");
+        Node focused = incidentStage == null ? null : incidentStage.getScene().getFocusOwner();
+        if (draftNote == null) {
+            draftNote = new TextArea();
+            draftNote.setPromptText("Ghi chú điều tra · tối đa 2000 ký tự");
+            draftNote.setPrefRowCount(4);
+            incidentActionReason = new TextArea();
+            incidentActionReason.setPromptText("Lý do xử lý / cô lập / kiểm tra");
+            incidentActionReason.setPrefRowCount(3);
+            draftError = stateLabel("", "error-text");
+            incidentConclusion = new ComboBox<>();
+            if (isHigherTierUser()) incidentConclusion.getItems().add("TRUE_POSITIVE");
+            incidentConclusion.getItems().addAll("FALSE_POSITIVE", "BENIGN_ACTIVITY");
+            incidentConclusion.setPromptText("Chọn kết luận sau điều tra");
+        }
+        TextArea actionReason = incidentActionReason;
+        ComboBox<String> conclusion = incidentConclusion;
         Button save=actionButton("Lưu ghi chú",()->saveDraft(()->loadIncidentDetail(incident.id())));
-        ComboBox<String> conclusion=new ComboBox<>();if(isHigherTierUser())conclusion.getItems().add("TRUE_POSITIVE");conclusion.getItems().addAll("FALSE_POSITIVE","BENIGN_ACTIVITY");conclusion.setPromptText("Chọn kết luận sau điều tra");conclusion.getSelectionModel().clearSelection();
         FlowPaneActions actions=new FlowPaneActions();boolean higher=isHigherTierUser();
         boolean assigned=signedInUser!=null&&signedInUser.id().equals(incident.assigneeUserId());
         if("NEW".equals(incident.status()))actions.add(actionButton("Claim",()->transition(incident,"CLAIM",null,null,draftError)));
@@ -1276,7 +1486,13 @@ public class DashboardController {
         VBox handling=new VBox(10,stateLabel("Xử lý", "section-title"),response,treatment,save,actions,draftError,responseOptions,savedNotes);
         handling.setId("incident-treatment");handling.getStyleClass().add("response-panel");
         VBox information=new VBox(16,summary);
-        if("UEBA".equals(incident.origin())||!bundle.ipIntelligence.isEmpty())information.getChildren().add(section("Phân tích liên quan",analysis,false));
+        if ("UEBA".equals(incident.origin()) || !bundle.ipIntelligence.isEmpty()) {
+            boolean expanded = incidentBody != null
+                    && incidentBody.lookup("#incident-related-analysis") instanceof TitledPane previous && previous.isExpanded();
+            TitledPane related = section("Phân tích liên quan", analysis, expanded);
+            related.setId("incident-related-analysis");
+            information.getChildren().add(related);
+        }
         information.getChildren().add(handling);
         if("CLOSED".equals(incident.status())){
             VBox history=new VBox(8,stateLabel("Quá trình xử lý đã hoàn tất","section-title"));history.setId("incident-handling-history");
@@ -1284,15 +1500,28 @@ public class DashboardController {
             if(bundle.history.isEmpty())history.getChildren().add(stateLabel("Chưa có lịch sử xử lý được lưu.","muted"));
             information.getChildren().add(history);
         }
+        if (incidentBody != null && !incidentBody.getChildren().isEmpty()
+                && incidentBody.getChildren().getFirst() instanceof TabPane current) {
+            ScrollPane scroll = (ScrollPane) current.getTabs().getFirst().getContent();
+            double position = scroll.getVvalue();
+            scroll.setContent(information);
+            if (focused == draftNote || focused == actionReason || focused == conclusion) focused.requestFocus();
+            scroll.setVvalue(position);
+            return List.of(current);
+        }
         ScrollPane informationScroll=new ScrollPane(information);informationScroll.setFitToWidth(true);informationScroll.setMinWidth(0);informationScroll.setId("incident-information-scroll");
         Tab details=new Tab("Thông tin log",informationScroll),timeline=new Tab("Dòng thời gian log",detailTimeline);
         details.setId("incident-information-tab");timeline.setId("incident-log-timeline-tab");details.setClosable(false);timeline.setClosable(false);
         TabPane body=new TabPane(details,timeline);body.setId("incident-tabs");body.setMinWidth(0);body.setMinHeight(0);VBox.setVgrow(body,Priority.ALWAYS);
-        Button refresh=secondaryButton("↻ Làm mới ca",()->loadIncidentDetail(incident.id()));
-        Button copy=secondaryButton("Copy ID",()->{var data=new javafx.scene.input.ClipboardContent();data.putString(incident.id());javafx.scene.input.Clipboard.getSystemClipboard().setContent(data);});
-        Button fullscreen=secondaryButton("Toàn màn hình",()->{if(incidentStage!=null)incidentStage.setFullScreen(!incidentStage.isFullScreen());});
-        fullscreen.setId("incident-fullscreen");fullscreen.setAccessibleText("Bật hoặc thoát toàn màn hình incident (F11)");
-        return List.of(new HBox(8,refresh,copy,fullscreen),body);
+        return List.of(body);
+    }
+
+    private VBox incidentFact(String title, Label value) {
+        VBox box = new VBox(6, stateLabel(title, "field-label"), value);
+        box.getStyleClass().add("incident-fact");
+        box.setMinWidth(0);
+        box.setPrefWidth(350);
+        return box;
     }
     private String localBusinessTime(LocalDateTime value){return value==null?"—":TIME.format(value.atOffset(ZoneOffset.UTC).atZoneSameInstant(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime());}
     private String observedValues(SiemModels.InvestigationSummary view,String field) {
@@ -1358,7 +1587,7 @@ public class DashboardController {
 
     private boolean isHigherTierUser() {
         String role=SiemModels.socRole(signedInUser);
-        return "ADMIN".equals(role)||"L2".equals(role);
+        return "ADMIN".equals(role) || "L2".equals(role) || "SOC".equals(role);
     }
 
     private void transition(SiemModels.Incident incident, String action, String reason,
@@ -1480,14 +1709,14 @@ public class DashboardController {
                 }));
     }
 
-    private Node historyTable(List<SiemModels.History> items) {
+    private TableView<SiemModels.History> historyTable() {
         TableView<SiemModels.History> table = new TableView<>();
         table.getColumns().add(column("Time", 150, item -> TIME.format(item.createdAt())));
         table.getColumns().add(column("Action", 180, SiemModels.History::action));
         table.getColumns().add(column("Actor", 180, SiemModels.History::actorUserId));
         table.getColumns().add(column("Incident", 260, SiemModels.History::incidentId));
         table.getColumns().add(column("Detail", 350, item -> safe(item.detail())));
-        table.getItems().setAll(items);
+        table.setFixedCellSize(42);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         return table;
     }
@@ -1811,11 +2040,22 @@ public class DashboardController {
     }
 
     private void setContent(Node node) {
+        String activeView = switch (currentView) {
+            case "logs", "watchlist" -> "alerts";
+            case "signatures", "postlogin-decisions" -> "ip-blocks";
+            case "geo", "ip-intelligence" -> "geo-intelligence";
+            default -> currentView;
+        };
+        for (Node item : navigation.getChildren()) {
+            if (item.getStyleClass().contains("nav-button")) {
+                item.pseudoClassStateChanged(CURRENT_NAV, activeView.equals(item.getId()));
+            }
+        }
         contentHost.getChildren().setAll(node);
         VBox.setVgrow(node, Priority.ALWAYS);
     }
 
-    private void markRefreshed() { refreshedLabel.setText("Updated " + TIME.format(LocalDateTime.now())); }
+    private void markRefreshed() { refreshedLabel.setText("Cập nhật " + TIME.format(LocalDateTime.now())); }
 
     private void cancelDashboardRequests() {
         settingsGeneration++;
@@ -1825,6 +2065,8 @@ public class DashboardController {
         watchGeneration++;
         accountDetailGeneration++;
         if (watchRequest != null) watchRequest.cancel(true);
+        if (historyRequest != null) historyRequest.cancel(true);
+        historyRequest = null;
     }
 
     private void cancelOverviewRequest() {
@@ -1857,10 +2099,6 @@ public class DashboardController {
             SiemModels.Page<SiemModels.Incident> priority
     ) { }
 
-    private record OverviewBase(SummaryAndPriority summaryAndPriority, SiemModels.Status status) { }
-    private record OverviewData(SummaryAndPriority summaryAndPriority,
-                                SiemModels.Status status,
-                                SiemModels.PreventionStatus prevention) { }
     private record SettingsBase(SiemModels.Status status, List<SiemModels.TestWindow> windows) { }
     private record SettingsData(SiemModels.Status status, List<SiemModels.TestWindow> windows,
                                 SiemModels.UebaStatus ueba,

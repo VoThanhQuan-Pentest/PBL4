@@ -105,14 +105,41 @@ class IncidentLayoutTest {
                 root.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.F11, false, false, false, false)); assertFalse(detail.isFullScreen());
                 detail.setMaximized(true); assertTrue(detail.isMaximized()); detail.setMaximized(false);
                 detail.setWidth(1920); detail.setHeight(1080); tabs.getSelectionModel().select(0); snapshot(root, "incident-information-requested-layout-1920x1080");
+                var note = (TextArea) field(workspace.controller(), "draftNote");
+                note.setText("Ghi chú tiếng Việt");
+                note.positionCaret(4);
+                ((TextArea) field(workspace.controller(), "incidentActionReason")).setText("Lý do đang nhập");
+                tabs.getSelectionModel().select(1);
                 api.incidentStatus = "CLOSED"; refreshDetail(workspace.controller()); return null;
             }); fx(() -> null); fx(() -> null);
             fx(() -> {
                 assertSame(detail, field(workspace.controller(), "incidentStage"));
+                TabPane tabs = (TabPane) detail.getScene().lookup("#incident-tabs");
+                assertEquals(1, tabs.getSelectionModel().getSelectedIndex());
+                assertEquals(List.of("ELK"), api.timelineTypes, "Refreshing the case must retain the timeline state.");
+                var note = (TextArea) field(workspace.controller(), "draftNote");
+                assertEquals("Ghi chú tiếng Việt", note.getText());
+                assertEquals(4, note.getCaretPosition());
+                assertEquals("Lý do đang nhập", ((TextArea) field(workspace.controller(), "incidentActionReason")).getText());
+                tabs.getSelectionModel().select(0);
+                detail.getScene().getRoot().applyCss();
                 assertNotNull(detail.getScene().lookup("#incident-handling-history")); assertEquals(1, api.historyRequests.get());
                 api.incidentStatus = "IN_PROGRESS"; refreshDetail(workspace.controller()); return null;
             }); fx(() -> null); fx(() -> null);
-            fx(() -> { assertNull(detail.getScene().lookup("#incident-handling-history")); assertEquals(1, api.historyRequests.get()); return null; });
+            fx(() -> {
+                assertNull(detail.getScene().lookup("#incident-handling-history"));
+                assertEquals(1, api.historyRequests.get());
+                ((TextArea) field(workspace.controller(), "draftNote")).clear();
+                detail.setWidth(1000);
+                detail.setHeight(700);
+                detail.fireEvent(new javafx.stage.WindowEvent(detail, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
+                assertFalse(detail.isShowing());
+                open(workspace.controller(), "a");
+                assertSame(detail, field(workspace.controller(), "incidentStage"));
+                assertEquals(1000, detail.getWidth(), 2);
+                assertEquals(700, detail.getHeight(), 2);
+                return null;
+            });
         }
     }
 }

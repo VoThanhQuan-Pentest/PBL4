@@ -15,13 +15,17 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
@@ -45,20 +49,32 @@ class DashboardFxmlSmokeTest {
                 BorderPane root = loader.load();
                 assertNotNull(loader.getController());
                 VBox host = (VBox) root.getCenter();
-                OverviewPane overview = new OverviewPane(ignored -> { }, ignored -> { }, () -> { }, () -> { });
-                LocalDateTime now = LocalDateTime.now();
+                AtomicInteger openedQueue = new AtomicInteger();
+                AtomicInteger rangeChanges = new AtomicInteger();
+                OverviewPane overview = new OverviewPane(ignored -> { }, ignored -> { },
+                        openedQueue::incrementAndGet, rangeChanges::incrementAndGet);
+                LocalDateTime now = LocalDateTime.now().withMinute(0).withSecond(0).withNano(0);
                 overview.update(new SiemModels.DashboardSummary(now.minusDays(1), now,
                         22, 15, 2, 5,
                         Map.of("URGENT", 3L, "HIGH", 7L, "MEDIUM", 8L, "LOW", 4L),
                         Map.of("NEW", 9L, "IN_PROGRESS", 8L, "CLOSED", 5L),
                         Map.of("INVESTIGATE", 20L, "POTENTIAL_NOISE", 2L),
                         Map.of("L1", 14L, "L2", 8L),
-                        Map.of("ELASTIC", 12L, "UEBA", 10L)), List.of());
+                        Map.of("ELASTIC", 12L, "UEBA", 10L)), List.of(
+                                sampleIncident("01", "Phiên đăng nhập bất thường", "URGENT", now.minusMinutes(8)),
+                                sampleIncident("02", "Lỗi máy chủ lặp lại", "HIGH", now.minusMinutes(21)),
+                                sampleIncident("03", "Nhiều lần đăng nhập thất bại", "HIGH", now.minusMinutes(42)),
+                                sampleIncident("04", "Tần suất truy cập tăng", "MEDIUM", now.minusHours(2))));
+                int[] counts = {1, 3, 2, 2, 4, 3, 2, 5, 7, 4, 8, 9, 4, 5, 3, 2, 3, 5, 7, 10, 8, 6, 5, 3};
+                overview.updateMetrics(new SiemModels.InvestigationMetrics(17, 6, 3, 2,
+                        IntStream.range(0, counts.length).mapToObj(index -> new SiemModels.InvestigationTrend(
+                                now.minusHours(counts.length - 1 - index).toString(), counts[index])).toList()));
                 ScrollPane scroll = new ScrollPane(overview);
                 scroll.setFitToWidth(true);
                 host.getChildren().add(scroll);
+                VBox.setVgrow(scroll, Priority.ALWAYS);
                 stage = new Stage();
-                stage.setScene(new Scene(root, 1440, 1500));
+                stage.setScene(new Scene(root, 1440, 930));
                 stage.getScene().getStylesheets().add(FlareSecurityApp.class
                         .getResource("/css/siem.css").toExternalForm());
                 stage.show();
@@ -70,6 +86,19 @@ class DashboardFxmlSmokeTest {
                 assertEquals(0, root.lookupAll(".donut-card").size());
                 assertEquals(1, root.lookupAll(".bar-chart").size());
                 assertEquals(4, root.lookupAll(".metric-card").size());
+                assertTrue(root.lookupAll(".nav-button").stream().map(javafx.scene.control.Button.class::cast)
+                        .allMatch(button -> button.getGraphic() != null));
+                ToggleButton initial = range(root, "24 giờ");
+                assertTrue(initial.isSelected());
+                initial.fire();
+                assertTrue(initial.isSelected());
+                assertEquals(0, rangeChanges.get());
+                range(root, "7 ngày").fire();
+                assertEquals(168, overview.selectedHours());
+                assertEquals(1, rangeChanges.get());
+                initial.fire();
+                ((javafx.scene.control.Button) root.lookup(".link-button")).fire();
+                assertEquals(1, openedQueue.get());
                 var queue=root.lookup(".table-view");var chart=root.lookup(".bar-chart");
                 assertTrue(queue.localToScene(queue.getBoundsInLocal()).getMinY()<chart.localToScene(chart.getBoundsInLocal()).getMinY(),"Priority queue must precede charts");
                 String screenshot = System.getProperty("flare.soc.screenshot");
@@ -93,5 +122,16 @@ class DashboardFxmlSmokeTest {
         });
         org.junit.jupiter.api.Assertions.assertTrue(finished.await(30, TimeUnit.SECONDS), "JavaFX render timed out");
         if (failure.get() != null) throw new AssertionError("JavaFX dashboard render failed", failure.get());
+    }
+
+    private static ToggleButton range(BorderPane root, String text) {
+        return root.lookupAll(".range-option").stream().map(ToggleButton.class::cast)
+                .filter(button -> button.getText().equals(text)).findFirst().orElseThrow();
+    }
+
+    private static SiemModels.Incident sampleIncident(String id, String title, String severity, LocalDateTime time) {
+        return new SiemModels.Incident(id, title, "flare", "fixture", "192.0.2." + (40 + Integer.parseInt(id)),
+                time, severity, 70, severity, "INVESTIGATE", null, false, "NEW", "UNREVIEWED",
+                null, false, 2, 1, time, time, time, 0, "L1", "ELASTIC", null);
     }
 }

@@ -1,6 +1,6 @@
 ---
 name: security-and-hardening
-description: Hardens code against vulnerabilities. Use when handling user input, authentication, data storage, or external integrations. Use when building any feature that accepts untrusted data, manages user sessions, or interacts with third-party services.
+description: Secure a change that touches untrusted input, authentication, authorization, secrets, sensitive data, storage, or exposed integrations. Use when implementing or reviewing those trust boundaries; do not use for routine UI or unrelated feature work.
 ---
 
 # Security and Hardening

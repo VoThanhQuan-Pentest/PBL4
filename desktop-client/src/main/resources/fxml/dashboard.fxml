@@ -6,38 +6,52 @@
 <?import javafx.scene.layout.BorderPane?>
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
 
 <BorderPane xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.flarefitness.monitor.controller.DashboardController"
             styleClass="app-root">
     <left>
-        <VBox prefWidth="238" spacing="8" styleClass="sidebar">
-            <padding><Insets top="24" right="16" bottom="20" left="16"/></padding>
-            <Label text="FLARE / SOC" styleClass="brand-mark"/>
-            <Label text="SECURITY MONITOR" styleClass="sidebar-subtitle"/>
-            <Region prefHeight="25"/>
-            <Button text="Dashboard" onAction="#showOverview" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
-            <Button text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
+        <VBox fx:id="navigation" prefWidth="218" spacing="7" styleClass="sidebar">
+            <padding><Insets top="22" right="14" bottom="16" left="14"/></padding>
+            <Button id="overview" text="Dashboard" onAction="#showOverview" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button id="alerts" text="Incident queue" onAction="#showAlerts" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button id="ip-blocks" text="Block IP" onAction="#showIpBlocks" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button id="history" text="History" onAction="#showHistory" maxWidth="Infinity" styleClass="nav-button"/>
+            <Button id="geo-intelligence" text="GeoIP &amp; IP intelligence" onAction="#showGeoIntelligence" maxWidth="Infinity" styleClass="nav-button" wrapText="true"/>
             <Region VBox.vgrow="ALWAYS"/>
-            <Label fx:id="userLabel" styleClass="sidebar-user" wrapText="true"/>
-            <Button text="Sign out" onAction="#logout" maxWidth="Infinity" styleClass="ghost-button"/>
+            <VBox spacing="8" styleClass="sidebar-profile">
+                <HBox alignment="CENTER_LEFT" spacing="9">
+                    <StackPane fx:id="profileIcon"/>
+                    <VBox spacing="2">
+                        <Label fx:id="userLabel" styleClass="sidebar-user"/>
+                        <Label fx:id="roleLabel" styleClass="muted"/>
+                    </VBox>
+                </HBox>
+                <Button fx:id="logoutButton" text="Sign out" onAction="#logout" maxWidth="Infinity" styleClass="ghost-button"/>
+            </VBox>
         </VBox>
     </left>
     <top>
-        <HBox alignment="CENTER_LEFT" spacing="14" styleClass="topbar">
-            <padding><Insets top="18" right="24" bottom="18" left="26"/></padding>
-            <VBox spacing="2">
-                <Label fx:id="pageTitle" text="Security overview" styleClass="page-title"/>
-                <Label fx:id="refreshedLabel" text="Waiting for first refresh" styleClass="muted"/>
-            </VBox>
-            <Region HBox.hgrow="ALWAYS"/>
-            <Label fx:id="connectionLabel" text="CONNECTING" styleClass="status-pill"/>
-            <Button text="Admin / Health" onAction="#showSettings" styleClass="secondary-button"/>
-            <Button text="↻ Refresh" onAction="#manualRefresh" styleClass="secondary-button"/>
+        <HBox alignment="CENTER_LEFT" styleClass="topbar">
+            <HBox alignment="CENTER_LEFT" spacing="10" minWidth="218" prefWidth="218" styleClass="workspace-brand">
+                <StackPane fx:id="brandIcon"/>
+                <VBox spacing="1">
+                    <Label text="FLARE / SOC" styleClass="brand-mark"/>
+                    <Label text="Security Monitor" styleClass="sidebar-subtitle"/>
+                </VBox>
+            </HBox>
+            <HBox alignment="CENTER_LEFT" spacing="12" HBox.hgrow="ALWAYS" styleClass="workspace-header">
+                <VBox spacing="3">
+                    <Label fx:id="pageTitle" text="Security overview" styleClass="page-title"/>
+                    <Label fx:id="refreshedLabel" text="Đang chờ dữ liệu" styleClass="update-time"/>
+                </VBox>
+                <Region HBox.hgrow="ALWAYS"/>
+                <Label fx:id="connectionLabel" text="CONNECTING" styleClass="status-pill"/>
+                <Button text="Admin / Health" onAction="#showSettings" styleClass="secondary-button"/>
+                <Button fx:id="refreshButton" text="Làm mới" onAction="#manualRefresh" styleClass="secondary-button"/>
+            </HBox>
         </HBox>
     </top>
     <center>

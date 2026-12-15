@@ -1,5 +1,6 @@
 package com.flarefitness.monitor.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -17,13 +18,21 @@ public final class SiemModels {
     public record GeoSummary(String sourceStatus,long events,long geolocated,long publicWithoutGeo,Map<String,Long> scopes,List<GeoBucket> locations) { }
     public record BlockWorkspace(Page<IpBlock> blocks,List<Map<String,Object>> ledger,String recurrenceMode,PreventionStatus policy) { }
     public record AuthCorrelationPolicy(String mode,String definitionVersion,long version) { }
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus,LocalDateTime firstObservedAt) {
         public InvestigationQueueEntry(Incident incident,Map<String,ObservedGroup> observed,String sourceStatus){this(incident,observed,sourceStatus,null);}
     }
     public record InvestigationTrend(String hour,long count) { }
-    public record InvestigationMetrics(long open,long highOpen,long l2Open,long responsePendingFailed,List<InvestigationTrend> trend) { }
+    public record InvestigationMetrics(long open, long highOpen, long l2Open, long responsePendingFailed,
+                                       List<InvestigationTrend> trend, Long unassignedOpen) {
+        public InvestigationMetrics(long open, long highOpen, long l2Open, long responsePendingFailed,
+                                    List<InvestigationTrend> trend) {
+            this(open, highOpen, l2Open, responsePendingFailed, trend, null);
+        }
+    }
     public record ObservedValue(String value,String index,String id) { }
     public record ObservedGroup(List<ObservedValue> values,boolean hasMore) { }
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,
             Map<String,String> workflowContext,String sourceStatus,LocalDateTime from,LocalDateTime to,List<ContainmentAction> containment,LocalDateTime firstObservedAt) {
         public InvestigationSummary(Incident incident,Map<String,ObservedGroup> observed,Map<String,String> workflowContext,
@@ -46,6 +55,7 @@ public final class SiemModels {
                 .replace('đ','d').replaceAll("[^a-z0-9\\s]"," ").replaceAll("\\s+"," ").trim();
         return switch(role) {
             case "admin","quan tri","quan tri vien" -> "ADMIN";
+            case "soc","role soc" -> "SOC";
             case "soc l2","role soc l2" -> "L2";
             case "soc l1","role soc l1","analyst","security analyst","chuyen vien an ninh","chuyen vien bao mat" -> "L1";
             default -> "OTHER";
@@ -118,6 +128,7 @@ public final class SiemModels {
 
     public record AssignedAnalyst(String name, String role) { }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record Incident(
             String id, String title, String serviceId, String ruleId, String sourceIp,
             LocalDateTime bucketStart, String sourceSeverity, int score, String severity,

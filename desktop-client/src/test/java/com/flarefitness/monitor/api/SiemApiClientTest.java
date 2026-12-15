@@ -216,18 +216,26 @@ class SiemApiClientTest {
         server.createContext("/api/siem/incidents", exchange -> {
             incidentQuery.set(exchange.getRequestURI().getRawQuery());
             respond(exchange, 200, """
-                    {"content":[],"page":0,"size":10,"total_elements":0,"total_pages":0,"has_next":false}
+                    {"content":[{"id":"case-aws","severity":"URGENT","status":"NEW",
+                    "assigned_at":"2035-01-02T11:58:00"}],
+                    "page":0,"size":10,"total_elements":1,"total_pages":1,"has_next":false}
                     """, null);
         });
+        server.createContext("/api/siem/investigation-metrics", exchange -> respond(exchange, 200, """
+                {"open":4,"high_open":2,"unassigned_open":3,"response_pending_failed":0,"trend":[]}
+                """, null));
         SiemApiClient client = new SiemApiClient(baseUrl);
         LocalDateTime to = LocalDateTime.of(2035, 1, 2, 12, 0);
 
         var summary = client.dashboardSummary(to.minusHours(1), to).get(3, TimeUnit.SECONDS);
-        client.incidents(new com.flarefitness.monitor.model.SiemModels.IncidentQuery(
+        var priority = client.incidents(new com.flarefitness.monitor.model.SiemModels.IncidentQuery(
                 0, 10, null, null, "URGENT", "INVESTIGATE",
                 "OPEN", "PRIORITY", null, null)).get(3, TimeUnit.SECONDS);
+        var metrics = client.investigationMetrics(to.minusHours(1), to).get(3, TimeUnit.SECONDS);
 
         assertEquals(4, summary.totalIncidents());
+        assertEquals("case-aws", priority.content().getFirst().id());
+        assertEquals(3L, metrics.unassignedOpen());
         assertTrue(summaryQuery.get().contains("from=2035-01-02T11%3A00"));
         assertTrue(incidentQuery.get().contains("scope=OPEN"));
         assertTrue(incidentQuery.get().contains("sort=PRIORITY"));

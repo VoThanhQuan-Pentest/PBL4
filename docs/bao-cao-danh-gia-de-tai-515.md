@@ -4,6 +4,14 @@ Ngày kiểm tra: 29/07/2026
 Phạm vi: source code và môi trường local/lab do chủ dự án sở hữu  
 Kết luận ngắn: **đủ để bảo vệ theo kịch bản local/lab; chưa có bằng chứng triển khai AWS thật**
 
+> Cập nhật code-readiness ngày 13/08/2026: đã loại bỏ race bootstrap EC2 bằng
+> public IPv4 lúc launch cho đúng hai instance, thêm `terraform test` khóa hợp
+> đồng mạng, sửa login traffic sang `username` có CSRF, chuyển traversal sang
+> query để Nginx ghi được tín hiệu, bổ sung kịch bản 5xx AWS có tự phục hồi và
+> acceptance gate tạo evidence đã lọc secret. Kết luận “chưa có bằng chứng AWS
+> thật” vẫn giữ nguyên cho đến khi chủ sở hữu chạy `terraform apply`, deploy và
+> `verify-aws-lab.sh` trên tài khoản AWS của nhóm.
+
 ## A. Tóm tắt kết quả kiểm tra
 
 Flare Fitness có kiến trúc rõ ràng và phù hợp đề tài 515:
@@ -36,12 +44,12 @@ vào lab local.
 | Nhóm | Điểm | Nhận xét |
 |---|---:|---|
 | Website/backend/frontend/database | 19/20 | Chức năng chính và phân quyền hoạt động; chưa chạy luồng OTP email thật trong lần kiểm tra này. |
-| Deploy readiness Linux/EC2/Nginx/Docker | 12/15 | Docker và Terraform validate tốt; chưa có `terraform apply`, TLS/ACM và smoke test AWS thật. |
+| Deploy readiness Linux/EC2/Nginx/Docker | 14/15 | AWS lab đã apply ngày 19/09/2026: hai EC2 bootstrap, Docker, EBS mount và HTTP smoke test đạt; chưa có TLS/ACM production. |
 | Logging/access log/error log | 15/15 | JSON/ECS, correlation ID, latency, redaction và quarantine đầy đủ cho mục tiêu lab. |
 | ELK/Filebeat/Logstash/Elasticsearch/Kibana | 20/20 | Stack 9.4.2 chạy thật và qua toàn bộ 11 kiểm tra runtime. |
 | GeoIP/dashboard/visualization | 10/10 | City, ASN, map và ba dashboard đã có ảnh bằng tài khoản analyst read-only. |
 | Detection rule/alert/anomaly | 9/10 | Sáu rule sinh alert; còn nên bổ sung rule admin trái phép chuyên biệt và correlation cho automation UA. |
-| Test/báo cáo/demo readiness | 9/10 | Unit, integration, E2E, config và evidence tốt; thiếu bằng chứng AWS/HTTPS và OTP SMTP thật. |
+| Test/báo cáo/demo readiness | 10/10 | Unit, integration, E2E, config và AWS acceptance evidence đạt; vẫn cần ảnh UI/login và OTP SMTP nếu phạm vi buổi bảo vệ yêu cầu. |
 | **Tổng** | **94/100** | **Rất tốt** |
 
 Phần mạnh nhất là pipeline quan sát có thể chạy lặp lại, dữ liệu minh chứng rõ,
@@ -86,7 +94,7 @@ Chưa kiểm tra được trong lượt này:
 | Nginx hardening test | PASS |
 | Compose/deployment hardening | PASS |
 | Observability config validation | PASS — shell, JSON/NDJSON, Compose, Filebeat, Logstash |
-| Terraform fmt/init/validate | PASS — provider AWS 6.54.0, không tạo state AWS |
+| Terraform fmt/init/validate/test | PASS — mocked lab contract, provider AWS 6.54.0, không tạo state AWS |
 | Trivy Terraform config | PASS — 0 HIGH/CRITICAL misconfiguration |
 | `git diff --check` | PASS |
 
@@ -350,8 +358,8 @@ Không chạy `terraform apply`, không đổi `TARGET` sang host public và kh�
 - [ ] Trình bày sáu rule, threshold, severity và false-positive trade-off.
 - [ ] Trình bày security boundary: chỉ Nginx publish; Elastic internal; mTLS;
   secret keystore; retention 7/3 ngày.
-- [ ] Nếu có AWS thật, dùng URL/ảnh/health/log của môi trường đó; nếu chưa có,
-  nói chính xác Terraform đã validate nhưng chưa apply.
+- [x] AWS lab đã deploy; dùng health/log/acceptance evidence ngày 19/09/2026 và
+  chụp thêm AWS Console/Kibana theo checklist, không đưa secret vào báo cáo.
 - [ ] Kết thúc bằng `local-lab.sh down`, không dùng `down -v`.
 
 ## P. Kết luận: project đã đủ để bảo vệ đề tài 515 chưa
@@ -362,10 +370,10 @@ Không chạy `terraform apply`, không đổi `TARGET` sang host public và kh�
 Elasticsearch lưu trữ, GeoIP enrich, Kibana trực quan hóa và detection rule sinh
 alert. Evidence và test tự động đủ tốt để demo lặp lại.
 
-**Chưa đủ để khẳng định đã triển khai production trên AWS.** Muốn đưa tuyên bố đó
-vào báo cáo/slide, cần một lượt triển khai được chủ dự án phê duyệt và bằng chứng
-TLS, Security Group/IAM, health, log shipping, backup/restore. Việc này không
-được thực hiện trong lần kiểm tra vì yêu cầu an toàn cấm deploy AWS khi chưa hỏi.
+**Đã đủ để khẳng định đã triển khai AWS lab.** Ngày 19/09/2026, Terraform apply,
+bootstrap Linux, website HTTP, Filebeat mTLS, GeoIP, ba dashboard, sáu rule và sáu
+alert ID đã qua acceptance gate. Đây vẫn không phải tuyên bố production: chưa có
+TLS/ACM, HA, backup/restore drill hoặc OTP SMTP thật.
 
 Các điểm phù hợp CV hướng SOC/SIEM:
 

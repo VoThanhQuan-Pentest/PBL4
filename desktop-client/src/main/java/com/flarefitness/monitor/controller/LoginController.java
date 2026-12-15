@@ -2,6 +2,7 @@ package com.flarefitness.monitor.controller;
 
 import com.flarefitness.monitor.api.SiemApiClient;
 import com.flarefitness.monitor.model.SiemModels.LoginResponse;
+import com.flarefitness.monitor.ui.SocIcon;
 import java.util.function.BiConsumer;
 import javafx.application.Platform;
 import javafx.fxml.FXML;
@@ -9,13 +10,21 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.StackPane;
 
 public class LoginController {
     @FXML private TextField username;
     @FXML private PasswordField password;
     @FXML private Label errorLabel;
     @FXML private Button loginButton;
+    @FXML private StackPane loginMark;
     private BiConsumer<SiemApiClient, com.flarefitness.monitor.model.SiemModels.User> onAuthenticated;
+
+    @FXML private void initialize() {
+        loginMark.getChildren().setAll(SocIcon.SHIELD.tile(76, 37, "tile-mint"));
+        loginButton.setGraphic(SocIcon.ARROW.glyph(14));
+        loginButton.setContentDisplay(javafx.scene.control.ContentDisplay.RIGHT);
+    }
 
     public void setOnAuthenticated(
             BiConsumer<SiemApiClient, com.flarefitness.monitor.model.SiemModels.User> onAuthenticated) {
@@ -24,9 +33,10 @@ public class LoginController {
 
     @FXML
     private void login() {
+        if (loginButton.isDisabled()) return;
         errorLabel.setText("");
         if (username.getText().isBlank() || password.getText().isBlank()) {
-            errorLabel.setText("Nhập username và password để tiếp tục.");
+            errorLabel.setText("Nhập tên đăng nhập và mật khẩu để tiếp tục.");
             return;
         }
         final SiemApiClient api;
@@ -47,7 +57,7 @@ public class LoginController {
                     }
                     if (!allowed(response)) {
                         api.logout();
-                        errorLabel.setText("Cần tài khoản Administrator, Security analyst, SOC L1 hoặc SOC L2.");
+                        errorLabel.setText("Cần tài khoản SOC hoặc Administrator.");
                         return;
                     }
                     onAuthenticated.accept(api, response.user());
